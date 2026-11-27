@@ -7,7 +7,7 @@ const base = process.env.UCM_SERVICE_URL ?? 'http://127.0.0.1:8000';
 const cache = process.env.UCM_FAKE_CACHE_DIR ?? '/tmp/asu-fake-store';
 const out = process.env.RUN_OUTPUT;
 const modelName = process.env.UCM_MODEL ?? '/models/Qwen2.5-0.5B-Instruct';
-const writeMetric = 'kv:kv_client_store_requests_total';
+const writeMetrics = ['kv:kv_client_store_requests_total', 'kv:kv_client_batch_store_requests_total'];
 const save = (name, value) => writeFileSync(join(out, name), JSON.stringify(value, null, 2) + '\n');
 
 async function request(path, payload) {
@@ -104,7 +104,7 @@ async function readback(id) {
       && reply.choices[0].message.content?.trim() === expected.trim(),
     external_hit: (changes['vllm:external_prefix_cache_hits_total'] ?? 0) > 0
       && observed('ucm:asu_lookup_prefix_hit_blocks_total') > 0,
-    kvclient_load_observed: observed('kv:kv_client_load_requests_total') > 0
+    kvclient_load_observed: (observed('kv:kv_client_load_requests_total') + observed('kv:kv_client_batch_load_requests_total')) > 0
       && observed('ucm:asu_load_submitted_bytes_total') > 0,
     wait_completed: observed('ucm:asu_wait_requests_total') > 0
       && observed('ucm:asu_wait_duration_ms_count') === observed('ucm:asu_wait_requests_total'),
@@ -159,7 +159,7 @@ try {
         newFiles: after.files.filter(file => !oldFiles.has(file)),
         deltas: delta(previous, after),
         newWriteCounterValues: [...after.counters].filter(([series]) =>
-          series.split('{', 1)[0] === writeMetric && !previous.counters.has(series)
+          writeMetrics.includes(series.split('{', 1)[0]) && !previous.counters.has(series)
         ).map(([, value]) => value),
       });
       previous = after;
@@ -168,14 +168,14 @@ try {
     const first = observations[0];
     const coldStart = process.env.UCM_MANAGED_COLD_START === '1';
     const newWrites = coldStart ? first.newWriteCounterValues.reduce((sum, value) => sum + value, 0) : 0;
-    if (!(writeMetric in first.deltas) && !(coldStart && first.newWriteCounterValues.length)) {
+    if (!writeMetrics.some(name => name in first.deltas) && !(coldStart && first.newWriteCounterValues.length)) {
       throw Error('No usable kvclient write counter');
     }
 
     const checks = {
       first_answer: observations[0].answer?.trim() === code,
       second_answer: observations[1].answer?.trim() === code,
-      kvclient_write_observed: ((first.deltas[writeMetric] ?? 0) + newWrites) > 0
+      kvclient_write_observed: (writeMetrics.reduce((sum, name) => sum + (first.deltas[name] ?? 0), newWrites)) > 0
         && observations[0].newFiles.length > 0,
     };
     const checked = Object.keys(checks).length;
