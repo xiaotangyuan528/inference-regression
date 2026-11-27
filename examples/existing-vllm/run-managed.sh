@@ -72,7 +72,7 @@ run_probe() {
   node cli.mjs run script success --config examples/existing-vllm/config.json
 }
 start_engine write-engine
-run_probe | tee "$session/write-run.log"
+UCM_MANAGED_COLD_START=1 run_probe | tee "$session/write-run.log"
 export UCM_WRITE_RUN_ID="$(sed -n 's/^RUN_ID=//p' "$session/write-run.log")"
 test -n "$UCM_WRITE_RUN_ID"
 stop_engine
