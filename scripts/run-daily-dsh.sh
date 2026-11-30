@@ -143,7 +143,91 @@ resource=${UCM_RESOURCE_KEY:-"$(hostname)-npu-$UCM_TEST_NPU"}
 [[ $resource =~ ^[a-zA-Z0-9_.-]+$ ]]
 session=$(mktemp -d "$archive/daily-dsh.XXXXXXXX")
 printf 'DAILY_DSH_RUN=%s\n' "$session"
-trap 'rc=$?; printf "%s\n" "$rc" > "$session/exit-code"' EXIT
+notification_token=${UCM_XIAOLUBAN_TOKEN:-}
+notification_receiver=${UCM_XIAOLUBAN_RECEIVER:-}
+unset UCM_XIAOLUBAN_TOKEN UCM_XIAOLUBAN_RECEIVER
+finish_daily() {
+  local rc=$?
+  trap - EXIT
+  printf '%s\n' "$rc" > "$session/exit-code" || true
+  exec 9>&-
+  if [[ $rc -ne 0 && -n $notification_receiver$notification_token ]]; then
+    UCM_XIAOLUBAN_TOKEN="$notification_token" UCM_XIAOLUBAN_RECEIVER="$notification_receiver" \
+      timeout --kill-after=2s 20s python - "$session" "$rc" > "$session/notification.log" 2>&1 <<'PY' || \
+      printf '小鲁班通知失败，详情见 %s/notification.log\n' "$session" >&2
+import json
+import os
+import re
+import sys
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+session = Path(sys.argv[1])
+token = os.environ.get("UCM_XIAOLUBAN_TOKEN", "").strip()
+receiver = os.environ.get("UCM_XIAOLUBAN_RECEIVER", "").strip()
+if not token or not receiver:
+    raise SystemExit("未配置小鲁班 Token 或接收人")
+
+launch = session / "launch.log"
+run_id = None
+if launch.is_file():
+    with launch.open(errors="replace") as log:
+        for line in log:
+            match = re.fullmatch(r"RUN_ID=([0-9a-f-]{36})\n?", line)
+            if match:
+                run_id = match.group(1)
+                break
+
+report = session / run_id / "result.json" if run_id else None
+result = {}
+if report and report.is_file():
+    try:
+        result = json.loads(report.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        pass
+
+lines = ["【KV Client 每日构建】DSH 任务异常",
+         f"结果：{result.get('status', '未生成报告')}，退出码：{sys.argv[2]}"]
+for name, state in result.get("steps", {}).items():
+    if state["state"] in {"failed", "incomplete"}:
+        lines.append(f"异常步骤：{name}，步骤退出码：{state.get('exitCode')}")
+if run_id:
+    lines.append(f"运行 ID：{run_id}")
+lines.append(f"证据路径：{report if report and report.is_file() else session}")
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+request = urllib.request.Request(
+    "http://xiaoluban.rnd.huawei.com:80/",
+    data=json.dumps({"content": "\n".join(lines), "receiver": receiver, "auth": token},
+                    ensure_ascii=False).encode("utf-8"),
+    headers={"Content-Type": "application/json; charset=utf-8"},
+    method="POST",
+)
+try:
+    with urllib.request.build_opener(NoRedirect()).open(request, timeout=10) as response:
+        status = response.status
+        body = response.read(65536)
+except urllib.error.HTTPError as error:
+    raise SystemExit(f"小鲁班 HTTP 请求失败：{error.code}")
+except (OSError, urllib.error.URLError):
+    raise SystemExit("小鲁班连接失败或超时")
+
+try:
+    reply = json.loads(body)
+except ValueError:
+    reply = None
+if not isinstance(reply, dict) or reply.get("success") is not True:
+    raise SystemExit(f"HTTP {status}，响应未明确确认发送成功")
+print(f"HTTP {status}，小鲁班接口确认发送成功")
+PY
+  fi
+  exit "$rc"
+}
+trap finish_daily EXIT
 exec 9>"$archive/locks/$resource.lock"
 flock -n 9 || { echo "Resource already in use: $resource"; exit 2; }
 git -C "$repo" rev-parse HEAD > "$session/framework-commit.txt"
