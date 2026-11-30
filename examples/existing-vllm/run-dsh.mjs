@@ -22,6 +22,11 @@ export function normalizeSse(text) {
   }).join('');
 }
 
+function hasTerminalSseEvent(text) {
+  return text.split(/\r?\n\r?\n/).some(block =>
+    /^event:[ \t]*(?:message_stop|error)[ \t]*\r?$/m.test(block) && /^data:[ \t]*\S/m.test(block));
+}
+
 async function main() {
   const { UCM_DSH_API_KEY: key, UCM_DSH_UPSTREAM: url, UCM_DSH_MODEL: model,
     UCM_TEST_NPU: npu } = process.env;
@@ -76,12 +81,18 @@ async function main() {
         const bytes = Buffer.from(await response.arrayBuffer());
         const contentType = response.headers.get('content-type') ?? 'application/octet-stream';
         const sse = contentType.toLowerCase().startsWith('text/event-stream');
-        const retry = attempt === 1 && response.status === 200 && sse &&
-          payload.stream === true && bytes.length === 0;
         const output = response.ok && sse ? Buffer.from(normalizeSse(bytes.toString())) : bytes;
+        const incomplete = response.status === 200 && sse && payload.stream === true &&
+          !hasTerminalSseEvent(output.toString());
+        const retry = attempt === 1 && incomplete;
         log('response', { id, attempt, status: response.status, bytes: bytes.length,
-          forwardedBytes: output.length, retry });
+          forwardedBytes: incomplete ? 0 : output.length, retry, incomplete });
         if (retry) continue;
+        if (incomplete) {
+          res.writeHead(502, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ type: 'error', error: { message: 'Upstream stream ended without message_stop' } }));
+          return;
+        }
         res.writeHead(response.status, { 'content-type': contentType, 'content-length': output.length });
         res.end(output);
         return;
