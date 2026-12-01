@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+repo=$(cd "$(dirname "$0")/.." && pwd)
+
+source "$repo/scripts/daily/session.sh"
+exec > >(tee "$session/launch.log") 2>&1
+: "${UCM_TEST_NPU:?Set UCM_TEST_NPU to an allocated idle NPU}"
+resource=${UCM_RESOURCE_KEY:-"$(hostname)-npu-$UCM_TEST_NPU"}
+[[ $resource =~ ^[a-zA-Z0-9_.-]+$ ]]
+phase=lock
+exec 9>"$archive/locks/$resource.lock"
+flock -n 9 || { echo "Resource already in use: $resource"; exit 2; }
+phase=preflight
+test "$(uname -m)" = aarch64
+for tool in node python git timeout curl sha256sum flock setsid; do command -v "$tool" >/dev/null; done
+
+export UCM_MODEL=${UCM_MODEL:-/models/Qwen2.5-0.5B-Instruct}
+export UCM_TEST_PORT=${UCM_TEST_PORT:-18081}
+export PYTHONNOUSERSITE=1
+test -s "$UCM_MODEL/config.json"
+unset UCM_DSH_DRIVER UCM_DSH_SCENARIO REGRESSION_ADAPTER REGRESSION_RUNS_DIR
+git -C "$repo" rev-parse HEAD > "$session/framework-commit.txt"
+export UCM_WORKFLOW_CONFIG="$session/config.json"
+node --input-type=module - "$repo" "$session" "$resource" <<'JS'
+import fs from 'node:fs';
+import path from 'node:path';
+const [repo, session, resource] = process.argv.slice(2);
+const workflow = path.join(repo, 'workflows/daily.json');
+const task = path.join(repo, 'tasks/daily/dispatch.sh');
+fs.writeFileSync(process.env.UCM_WORKFLOW_CONFIG, JSON.stringify({
+  runId: fs.readFileSync(path.join(session, 'run-id'), 'utf8').trim(), adapter: 'process', taskShell: 'bash', taskScript: task, cleanupScript: task,
+  taskCwd: repo, runsDir: session, workflow, resourceKey: resource, resourceLockRoot: path.join(path.dirname(session), 'locks', 'controller'), timeoutMs: 3600000,
+}, null, 2));
+JS
+if [[ $mode == dsh ]]; then
+  : "${UCM_DSH_API_KEY:?}" "${UCM_DSH_UPSTREAM:?}" "${UCM_DSH_MODEL:?}"
+  command -v "${UCM_DSH_BIN:-dsh}" >/dev/null
+  phase=workflow
+  node "$repo/examples/existing-vllm/run-dsh.mjs"
+else
+  unset UCM_DSH_API_KEY
+  phase=workflow
+  timeout --foreground --kill-after=30s "${UCM_DAILY_TIMEOUT:-60m}" node "$repo/cli.mjs" run script success --config "$UCM_WORKFLOW_CONFIG"
+fi
+phase=passed

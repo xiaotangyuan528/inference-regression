@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+repo=$(cd "$(dirname "$0")/.." && pwd)
+: "${UCM_TEST_NPU:?Set the allocated physical NPU number}"
+[[ $UCM_TEST_NPU =~ ^[0-9]+$ ]]
+root=${UCM_DOCKER_WORK_ROOT:-/data/zsx}
+export UCM_DAILY_ARCHIVE=${UCM_DAILY_ARCHIVE:-$root/reports/ucm-daily}
+export UCM_RESOURCE_KEY=${UCM_RESOURCE_KEY:-"$(hostname)-npu-$UCM_TEST_NPU"}
+daily_python=python3
+unset UCM_PARENT_SESSION
+source "$repo/scripts/daily/session.sh"
+phase=docker-start
+exec > >(tee "$session/docker.log") 2>&1
+image=$(docker image inspect "${UCM_DAILY_IMAGE:-quay.io/ascend/vllm-ascend:v0.23.0}" --format '{{.Id}}')
+model=${UCM_MODEL:-/data/models/Qwen3-4B}
+test -s "$model/config.json"
+tools=${HARNESS_TOOLS_ROOT:-$root/.dsh-tools}
+mkdir -p "$tools"
+tools=$(cd "$tools" && pwd)
+args=(--rm --init --network host --shm-size "${UCM_SHM_SIZE:-2g}" --name "ucm-daily-$id"
+  --device "/dev/davinci$UCM_TEST_NPU" --device /dev/davinci_manager --device /dev/hisi_hdc
+  -v "$repo:$repo:ro" -v "$archive:$archive" -v "$tools:$tools" -v "$model:/models/daily:ro"
+  -v /usr/local/Ascend/driver:/usr/local/Ascend/driver:ro -w "$repo"
+  -e UCM_TEST_NPU -e UCM_RESOURCE_KEY -e "UCM_PARENT_SESSION=$session" -e "UCM_DAILY_ARCHIVE=$archive"
+  -e "HARNESS_TOOLS_ROOT=$tools" -e UCM_MODEL=/models/daily)
+for dev in /dev/devmm_svm /dev/uburma /dev/ummu; do [[ ! -e $dev ]] || args+=(--device "$dev"); done
+for item in /usr/local/dcmi /usr/local/bin/npu-smi; do [[ ! -e $item ]] || args+=(-v "$item:$item:ro"); done
+for var in http_proxy https_proxy no_proxy HTTP_PROXY HTTPS_PROXY NO_PROXY UCM_TEST_PORT UCM_DAILY_SOURCE_REF UCM_GIT_URL UCM_DAILY_TIMEOUT PIP_INDEX_URL; do
+  args+=(-e "$var")
+done
+if [[ $mode == dsh ]]; then
+  args+=(-e UCM_DSH_API_KEY -e UCM_DSH_UPSTREAM -e UCM_DSH_MODEL)
+fi
+# Gateway evidence must be writable while the checkout stays read-only.
+mkdir -p "$session/gateway"
+args+=(-v "$session/gateway:$repo/runs")
+rc=0
+docker run "${args[@]}" --entrypoint /bin/bash "$image" -c '
+  set -eu
+  if [[ -r "$HARNESS_TOOLS_ROOT/env.sh" ]]; then source "$HARNESS_TOOLS_ROOT/env.sh"; fi
+  if ! command -v node >/dev/null || { [[ $1 == dsh ]] && ! command -v dsh >/dev/null; }; then
+    if [[ $1 == script ]]; then bash scripts/restore-pod-tools.sh --node-only; else bash scripts/restore-pod-tools.sh; fi
+    source "$HARNESS_TOOLS_ROOT/env.sh"
+  fi
+  exec bash scripts/run-daily.sh "$1"
+' daily "$mode" || rc=$?
+# Preserve the inner phase when the workflow reached its own finalizer.
+if [[ -s $session/final-phase.txt ]]; then read -r phase < "$session/final-phase.txt"; fi
+exit "$rc"
