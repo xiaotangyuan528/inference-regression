@@ -1,0 +1,13 @@
+ucm_connectors:
+  - ucm_connector_name: UcmPipelineStore
+    ucm_connector_config:
+      store_pipeline: ASU
+      asu_mode: client
+      asu_client_id: ucm-wheel-fake
+      asu_ids: [1]
+      kv_ns_ids: [100]
+      asu_trans_provider_backend: fake
+      asu_fake_backend_complete_immediately: false
+enable_event_sync: true
+use_layerwise: false
+persist_token_threshold: 0

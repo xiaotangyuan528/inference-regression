@@ -1,0 +1,105 @@
+{
+  "artifacts": {
+    "source": "source",
+    "commit": "ucm-commit.txt",
+    "wheel": "dist",
+    "checksum": "wheel.sha256",
+    "runtime": "runtime",
+    "installation": "runtime/install-check.log",
+    "engine": "engine.pid",
+    "write": "write/test-report.json",
+    "request": "write/request.json",
+    "answer": "write/response-1.json",
+    "readback": "readback/test-report.json"
+  },
+  "tasks": {
+    "source": {
+      "handler": "source.sh",
+      "inputs": [],
+      "outputs": [
+        "source",
+        "commit"
+      ]
+    },
+    "build": {
+      "handler": "build.sh",
+      "inputs": [
+        "source",
+        "commit"
+      ],
+      "outputs": [
+        "wheel",
+        "checksum"
+      ]
+    },
+    "install": {
+      "handler": "install.sh",
+      "inputs": [
+        "wheel",
+        "checksum"
+      ],
+      "outputs": [
+        "runtime",
+        "installation"
+      ]
+    },
+    "start": {
+      "handler": "engine.sh",
+      "inputs": [
+        "runtime",
+        "installation",
+        "source",
+        "checksum"
+      ],
+      "outputs": [
+        "engine"
+      ]
+    },
+    "write": {
+      "handler": "engine.sh",
+      "inputs": [
+        "runtime",
+        "source",
+        "checksum",
+        "engine"
+      ],
+      "outputs": [
+        "write",
+        "request",
+        "answer"
+      ]
+    },
+    "restart": {
+      "handler": "engine.sh",
+      "inputs": [
+        "runtime",
+        "source",
+        "checksum",
+        "engine"
+      ],
+      "outputs": [
+        "engine"
+      ]
+    },
+    "readback": {
+      "handler": "engine.sh",
+      "inputs": [
+        "runtime",
+        "source",
+        "checksum",
+        "engine",
+        "write",
+        "request",
+        "answer"
+      ],
+      "outputs": [
+        "readback"
+      ]
+    },
+    "cleanup": {
+      "handler": "engine.sh",
+      "inputs": [],
+      "outputs": []
+    }
+  }
+}

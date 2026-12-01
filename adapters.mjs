@@ -59,13 +59,19 @@ export function logTail(path) {
   } finally { closeSync(fd); }
 }
 
+function taskEnvironment(output, runId) {
+  const env = { ...process.env, RUN_OUTPUT: output, RUN_ID: runId };
+  for (const key of ['UCM_DSH_API_KEY', 'UCM_XIAOLUBAN_TOKEN', 'UCM_XIAOLUBAN_RECEIVER']) delete env[key];
+  return env;
+}
+
 const label = runId => 'inference-regression.run=' + runId;
 export async function execute(manifest, step, signal) {
   const { config, output, directory, runId, scenario } = manifest;
   if (config.adapter === 'process') {
     return runLogged(config.taskShell ?? 'sh', [config.taskScript, step.id, scenario], join(directory, step.id + '.log'), {
       signal, timeoutMs: config.timeoutMs, cwd: config.taskCwd,
-      env: { ...process.env, RUN_OUTPUT: output, RUN_ID: runId },
+      env: taskEnvironment(output, runId),
     });
   }
   return container(manifest, step.id, [
@@ -114,7 +120,7 @@ export async function cleanup(manifest) {
   const { config, directory, output, runId } = manifest;
   if (config.adapter === 'process' && config.cleanupScript) {
     const result = await runLogged('bash', [config.cleanupScript, 'cleanup'], join(directory, 'cleanup-task.log'), {
-      timeoutMs: 30000, cwd: config.taskCwd, env: { ...process.env, RUN_OUTPUT: output, RUN_ID: runId },
+      timeoutMs: 30000, cwd: config.taskCwd, env: taskEnvironment(output, runId),
     });
     if (result.exitCode !== 0 || result.error) return { status: 'unverified', ...result };
   }

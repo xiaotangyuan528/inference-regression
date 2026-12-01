@@ -2,7 +2,7 @@
 
 ## 入口与执行顺序
 
-手动、Docker 定时任务和 Kubernetes CronJob 均调用 `bash scripts/run-daily-dsh.sh`。实际调用链为 `run-daily-dsh.sh → run-dsh.mjs → cli.mjs run dsh → dsh headless`。框架校验依赖并执行 DSH 决策。步骤是取源码、构建 Wheel、安装、启动 vLLM、缓存写入、重启、回读。每轮固定 UCM 提交，安装和真机测试核验本轮 Wheel 校验值。
+手动、Docker 定时任务和 Kubernetes CronJob 均调用 `bash scripts/run-daily-dsh.sh`。实际调用链为 `run-daily-dsh.sh → run-daily.sh dsh → run-dsh.mjs → cli.mjs run dsh → dsh headless`。框架校验依赖并执行 DSH 决策。步骤是取源码、构建 Wheel、安装、启动 vLLM、缓存写入、重启、回读。每轮固定 UCM 提交，安装和真机测试核验本轮 Wheel 校验值。
 
 ## A2 手动启动
 
