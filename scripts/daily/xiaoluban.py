@@ -21,8 +21,11 @@ if report and report.is_file():
     except (OSError, ValueError):
         pass
 
-lines = [f"【KV Client 每日构建】{mode.upper()} 任务异常",
-         f"结果：{result.get('status', '未生成报告')}，退出码：{sys.argv[2]}"]
+summary_path = session / "daily-result.json"
+summary = json.loads(summary_path.read_text()) if summary_path.is_file() else result
+label = "任务完成" if sys.argv[2] == "0" else "任务异常"
+lines = [f"【KV Client 每日构建】{mode.upper()} {label}",
+         f"结果：{summary.get('status', '未生成报告')}，退出码：{sys.argv[2]}"]
 for name, state in result.get("steps", {}).items():
     if state["state"] in {"failed", "incomplete"}:
         lines.append(f"异常步骤：{name}，步骤退出码：{state.get('exitCode')}")

@@ -27,12 +27,22 @@ finish_daily() {
   local rc=$?
   trap - EXIT
 
+  if [[ -n ${UCM_PARENT_SESSION:-} ]]; then
+    printf '%s\n' "$phase" > "$session/worker-phase.txt"
+    exit "$rc"
+  fi
   exec 9>&-
   set +e
   "${daily_python:-python}" "$repo/scripts/daily/finalize.py" "$session" "$rc" "$phase"
   if [[ $? -ne 0 && $rc -eq 0 ]]; then rc=2; fi
   printf '%s\n' "$rc" > "$session/exit-code"
-  if [[ $rc -ne 0 && -n $notification_receiver$notification_token ]]; then
+  local notify=false
+  case "${UCM_NOTIFY_WHEN:-failure}" in
+    always) notify=true ;;
+    failure) if [[ $rc -ne 0 ]]; then notify=true; fi ;;
+    off) ;;
+  esac
+  if [[ $notify == true && -n $notification_receiver$notification_token ]]; then
     UCM_XIAOLUBAN_TOKEN="$notification_token" UCM_XIAOLUBAN_RECEIVER="$notification_receiver" \
       "${daily_python:-python}" "$repo/scripts/daily/notify.py" "$session" "$rc" > "$session/notification.log" 2>&1 ||
       echo "通知未确认，见 $session/notification.log" >&2
@@ -41,5 +51,6 @@ finish_daily() {
   exit "$rc"
 }
 trap finish_daily EXIT
+case "${UCM_NOTIFY_WHEN:-failure}" in failure|always|off) ;; *) echo "Invalid UCM_NOTIFY_WHEN" >&2; exit 2 ;; esac
 trap 'exit 130' INT
 trap 'exit 143' TERM

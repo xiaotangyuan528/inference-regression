@@ -130,7 +130,7 @@ async function main() {
         break;
       }
       if (decision.action === 'run') await runStep(manifest,state,step,aborter.signal);
-      else if (decision.action === 'tail' && state.steps[step.id]?.endedAt) {
+      else if (decision.action === 'tail' && state.steps[step.id]?.endedAt && state.steps[step.id].state !== 'skipped') {
         preview = { step:step.id, text:logTail(join(directory,step.id+'.log')) };
       } else violation(manifest,state,step.id,'Invalid action or log request');
       if (state.violations.length) break;

@@ -46,5 +46,5 @@ docker run "${args[@]}" --entrypoint /bin/bash "$image" -c '
   exec bash scripts/run-daily.sh "$1"
 ' daily "$mode" || rc=$?
 # Preserve the inner phase when the workflow reached its own finalizer.
-if [[ -s $session/final-phase.txt ]]; then read -r phase < "$session/final-phase.txt"; fi
+if [[ -s $session/worker-phase.txt ]]; then read -r phase < "$session/worker-phase.txt"; fi
 exit "$rc"

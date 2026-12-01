@@ -7,8 +7,6 @@ from pathlib import Path
 
 session = Path(sys.argv[1])
 code = (session / "exit-code").read_text().strip()
-if code == "0":
-    raise SystemExit(0)
 receipt = session / "notification.json"
 
 def record(state):

@@ -20,3 +20,13 @@ A2 宿主机入口为 `bash scripts/run-a2-docker-daily.sh [dsh|script]`。先�
 资源冲突由共享目录中的锁拒绝。若控制进程被强杀，保留原记录，在原 PID 命名空间核对残留资源，使用已有 cli.mjs cleanup 接口并检查 recovery.json。宿主机失电后的外部定时巡检需由部署平台接入。
 
 历史 Pod 回执见 daily-dsh-deployment.md；新版本在目标 A2 上应分别复核运行、清理及 WeLink 送达。
+
+### 任务交接与收尾
+
+`tasks/daily/profile.json` 将步骤映射到执行程序，声明输入、输出和相对路径。只有任务成功且输出存在时才记录交接；下游执行前检查运行 ID、路径及文件是否存在。Wheel 内容仍由 SHA256 校验，业务通过标准仍由断言决定。每轮交接记录位于 output/handoffs。
+
+Docker 宿主机拥有最终归档和通知；容器只回传退出码、工作阶段及核心结果。在 Pod 中直接运行时，由 Pod 内入口负责收尾。DSH 每次决策得到可运行步骤、可读日志和剩余决策数。
+
+通知策略由 UCM_NOTIFY_WHEN 控制。failure 仅通知异常（默认），always 同时通知成功，off 关闭自动发送。显式补发仍按会话检查送达记录。
+
+调度侧可用 `python3 scripts/daily/audit.py "$UCM_DAILY_ARCHIVE"` 列出未收尾的运行，其中也可能有正在执行的任务。该命令只读；释放设备前需核实原控制器及容器状态。

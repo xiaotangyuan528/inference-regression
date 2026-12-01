@@ -44,11 +44,20 @@ if mode == "script":
     if result:
         (session / "test-run-ids.txt").write_text(run_id + "\n")
 
+status = result.get("status", "incomplete")
+if not result and code == 0:
+    code = 2
+if status == "passed" and code != 0:
+    status = "incomplete"
+
 record = dict(runId=run_id, mode=mode, phase=phase, exitCode=code,
-              status=result.get("status", "incomplete"), cleanup=result.get("cleanup"),
+              status=status, cleanup=result.get("cleanup"),
               result=str(report.relative_to(session)) if report.exists() else None,
-              artifacts=artifacts)
+              artifacts=artifacts, handoffs=str((output / "handoffs").relative_to(session))
+              if (output / "handoffs").is_dir() else None)
 temporary = session / "daily-result.tmp"
 temporary.write_text(json.dumps(record, indent=2) + "\n")
 temporary.replace(session / "daily-result.json")
 (session / "final-phase.txt").write_text(phase + "\n")
+if code != int(sys.argv[2]):
+    raise SystemExit(code)
