@@ -43,7 +43,9 @@ bash scripts/run-daily-dsh.sh
 
 2026-11-30 19:22（北京时间），在 A2 Pod 手动读取 DSH 每日构建的 `result.json` 并通过小鲁班发送。WeLink 已实际收到消息，显示运行 ID `06c2b5b3-d1ff-4aca-bee2-a2c1fd51888a`、`passed`、退出码 0 和七步结果，与运行报告对应。
 
-已验证 A2 Pod 到 WeLink 的手动送达。目标 A2 Docker 的接口可达性、任务失败后自动触发通知，以及通知失败时保留原始任务退出码，仍待验收。
+A2 Pod 的自动失败通知也已收到 WeLink 回执。缺失分支验收运行 `529a73b2-3fc8-44fd-866e-5c65dc5d3203` 通过 `scripts/check-dsh-notification.sh` 调用每日 DSH 入口。收到的通知显示 `source` 异常、步骤退出码 2、整轮 `incomplete` 和退出码 2。证据路径为 `/workspace-genet/ucm-daily/daily-dsh.PdJi0Wqq/529a73b2-3fc8-44fd-866e-5c65dc5d3203/result.json`。
+
+目标 A2 Docker 的接口可达性及自动送达，以及通知接口本身失败时保留原始任务退出码，仍待验收。
 
 ## 目标环境上线前验收
 
