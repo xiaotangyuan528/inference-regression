@@ -30,6 +30,15 @@ case ${UCM_DOCKER_INIT:-0} in
   1) args+=(--init) ;;
   *) echo 'UCM_DOCKER_INIT must be 0 or 1' >&2; exit 2 ;;
 esac
+# Use a host-managed trust bundle for downloads behind the corporate proxy.
+if [[ -n ${UCM_CA_BUNDLE:-} ]]; then
+  ca=$(realpath -e "$UCM_CA_BUNDLE")
+  [[ -f $ca && -s $ca ]] || { echo "Invalid UCM_CA_BUNDLE" >&2; exit 2; }
+  pem=/tmp/ucm-build-trust.pem
+  args+=(-v "$ca:$pem:ro" -e "CURL_CA_BUNDLE=$pem" -e "GIT_SSL_CAINFO=$pem"
+    -e "SSL_CERT_FILE=$pem" -e "PIP_CERT=$pem" -e "REQUESTS_CA_BUNDLE=$pem"
+    -e "NODE_EXTRA_CA_CERTS=$pem")
+fi
 for dev in /dev/devmm_svm /dev/uburma /dev/ummu; do [[ ! -e $dev ]] || args+=(--device "$dev"); done
 for item in /usr/local/dcmi /usr/local/bin/npu-smi; do [[ ! -e $item ]] || args+=(-v "$item:$item:ro"); done
 for var in http_proxy https_proxy no_proxy HTTP_PROXY HTTPS_PROXY NO_PROXY UCM_TEST_PORT UCM_DAILY_SOURCE_REF UCM_GIT_URL UCM_DAILY_TIMEOUT PIP_INDEX_URL; do
