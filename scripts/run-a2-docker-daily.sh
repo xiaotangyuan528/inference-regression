@@ -18,12 +18,18 @@ test -s "$model/config.json"
 tools=${HARNESS_TOOLS_ROOT:-$root/.dsh-tools}
 mkdir -p "$tools"
 tools=$(cd "$tools" && pwd)
-args=(--rm --init --network host --shm-size "${UCM_SHM_SIZE:-2g}" --name "ucm-daily-$id"
+args=(--rm --network host --shm-size "${UCM_SHM_SIZE:-2g}" --name "ucm-daily-$id"
   --device "/dev/davinci$UCM_TEST_NPU" --device /dev/davinci_manager --device /dev/hisi_hdc
   -v "$repo:$repo:ro" -v "$archive:$archive" -v "$tools:$tools" -v "$model:/models/daily:ro"
   -v /usr/local/Ascend/driver:/usr/local/Ascend/driver:ro -w "$repo"
   -e UCM_TEST_NPU -e UCM_RESOURCE_KEY -e "UCM_PARENT_SESSION=$session" -e "UCM_DAILY_ARCHIVE=$archive"
   -e "HARNESS_TOOLS_ROOT=$tools" -e UCM_MODEL=/models/daily)
+# Some A2 Docker installations ship without the optional docker-init binary.
+case ${UCM_DOCKER_INIT:-0} in
+  0) ;;
+  1) args+=(--init) ;;
+  *) echo 'UCM_DOCKER_INIT must be 0 or 1' >&2; exit 2 ;;
+esac
 for dev in /dev/devmm_svm /dev/uburma /dev/ummu; do [[ ! -e $dev ]] || args+=(--device "$dev"); done
 for item in /usr/local/dcmi /usr/local/bin/npu-smi; do [[ ! -e $item ]] || args+=(-v "$item:$item:ro"); done
 for var in http_proxy https_proxy no_proxy HTTP_PROXY HTTPS_PROXY NO_PROXY UCM_TEST_PORT UCM_DAILY_SOURCE_REF UCM_GIT_URL UCM_DAILY_TIMEOUT PIP_INDEX_URL; do
