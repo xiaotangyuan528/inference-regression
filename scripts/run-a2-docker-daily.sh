@@ -36,11 +36,8 @@ for var in http_proxy https_proxy no_proxy HTTP_PROXY HTTPS_PROXY NO_PROXY UCM_T
   args+=(-e "$var")
 done
 if [[ $mode == dsh ]]; then
-  args+=(-e UCM_DSH_API_KEY -e UCM_DSH_UPSTREAM -e UCM_DSH_MODEL)
+  args+=(-e "UCM_DSH_EVIDENCE_ROOT=$session/gateway" -e UCM_DSH_API_KEY -e UCM_DSH_UPSTREAM -e UCM_DSH_MODEL)
 fi
-# Gateway evidence must be writable while the checkout stays read-only.
-mkdir -p "$session/gateway"
-args+=(-v "$session/gateway:$repo/runs")
 rc=0
 docker run "${args[@]}" --entrypoint /bin/bash "$image" -c '
   set -eu
