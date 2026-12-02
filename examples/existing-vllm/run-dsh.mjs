@@ -40,8 +40,9 @@ async function main() {
   }
   const here = dirname(fileURLToPath(import.meta.url));
   const repo = resolve(here, '../..');
-  mkdirSync(join(repo, 'runs'), { recursive: true });
-  const evidence = mkdtempSync(join(repo, 'runs', 'dsh-gateway.'));
+  const evidenceRoot = process.env.UCM_DSH_EVIDENCE_ROOT || join(repo, 'runs');
+  mkdirSync(evidenceRoot, { recursive: true });
+  const evidence = mkdtempSync(join(evidenceRoot, 'dsh-gateway.'));
   const log = (event, fields) => writeFileSync(join(evidence, 'proxy.jsonl'),
     JSON.stringify({ event, ...fields }) + '\n', { flag: 'a', mode: 0o600 });
 
