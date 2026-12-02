@@ -18,11 +18,13 @@ test -s "$model/config.json"
 tools=${HARNESS_TOOLS_ROOT:-$root/.dsh-tools}
 mkdir -p "$tools"
 tools=$(cd "$tools" && pwd)
+printf 'NPU mapping: host=%s container logical=0\n' "$UCM_TEST_NPU"
+# The physical ID selects the device node and lock; the single visible NPU has logical ID zero.
 args=(--rm --network host --shm-size "${UCM_SHM_SIZE:-2g}" --name "ucm-daily-$id"
   --device "/dev/davinci$UCM_TEST_NPU" --device /dev/davinci_manager --device /dev/hisi_hdc
   -v "$repo:$repo:ro" -v "$archive:$archive" -v "$tools:$tools" -v "$model:/models/daily:ro"
   -v /usr/local/Ascend/driver:/usr/local/Ascend/driver:ro -w "$repo"
-  -e UCM_TEST_NPU -e UCM_RESOURCE_KEY -e "UCM_PARENT_SESSION=$session" -e "UCM_DAILY_ARCHIVE=$archive"
+  -e UCM_TEST_NPU=0 -e UCM_RESOURCE_KEY -e "UCM_PARENT_SESSION=$session" -e "UCM_DAILY_ARCHIVE=$archive"
   -e "HARNESS_TOOLS_ROOT=$tools" -e UCM_MODEL=/models/daily)
 # Some A2 Docker installations ship without the optional docker-init binary.
 case ${UCM_DOCKER_INIT:-0} in
