@@ -3,13 +3,13 @@ set -euo pipefail
 job=${RUN_OUTPUT:?}
 src="$job/source"
 test "$(git -C "$src" rev-parse HEAD)" = "$(cat "$job/ucm-commit.txt")"
-  export PLATFORM=ascend ENABLE_SPARSE=false
-  export BUILD_UCM_ASU=1 BUILD_KV_CLIENT_PROVIDER_AIV=0 BUILD_KV_CLIENT_PROVIDER_AICPU=0
-  printf '%s\n' 'PLATFORM=ascend' 'BUILD_UCM_ASU=1' 'FAKE=CMake default' 'AIV=OFF' 'AICPU=OFF' > "$job/build-options.txt"
-  python -m venv --system-site-packages "$job/build-env"
-  builder="$job/build-env/bin/python"
-  "$builder" -m pip install build wheel 'setuptools>=64'
-  (cd "$src" && "$builder" -m build --no-isolation --wheel --outdir "$job/dist") 2>&1 | tee "$job/build.log"
+export PLATFORM=ascend ENABLE_SPARSE=false
+export BUILD_UCM_ASU=1 BUILD_KV_CLIENT_PROVIDER_AIV=0 BUILD_KV_CLIENT_PROVIDER_AICPU=0
+printf '%s\n' 'PLATFORM=ascend' 'BUILD_UCM_ASU=1' 'FAKE=CMake default' 'AIV=OFF' 'AICPU=OFF' > "$job/build-options.txt"
+python -m venv --system-site-packages "$job/build-env"
+builder="$job/build-env/bin/python"
+"$builder" -m pip install build wheel 'setuptools>=64'
+(cd "$src" && "$builder" -m build --no-isolation --wheel --outdir "$job/dist") 2>&1 | tee "$job/build.log"
 
 shopt -s nullglob
 wheels=("$job"/dist/*.whl)

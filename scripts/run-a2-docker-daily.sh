@@ -43,7 +43,9 @@ if [[ -n ${UCM_CA_BUNDLE:-} ]]; then
 fi
 for dev in /dev/devmm_svm /dev/uburma /dev/ummu; do [[ ! -e $dev ]] || args+=(--device "$dev"); done
 for item in /usr/local/dcmi /usr/local/bin/npu-smi; do [[ ! -e $item ]] || args+=(-v "$item:$item:ro"); done
-for var in http_proxy https_proxy no_proxy HTTP_PROXY HTTPS_PROXY NO_PROXY UCM_TEST_PORT UCM_DAILY_SOURCE_REF UCM_GIT_URL UCM_DAILY_TIMEOUT PIP_INDEX_URL; do
+for var in \
+  http_proxy https_proxy no_proxy HTTP_PROXY HTTPS_PROXY NO_PROXY \
+  UCM_TEST_PORT UCM_DAILY_SOURCE_REF UCM_GIT_URL UCM_DAILY_TIMEOUT PIP_INDEX_URL; do
   args+=(-e "$var")
 done
 if [[ $mode == dsh ]]; then
@@ -54,7 +56,11 @@ docker run "${args[@]}" --entrypoint /bin/bash "$image" -c '
   set -eu
   if [[ -r "$HARNESS_TOOLS_ROOT/env.sh" ]]; then source "$HARNESS_TOOLS_ROOT/env.sh"; fi
   if ! command -v node >/dev/null || { [[ $1 == dsh ]] && ! command -v dsh >/dev/null; }; then
-    if [[ $1 == script ]]; then bash scripts/restore-pod-tools.sh --node-only; else bash scripts/restore-pod-tools.sh; fi
+    if [[ $1 == script ]]; then
+      bash scripts/restore-pod-tools.sh --node-only
+    else
+      bash scripts/restore-pod-tools.sh
+    fi
     source "$HARNESS_TOOLS_ROOT/env.sh"
   fi
   exec bash scripts/run-daily.sh "$1"

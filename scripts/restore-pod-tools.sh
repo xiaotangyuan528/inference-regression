@@ -29,8 +29,12 @@ export PATH="$node_home/bin:$tools/dsh/node_modules/.bin:$PATH"
 export DSH_HOME="$tools/dsh-home"
 node --version
 if [[ ${1:-} != --node-only ]]; then
-npm_config_engine_strict=true npm_config_strict_ssl=$([ "${HARNESS_ALLOW_INSECURE_TLS:-0}" = 1 ] && echo false || echo true) npm install --prefix "$tools/dsh" --registry "${HARNESS_NPM_REGISTRY:-https://registry.npmjs.org}" @deepseek-ai/dsh@0.2.2-rc.1
-dsh --version
+  npm_config_engine_strict=true \
+    npm_config_strict_ssl=$([ "${HARNESS_ALLOW_INSECURE_TLS:-0}" = 1 ] && echo false || echo true) \
+    npm install --prefix "$tools/dsh" \
+    --registry "${HARNESS_NPM_REGISTRY:-https://registry.npmjs.org}" \
+    @deepseek-ai/dsh@0.2.2-rc.1
+  dsh --version
 fi
 printf 'export PATH=%q:%q:"$PATH"\nexport DSH_HOME=%q\n' "$node_home/bin" "$tools/dsh/node_modules/.bin" "$DSH_HOME" > "$tools/env.sh"
 printf '\nRESTORE_OK\n'
