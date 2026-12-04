@@ -13,26 +13,34 @@
 将编排、环境准备、用例执行和结果归档做成可复用能力，让新增测试用例可以沿用已有流程。
 
 ```mermaid
-flowchart TB
-  subgraph L["图例"]
-    direction LR
-    LC["控制层"]:::ctl
-    LE["执行层"]:::exec
-    LR["环境层"]:::env
+flowchart TD
+  T["手动入口／定时调度"]
+  subgraph control["控制层"]
+    C["Workflow 核心<br/>维护状态、校验动作与依赖"]
+    A["动作选择<br/>DSH 或脚本"]
+    C <-->|状态与决策| A
   end
-  T["手动入口／定时调度"] --> C["Workflow 核心"]:::ctl
-  C -->|状态、可执行动作| A["动作选择 · DSH／脚本"]:::ctl
-  A -->|提交动作| C
-  C -->|校验后派发任务| E["任务执行与产物交接"]:::exec
-  E --> B["构建、安装、引擎管理"]:::exec
-  E --> U["业务用例与断言"]:::exec
-  E -->|退出状态、产物和证据| C
-  R["Pod／Docker · 算力、模型、依赖"]:::env -->|提供运行条件| E
-  C -->|整轮结论| F["清理、归档与通知"]:::exec
-  classDef ctl fill:#DBEAFE,stroke:#2563EB,color:#172554
-  classDef exec fill:#DCFCE7,stroke:#16A34A,color:#14532D
-  classDef env fill:#FFEDD5,stroke:#EA580C,color:#7C2D12
+  subgraph execution["执行层"]
+    E["任务执行与产物交接"]
+    B["构建 Wheel、安装、管理引擎"]
+    U["执行业务用例、输出断言"]
+    E --> B
+    E --> U
+  end
+  subgraph environment["环境层"]
+    R["Pod 或 Docker<br/>提供设备、模型、依赖和存储"]
+  end
+  F["运行收尾<br/>清理、归档、按策略通知"]
+  T --> C
+  C -->|派发已校验的任务| E
+  R -.->|提供运行条件| E
+  C -->|整轮结束| F
+  style control fill:#DBEAFE,stroke:#2563EB,color:#172554
+  style execution fill:#DCFCE7,stroke:#16A34A,color:#14532D
+  style environment fill:#FFEDD5,stroke:#EA580C,color:#7C2D12
 ```
+
+任务退出状态、产物和断言会回到 Workflow 核心，供下一轮决策使用。第 03 章时序图展示这条反馈路径。
 
 | 层级 | 职责 |
 |---|---|
