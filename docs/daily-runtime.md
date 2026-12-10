@@ -30,3 +30,22 @@ Docker 宿主机拥有最终归档和通知；容器只回传退出码、工作�
 通知策略由 UCM_NOTIFY_WHEN 控制。failure 仅通知异常（默认），always 同时通知成功，off 关闭自动发送。显式补发仍按会话检查送达记录。
 
 调度侧可用 `python3 scripts/daily/audit.py "$UCM_DAILY_ARCHIVE"` 列出未收尾的运行，其中也可能有正在执行的任务。该命令只读；释放设备前需核实原控制器及容器状态。
+
+## TC-02 单机 A2 逐层用例
+
+在已获得 8 张空闲 NPU 的 A2 宿主机执行。从实际分配中填写物理卡号，镜像使用已准备好的 vLLM-Ascend MiniMax-M2.7 镜像，模型目录指向完整的 W8A8 QuaRot 权重。环境中先配置 DSH 的模型地址、名称和 API Key。路径和镜像对应当前宿主机。
+
+```bash
+cd /data/zsx/code/inference-regression
+export UCM_TEST_NPU=0,1,2,3,4,5,6,7
+export UCM_DAILY_CASE=TC-02
+export UCM_DAILY_SOURCE_REF=refs/heads/main
+export UCM_MODEL=/data/models/MiniMax-M2.7-w8a8-QuaRot
+: "${UCM_DAILY_IMAGE:?Set the local MiniMax image}"
+export UCM_DAILY_IMAGE
+bash scripts/run-a2-docker-daily.sh dsh
+```
+
+用例配置位于 `tasks/daily/cases/TC-02.json`。容器启动时对卡号去重校验并映射设备，执行入口核对容器内可见卡数与用例 TP。DSH 经 `run-daily.sh` 加载 `workflows/daily.json`，每个步骤仍通过 `tasks/daily/dispatch.sh` 独立执行。未指定用例时继续执行原有每日场景。
+
+归档包含 `case.json`、物理卡号、镜像 ID、Wheel 校验值、两次请求与回答、指标快照及引擎日志。通过要求两次回答分别符合参考答案，逐层写入产生新的 FAKE 文件，重启后外部命中且逐层加载完成。UCM 的阶段指标结合原生 ASU 的 FAKE 路径日志确认缓存来源，需要的指标或日志缺失时记录为未完成。

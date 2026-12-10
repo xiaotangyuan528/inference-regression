@@ -1,0 +1,20 @@
+{
+  "id": "TC-02",
+  "model": "MiniMax-M2.7",
+  "model_type": "minimax_m2",
+  "quantization": "ascend",
+  "reasoning_parser": "minimax_m2_append_think",
+  "max_answer_tokens": 768,
+  "npu_count": 8,
+  "tensor_parallel_size": 8,
+  "expert_parallel": true,
+  "layerwise": true,
+  "max_model_len": 4096,
+  "prompt": {
+    "context_lines": 96,
+    "context_line": "Archive entry {number}: This entry records the equipment used to prepare the workshop. It contains no information about the venue.",
+    "fact": "The engineering workshop takes place in Shanghai. The Shenzhen team ships the spare equipment.",
+    "question": "In which city does the engineering workshop take place? Answer with the city name only.",
+    "accepted_answers": ["Shanghai", "The workshop takes place in Shanghai", "上海", "研讨会在上海举行"]
+  }
+}

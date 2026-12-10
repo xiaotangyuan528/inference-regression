@@ -9,6 +9,14 @@ export REGRESSION_RUNS_DIR="$(pwd)/runs"
 source_root=${UCM_SOURCE_DIR:-/workspace/code/unified-cache-management}
 source_config=${UCM_SOURCE_CONFIG:-/workspace/kvcache_data/ucm_config.yaml}
 session="$RUN_OUTPUT"
+repo=$(cd "$task_dir/../.." && pwd)
+probe=(node "$task_dir/probe.mjs")
+engine_args=()
+if [[ -n ${UCM_CASE_PROFILE:-} && $1 != cleanup ]]; then
+  case_args=$(python "$repo/tasks/daily/case_config.py" --engine-args "$UCM_CASE_PROFILE")
+  mapfile -t engine_args <<< "$case_args"
+  probe=(python "$repo/tasks/daily/case_probe.py")
+fi
 export UCM_FAKE_CACHE_DIR="$session/cache"
 mkdir -p "$UCM_FAKE_CACHE_DIR"
 pidfile="$session/engine.pid"
@@ -40,11 +48,11 @@ if [[ $1 == cleanup ]]; then stop_engine; exit; fi
 prepare() {
 : "${UCM_TEST_NPU:?Set UCM_TEST_NPU to an allocated, idle device}"
 export ASCEND_RT_VISIBLE_DEVICES="$UCM_TEST_NPU"
-transfer=$(python - "$source_config" "$session/ucm.yaml" "$port" <<'PY'
+transfer=$(python - "$source_config" "$session/ucm.yaml" "$port" "${UCM_CASE_PROFILE:-}" <<'PY'
 import json, os, socket, sys
 from pathlib import Path
 import yaml
-source, target, port = sys.argv[1:]
+source, target, port, profile = sys.argv[1:]
 with socket.socket() as sock:
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     sock.bind(("127.0.0.1", int(port)))
@@ -53,6 +61,8 @@ connector, = cfg["ucm_connectors"]
 store = connector["ucm_connector_config"]
 if (store.get("store_pipeline"), store.get("asu_mode"), store.get("asu_trans_provider_backend")) != ("ASU", "client", "fake"):
     raise SystemExit("Expected an ASU client with FAKE backend")
+if profile:
+    cfg["use_layerwise"] = json.loads(Path(profile).read_text())["layerwise"]
 store["asu_fake_backend_path"] = os.environ["UCM_FAKE_CACHE_DIR"]
 store["asu_fake_backend_complete_immediately"] = False
 Path(target).write_text(yaml.safe_dump(cfg))
@@ -65,7 +75,13 @@ git -C "$source_root" rev-parse HEAD > "$session/ucm-commit.txt"
 }
 
 start_engine() {
-  (cd "$source_root"; exec setsid vllm serve "$UCM_MODEL" --host 127.0.0.1 --port "$port" --kv-transfer-config "$transfer") >"$session/$1.log" 2>&1 &
+  if [[ -n ${UCM_CASE_PROFILE:-} ]]; then
+    export UCM_LOG_PATH="$session/$1-ucm"
+    export UCM_LOG_LEVEL=info
+    export PYTHONHASHSEED=0
+    mkdir -p "$UCM_LOG_PATH"
+  fi
+  (cd "$source_root"; exec setsid vllm serve "$UCM_MODEL" --host 127.0.0.1 --port "$port" --kv-transfer-config "$transfer" "${engine_args[@]}") >"$session/$1.log" 2>&1 &
   engine=$!
   printf "%s\n" "$engine" > "$pidfile"
   for ((i=0;i<300;i++)); do
@@ -89,11 +105,11 @@ case "$1" in
       echo "Injected write failure" >&2
       exit 1
     fi
-    UCM_MANAGED_COLD_START=1 RUN_OUTPUT="$session/write" node "$task_dir/probe.mjs" ;;
+    UCM_MANAGED_COLD_START=1 RUN_OUTPUT="$session/write" "${probe[@]}" ;;
   restart) stop_engine; prepare; start_engine readback-engine ;;
   readback)
     mkdir -p "$session/readback"
     UCM_WRITE_RUN_ID="$RUN_ID" UCM_WRITE_ARTIFACTS="$session/write" \
-      UCM_ASU_ERROR_COUNTERS=event-only RUN_OUTPUT="$session/readback" node "$task_dir/probe.mjs" ;;
+      UCM_ASU_ERROR_COUNTERS=event-only RUN_OUTPUT="$session/readback" "${probe[@]}" ;;
   *) exit 64 ;;
 esac

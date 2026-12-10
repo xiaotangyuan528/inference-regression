@@ -29,6 +29,10 @@ for key, relative in {
     if (output / relative).exists():
         artifacts[key] = str((output / relative).relative_to(session))
 
+for key, name in {"caseProfile": "case.json", "physicalNpus": "physical-npus.txt", "imageId": "image-id.txt"}.items():
+    if (session / name).is_file():
+        artifacts[key] = name
+
 # The old script-mode entry exposed these files at the session root.
 if mode == "script":
     for name, relative in {

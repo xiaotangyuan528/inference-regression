@@ -2,29 +2,50 @@
 set -euo pipefail
 umask 077
 repo=$(cd "$(dirname "$0")/.." && pwd)
-: "${UCM_TEST_NPU:?Set the allocated physical NPU number}"
-[[ $UCM_TEST_NPU =~ ^[0-9]+$ ]]
+: "${UCM_TEST_NPU:?Set the allocated physical NPU number or comma-separated list}"
+[[ $UCM_TEST_NPU =~ ^(0|[1-9][0-9]*)(,(0|[1-9][0-9]*))*$ ]] || { echo "Invalid NPU list" >&2; exit 2; }
+IFS=, read -ra physical_devices <<< "$UCM_TEST_NPU"
+declare -A seen_devices
+device_args=()
+for device in "${physical_devices[@]}"; do
+  [[ ! ${seen_devices[$device]+present} ]] || { echo "Duplicate NPU: $device" >&2; exit 2; }
+  seen_devices[$device]=1
+  device_args+=(--device "/dev/davinci$device")
+done
+logical_devices=$(seq -s, 0 "$((${#physical_devices[@]} - 1))")
+resource_devices=${UCM_TEST_NPU//,/-}
 root=${UCM_DOCKER_WORK_ROOT:-/data/zsx}
 export UCM_DAILY_ARCHIVE=${UCM_DAILY_ARCHIVE:-$root/reports/ucm-daily}
-export UCM_RESOURCE_KEY=${UCM_RESOURCE_KEY:-"$(hostname)-npu-$UCM_TEST_NPU"}
+export UCM_RESOURCE_KEY=${UCM_RESOURCE_KEY:-"$(hostname)-npu-$resource_devices"}
 daily_python=python3
 unset UCM_PARENT_SESSION
 source "$repo/scripts/daily/session.sh"
+phase=lock
+# Use physical-card locks so a multi-card job cannot overlap a single-card job.
+for device in "${physical_devices[@]}"; do
+  exec {card_lock}>"$archive/locks/$(hostname)-npu-$device.host.lock"
+  flock -n "$card_lock" || { echo "Physical NPU already in use: $device" >&2; exit 2; }
+done
 phase=docker-start
 exec > >(tee "$session/docker.log") 2>&1
+if [[ -n ${UCM_DAILY_CASE:-} ]]; then
+  : "${UCM_DAILY_IMAGE:?Set the validated image for this case}"
+  : "${UCM_MODEL:?Set the local model directory for this case}"
+fi
 image=$(docker image inspect "${UCM_DAILY_IMAGE:-quay.io/ascend/vllm-ascend:v0.23.0}" --format '{{.Id}}')
 model=${UCM_MODEL:-/data/models/Qwen3-4B}
 test -s "$model/config.json"
+printf '%s\n' "$image" > "$session/image-id.txt"
 tools=${HARNESS_TOOLS_ROOT:-$root/.dsh-tools}
 mkdir -p "$tools"
 tools=$(cd "$tools" && pwd)
-printf 'NPU mapping: host=%s container logical=0\n' "$UCM_TEST_NPU"
-# The physical ID selects the device node and lock; the single visible NPU has logical ID zero.
+printf 'NPU mapping: host=%s container logical=%s\n' "$UCM_TEST_NPU" "$logical_devices"
+printf '%s\n' "$UCM_TEST_NPU" > "$session/physical-npus.txt"
 args=(--rm --network host --shm-size "${UCM_SHM_SIZE:-2g}" --name "ucm-daily-$id"
-  --device "/dev/davinci$UCM_TEST_NPU" --device /dev/davinci_manager --device /dev/hisi_hdc
+  "${device_args[@]}" --device /dev/davinci_manager --device /dev/hisi_hdc
   -v "$repo:$repo:ro" -v "$archive:$archive" -v "$tools:$tools" -v "$model:/models/daily:ro"
   -v /usr/local/Ascend/driver:/usr/local/Ascend/driver:ro -w "$repo"
-  -e UCM_TEST_NPU=0 -e UCM_RESOURCE_KEY -e "UCM_PARENT_SESSION=$session" -e "UCM_DAILY_ARCHIVE=$archive"
+  -e "UCM_TEST_NPU=$logical_devices" -e UCM_RESOURCE_KEY -e "UCM_PARENT_SESSION=$session" -e "UCM_DAILY_ARCHIVE=$archive"
   -e "HARNESS_TOOLS_ROOT=$tools" -e UCM_MODEL=/models/daily)
 # Some A2 Docker installations ship without the optional docker-init binary.
 case ${UCM_DOCKER_INIT:-0} in
@@ -45,7 +66,7 @@ for dev in /dev/devmm_svm /dev/uburma /dev/ummu; do [[ ! -e $dev ]] || args+=(--
 for item in /usr/local/dcmi /usr/local/bin/npu-smi; do [[ ! -e $item ]] || args+=(-v "$item:$item:ro"); done
 for var in \
   http_proxy https_proxy no_proxy HTTP_PROXY HTTPS_PROXY NO_PROXY \
-  UCM_TEST_PORT UCM_DAILY_SOURCE_REF UCM_GIT_URL UCM_DAILY_TIMEOUT PIP_INDEX_URL; do
+  UCM_TEST_PORT UCM_DAILY_CASE UCM_DAILY_SOURCE_REF UCM_GIT_URL UCM_DAILY_TIMEOUT PIP_INDEX_URL; do
   args+=(-e "$var")
 done
 if [[ $mode == dsh ]]; then

@@ -1,0 +1,103 @@
+"""Exercise the named daily case without importing vLLM or requiring an NPU."""
+import json
+import sys
+import tempfile
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tasks/daily"))
+import case_config
+import case_probe
+
+
+class TC02(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        (self.root / "config.json").write_text('{"model_type":"minimax_m2"}', encoding="utf-8")
+        self.cards = "0,1,2,3,4,5,6,7"
+        self.profile = case_config.resolve("TC-02", self.root.as_posix(), self.cards)
+
+    def test_devices_and_engine_arguments(self):
+        self.assertEqual(self.profile["visible_devices"], self.cards.split(","))
+        self.assertTrue(self.profile["layerwise"])
+        args = case_config.engine_args(self.profile)
+        self.assertEqual(args[args.index("--tensor-parallel-size") + 1], "8")
+        for bad in ("0", "0,1,2,3,4,5,6,6", "0,1,2,3,4,5,6,07"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                case_config.resolve("TC-02", str(self.root), bad)
+
+    def test_missing_metrics_and_wrong_answer_are_distinct(self):
+        checks, missing = case_probe.evaluate(
+            "readback", "Not Shanghai", ["Shanghai"], {}, ["entry.bin"], ["entry.bin"], "", self.root
+        )
+        self.assertFalse(checks["answer_correct"])
+        self.assertFalse(checks["external_hit"])
+        self.assertIn(case_probe.READ[0], missing)
+
+    def test_detects_reset_and_rank_deltas(self):
+        before = case_probe.counters('ucm:load_bytes_total{rank="0"} 10')
+        after = case_probe.counters('ucm:load_bytes_total{rank="0"} 12\nucm:load_bytes_total{rank="1"} 3')
+        self.assertEqual(case_probe.difference(before, after)["ucm:load_bytes_total"], 5)
+        with self.assertRaises(case_probe.Incomplete):
+            case_probe.difference(after, before)
+
+    def test_write_and_readback_replay_with_distinct_valid_answers(self):
+        cache = self.root / "cache"
+        cache.mkdir()
+        phase, sent = {"name": "write", "answered": False}, []
+        logs = (
+            f"Init UCMLayerWiseConnector.\nSet AsuStore::TransProviderBackend to fake.\n"
+            f"Set AsuStore::FakeBackendPath to {cache}.\n"
+        )
+        for name in ("write-engine", "readback-engine"):
+            (self.root / f"{name}.log").write_text(logs, encoding="utf-8")
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def respond(self, body):
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(body.encode())
+
+            def do_GET(self):
+                names = case_probe.WRITE if phase["name"] == "write" else case_probe.READ
+                self.respond("\n".join(f"{name} {int(phase['answered'])}" for name in names)
+                             if self.path == "/metrics" else "ok")
+
+            def do_POST(self):
+                sent.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+                phase["answered"] = True
+                write = phase["name"] == "write"
+                if write:
+                    (cache / "entry.bin").write_bytes(b"fake cache")
+                answer = "Shanghai." if write else "The workshop takes place in Shanghai"
+                self.respond(json.dumps({"choices": [{"message": {"content": answer}}]}))
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        worker = threading.Thread(target=server.serve_forever)
+        worker.start()
+        try:
+            for name in ("write", "readback"):
+                phase.update(name=name, answered=False)
+                out = self.root / name
+                out.mkdir()
+                self.assertEqual(case_probe.run(
+                    self.profile, out, cache, self.root, f"http://127.0.0.1:{server.server_port}"
+                ), 0)
+                report = json.loads((out / "test-report.json").read_text(encoding="utf-8"))
+                self.assertEqual(report["case_id"], "TC-02")
+            self.assertEqual(sent[0], sent[1])
+        finally:
+            server.shutdown()
+            worker.join()
+            server.server_close()
+
+
+if __name__ == "__main__":
+    unittest.main()
