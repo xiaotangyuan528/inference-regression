@@ -30,6 +30,14 @@ class TC02(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 case_config.resolve("TC-02", str(self.root), bad)
 
+    def test_auto_uses_exactly_the_pods_visible_allocation(self):
+        config = case_config.resolve("TC-02", str(self.root), "auto", visible_count=8)
+        self.assertEqual(config["visible_devices"], self.cards.split(","))
+        self.assertEqual(config["npu_selection"], "pod_allocation")
+        for count in (0, 7, 9):
+            with self.subTest(count=count), self.assertRaisesRegex(ValueError, "Pod sees"):
+                case_config.resolve("TC-02", str(self.root), "auto", visible_count=count)
+
     def test_missing_metrics_and_wrong_answer_are_distinct(self):
         checks, missing = case_probe.evaluate(
             "readback", "Not Shanghai", ["Shanghai"], {}, ["entry.bin"], ["entry.bin"], "", self.root

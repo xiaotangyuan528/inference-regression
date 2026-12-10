@@ -47,7 +47,9 @@ stop_engine() {
 if [[ $1 == cleanup ]]; then stop_engine; exit; fi
 prepare() {
 : "${UCM_TEST_NPU:?Set UCM_TEST_NPU to an allocated, idle device}"
-export ASCEND_RT_VISIBLE_DEVICES="$UCM_TEST_NPU"
+if [[ $UCM_TEST_NPU != auto ]]; then
+  export ASCEND_RT_VISIBLE_DEVICES="$UCM_TEST_NPU"
+fi
 transfer=$(python - "$source_config" "$session/ucm.yaml" "$port" "${UCM_CASE_PROFILE:-}" <<'PY'
 import json, os, socket, sys
 from pathlib import Path

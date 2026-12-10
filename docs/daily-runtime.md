@@ -49,3 +49,7 @@ bash scripts/run-a2-docker-daily.sh dsh
 用例配置位于 `tasks/daily/cases/TC-02.json`。容器启动时对卡号去重校验并映射设备，执行入口核对容器内可见卡数与用例 TP。DSH 经 `run-daily.sh` 加载 `workflows/daily.json`，每个步骤仍通过 `tasks/daily/dispatch.sh` 独立执行。未指定用例时继续执行原有每日场景。
 
 归档包含 `case.json`、物理卡号、镜像 ID、Wheel 校验值、两次请求与回答、指标快照及引擎日志。通过要求两次回答分别符合参考答案，逐层写入产生新的 FAKE 文件，重启后外部命中且逐层加载完成。UCM 的阶段指标结合原生 ASU 的 FAKE 路径日志确认缓存来源，需要的指标或日志缺失时记录为未完成。
+
+### Pod 无人值守选卡
+
+由平台为单个 Pod 申请整组 8 张 NPU。Pod 启动后设置 `UCM_DAILY_CASE=TC-02` 和 `UCM_TEST_NPU=auto`，再调用 `bash scripts/run-daily-dsh.sh`。框架校验容器实际可见的卡数，沿用平台配置的设备可见范围。卡数与用例要求不一致时，预检以未完成退出。定时任务还需提前注入模型目录、DSH 网关和凭据。宿主机 Docker 入口继续使用显式物理卡号和逐卡锁。

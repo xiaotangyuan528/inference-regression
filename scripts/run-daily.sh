@@ -18,25 +18,19 @@ for tool in node python git timeout curl sha256sum flock setsid; do command -v "
 export UCM_MODEL=${UCM_MODEL:-/models/Qwen2.5-0.5B-Instruct}
 export UCM_TEST_PORT=${UCM_TEST_PORT:-18081}
 export PYTHONNOUSERSITE=1
+if [[ $UCM_TEST_NPU == auto && -z ${UCM_DAILY_CASE:-} ]]; then
+  echo "Automatic NPU selection requires a named case" >&2
+  exit 2
+fi
 test -s "$UCM_MODEL/config.json"
 unset UCM_CASE_PROFILE
 if [[ -n ${UCM_DAILY_CASE:-} ]]; then
   export UCM_CASE_PROFILE="$session/case.json"
   python "$repo/tasks/daily/case_config.py" "$UCM_DAILY_CASE" "$UCM_MODEL" "$UCM_TEST_NPU" "$UCM_CASE_PROFILE"
   export UCM_DAILY_SOURCE_REF=${UCM_DAILY_SOURCE_REF:-refs/heads/main}
-  ASCEND_RT_VISIBLE_DEVICES="$UCM_TEST_NPU" python - "$UCM_CASE_PROFILE" <<'PY'
-import json
-import sys
-from pathlib import Path
-
-import torch
-import torch_npu
-
-expected = json.loads(Path(sys.argv[1]).read_text())["npu_count"]
-actual = torch.npu.device_count()
-if actual != expected:
-    raise SystemExit(f"Case needs {expected} visible NPUs, but torch.npu sees {actual}")
-PY
+  if [[ $UCM_TEST_NPU == auto ]]; then
+    echo "NPU selection: use the devices already visible to this Pod"
+  fi
 fi
 unset UCM_DSH_DRIVER UCM_DSH_SCENARIO REGRESSION_ADAPTER REGRESSION_RUNS_DIR
 git -C "$repo" rev-parse HEAD > "$session/framework-commit.txt"
