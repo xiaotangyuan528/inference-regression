@@ -38,6 +38,19 @@ class DownloadTests(unittest.TestCase):
             self.assertEqual((path / "ucm-commit.txt").read_text().strip(), metadata["source_sha"])
             self.assertEqual((path / "wheel.sha256").read_text().strip(), metadata["sha256"] + "  dist/" + self.name)
 
+    def test_tls_exception_uses_independently_pinned_manifest(self):
+        wheel, metadata = self.artifact()
+        raw = json.dumps(metadata).encode()
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root)
+            with patch("download.urlopen", return_value=io.BytesIO(raw)) as fetch:
+                with self.assertRaisesRegex(ValueError, "manifest SHA-256 mismatch"):
+                    download(self.base, path, "0" * 64)
+                self.assertEqual(fetch.call_count, 1)
+            with patch("download.urlopen", side_effect=[io.BytesIO(raw), io.BytesIO(wheel)]):
+                download(self.base, path, hashlib.sha256(raw).hexdigest())
+            self.assertTrue((path / "wheel.sha256").exists())
+
     def test_rejects_simulation_wrong_sha_and_wrong_libraries(self):
         for error, expected in (
             ("runtime", "identity"), ("checksum", "SHA-256"), ("library", "native libraries"),

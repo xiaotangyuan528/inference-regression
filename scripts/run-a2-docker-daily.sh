@@ -20,6 +20,12 @@ export UCM_RESOURCE_KEY=${UCM_RESOURCE_KEY:-"$(hostname)-npu-$resource_devices"}
 daily_python=python3
 unset UCM_PARENT_SESSION
 source "$repo/scripts/daily/session.sh"
+if [[ ${UCM_DAILY_INSECURE_DOWNLOADS:-0} == 1 ]]; then
+  [[ $mode == script && -n ${UCM_DAILY_WHEEL_BASE:-} && ${UCM_DAILY_WHEEL_MANIFEST_SHA256:-} =~ ^[a-f0-9]{64}$ ]] || {
+    echo 'Temporary TLS exception requires script mode, a candidate Release and its pinned manifest SHA-256' >&2
+    exit 2
+  }
+fi
 phase=lock
 # Use physical-card locks so a multi-card job cannot overlap a single-card job.
 for device in "${physical_devices[@]}"; do
@@ -66,7 +72,7 @@ for dev in /dev/devmm_svm /dev/uburma /dev/ummu; do [[ ! -e $dev ]] || args+=(--
 for item in /usr/local/dcmi /usr/local/bin/npu-smi /etc/hccn.conf; do [[ ! -e $item ]] || args+=(-v "$item:$item:ro"); done
 for var in \
   http_proxy https_proxy no_proxy HTTP_PROXY HTTPS_PROXY NO_PROXY \
-  UCM_TEST_PORT UCM_DAILY_CASE UCM_DAILY_WHEEL_BASE UCM_DAILY_SOURCE_REF UCM_GIT_URL UCM_DAILY_TIMEOUT UCM_ENGINE_READY_SECONDS UCM_ASCEND_INIT PIP_INDEX_URL \
+  UCM_TEST_PORT UCM_DAILY_CASE UCM_DAILY_WHEEL_BASE UCM_DAILY_WHEEL_MANIFEST_SHA256 UCM_DAILY_INSECURE_DOWNLOADS UCM_DAILY_SOURCE_REF UCM_GIT_URL UCM_DAILY_TIMEOUT UCM_ENGINE_READY_SECONDS UCM_ASCEND_INIT PIP_INDEX_URL \
   HCCL_OP_EXPANSION_MODE HCCL_BUFFSIZE PYTORCH_NPU_ALLOC_CONF; do
   args+=(-e "$var")
 done

@@ -19,10 +19,23 @@ if [ "${HARNESS_ALLOW_INSECURE_TLS:-0}" = 1 ]; then
   echo 'Explicit option enabled: TLS certificate verification skipped for downloads'
   curl_args+=(-k)
 fi
+node_sha=
+if [[ ${UCM_DAILY_INSECURE_DOWNLOADS:-0} == 1 ]]; then
+  [[ ${1:-} == --node-only && $arch == arm64 && $version == v24.22.3 ]] || {
+    echo 'Temporary TLS exception supports the pinned ARM64 Node-only bootstrap' >&2
+    exit 2
+  }
+  node_sha=261af2af250dfd7e9f25cf151d1b2713a0adf8f10a9ad116c4947f68627affe8
+  curl_args+=(-k --proto '=https' --proto-redir '=https')
+fi
 if [ ! -x "$node_home/bin/node" ]; then
   curl "${curl_args[@]}" -o "$download/$archive" "https://nodejs.org/dist/$version/$archive"
-  curl "${curl_args[@]}" -o "$download/SHASUMS256.txt" "https://nodejs.org/dist/$version/SHASUMS256.txt"
-  (cd "$download"; grep "  $archive$" SHASUMS256.txt > selected.sha256; sha256sum -c selected.sha256)
+  if [[ -n $node_sha ]]; then
+    (cd "$download"; printf '%s  %s\n' "$node_sha" "$archive" | sha256sum -c -)
+  else
+    curl "${curl_args[@]}" -o "$download/SHASUMS256.txt" "https://nodejs.org/dist/$version/SHASUMS256.txt"
+    (cd "$download"; grep "  $archive$" SHASUMS256.txt > selected.sha256; sha256sum -c selected.sha256)
+  fi
   tar -xzf "$download/$archive" -C "$tools"
 fi
 export PATH="$node_home/bin:$tools/dsh/node_modules/.bin:$PATH"

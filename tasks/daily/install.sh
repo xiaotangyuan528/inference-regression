@@ -11,7 +11,15 @@ mkdir "$check"
 cd "$check"
 python -m venv --system-site-packages "$check/runtime-env"
 source "$check/runtime-env/bin/activate"
-python -m pip install --ignore-installed --no-deps "$wheel" 'wrapt==1.17.2'
+if [[ ${UCM_DAILY_INSECURE_DOWNLOADS:-0} == 1 ]]; then
+  wrapt=wrapt-1.17.2-cp312-cp312-manylinux_2_17_aarch64.manylinux2014_aarch64.whl
+  url=https://files.pythonhosted.org/packages/73/54/3bfe5a1febbbccb7a2f77de47b989c0b85ed3a6a41614b104204a788c20e/$wrapt
+  curl -q -kfLsS --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 120 -o "$wrapt" "$url"
+  printf '%s  %s\n' 5bb1d0dbf99411f3d871deb6faa9aabb9d4e744d67dcaaa05399af89d847a91d "$wrapt" | sha256sum -c -
+  python -m pip install --no-index --ignore-installed --no-deps "$wheel" "./$wrapt"
+else
+  python -m pip install --ignore-installed --no-deps "$wheel" 'wrapt==1.17.2'
+fi
 # Prefer the installed Wheel while keeping the image's CANN Python paths.
 site=$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')
 export PYTHONPATH="$site${PYTHONPATH:+:$PYTHONPATH}"

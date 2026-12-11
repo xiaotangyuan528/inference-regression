@@ -4,6 +4,12 @@ umask 077
 repo=$(cd "$(dirname "$0")/.." && pwd)
 
 source "$repo/scripts/daily/session.sh"
+if [[ ${UCM_DAILY_INSECURE_DOWNLOADS:-0} == 1 ]]; then
+  [[ $mode == script && -n ${UCM_DAILY_WHEEL_BASE:-} && ${UCM_DAILY_WHEEL_MANIFEST_SHA256:-} =~ ^[a-f0-9]{64}$ ]] || {
+    echo 'Temporary TLS exception requires script mode, a candidate Release and its pinned manifest SHA-256' >&2
+    exit 2
+  }
+fi
 exec > >(tee "$session/launch.log") 2>&1
 : "${UCM_TEST_NPU:?Set UCM_TEST_NPU to an allocated idle NPU}"
 resource=${UCM_RESOURCE_KEY:-"$(hostname)-npu-${UCM_TEST_NPU//,/-}"}
