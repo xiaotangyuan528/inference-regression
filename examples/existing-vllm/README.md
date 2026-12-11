@@ -1,6 +1,6 @@
 # Existing vLLM service probe
 
-From the repository root inside the Pod:
+From the repository root inside the container:
 
 ```sh
 node cli.mjs run script success --config examples/existing-vllm/config.json
@@ -20,4 +20,4 @@ Open result.json and output/test-report.json in the printed run directory.
 Exit 0 means the three checks passed, 1 means a check failed, and 2 means
 the execution or evidence was incomplete. Raw responses, metrics and file
 snapshots are saved under output/. Export the run directory before deleting
-the Pod if its filesystem is ephemeral.
+the container if its filesystem is ephemeral.

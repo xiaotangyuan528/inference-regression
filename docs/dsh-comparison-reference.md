@@ -12,9 +12,7 @@
 
 ## 已有证据和当前入口
 
-A2 Pod 的轻量服务实验中，DSH 对延迟就绪选择等待并通过，对配置缺失判为失败。延迟场景有两次纠正。已有证据支持验证可行性，真实每日构建中的判断准确性和维护收益仍待验证。
-
-核对入口时发现，`scripts/run-daily-fake-wheel.sh` 调用 `scripts/run-daily.sh script`，与 DSH 共用七步任务，当前为脚本模式。已有 `examples/existing-vllm/run-dsh.mjs` 是 DSH 入口。开展本对照前应核对实际调用链，确认 DSH 侧确实用 headless 决策，并读取独立任务的结果。
+使用 `scripts/run-a2-docker-daily.sh` 选择 `dsh` 或 `script`。两种策略共用相同任务。对照时检查 DSH 独立决策和任务结果。
 
 ## 未见故障日志对照
 

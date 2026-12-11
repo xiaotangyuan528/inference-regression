@@ -93,9 +93,9 @@ docker run "${args[@]}" --entrypoint /bin/bash "$image" -c '
   if [[ -r "$HARNESS_TOOLS_ROOT/env.sh" ]]; then source "$HARNESS_TOOLS_ROOT/env.sh"; fi
   if ! command -v node >/dev/null || { [[ $1 == dsh ]] && ! command -v dsh >/dev/null; }; then
     if [[ $1 == script ]]; then
-      bash scripts/restore-pod-tools.sh --node-only
+      bash scripts/restore-daily-tools.sh --node-only
     else
-      bash scripts/restore-pod-tools.sh
+      bash scripts/restore-daily-tools.sh
     fi
     source "$HARNESS_TOOLS_ROOT/env.sh"
   fi

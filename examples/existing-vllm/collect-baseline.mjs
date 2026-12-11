@@ -50,7 +50,7 @@ const report = { collectedAt: new Date().toISOString(), node: process.version, p
   fingerprints: [...paths.map(p => fingerprint(join(repo,p))), fingerprint(config), fingerprint(join(model,'config.json'))],
   limitations: ['Does not prove compiled binary matches source HEAD.',
     'Build flags, container image digest and model weight revision require build/deployment evidence.',
-    'Mount information alone does not prove persistence after Pod deletion.',
+    'Mount information alone does not prove persistence after container removal.',
     'No inference or DSH orchestration is executed.'] };
 writeFileSync(join(out,'baseline.json'), JSON.stringify(report,null,2), { mode: 0o600 });
 const summary = { evidence: out, frameworkCommit: checks.framework_commit.output.trim(),

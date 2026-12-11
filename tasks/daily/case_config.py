@@ -14,18 +14,11 @@ def resolve(case_id, model, devices, visible_count=None):
     case = json.loads((CASES / f"{case_id}.json").read_text(encoding="utf-8"))
     if case["id"] != case_id:
         raise ValueError("Case ID does not match the profile")
-    if devices == "auto":
-        if visible_count != case["npu_count"]:
-            raise ValueError(
-                f"{case_id} requires {case['npu_count']} NPUs, but the Pod sees {visible_count}"
-            )
-        cards = [str(index) for index in range(visible_count)]
-    else:
-        if not re.fullmatch(r"(?:0|[1-9][0-9]*)(?:,(?:0|[1-9][0-9]*))*", devices):
-            raise ValueError("Expected a comma-separated list of NPU numbers")
-        cards = devices.split(",")
-        if visible_count is not None and visible_count != len(cards):
-            raise ValueError(f"Assigned {len(cards)} NPUs, but the runtime sees {visible_count}")
+    if not re.fullmatch(r"(?:0|[1-9][0-9]*)(?:,(?:0|[1-9][0-9]*))*", devices):
+        raise ValueError("Expected a comma-separated list of Docker-visible NPU numbers")
+    cards = devices.split(",")
+    if visible_count is not None and visible_count != len(cards):
+        raise ValueError(f"Assigned {len(cards)} NPUs, but the runtime sees {visible_count}")
     if len(set(cards)) != len(cards) or len(cards) != case["npu_count"]:
         raise ValueError(f"{case_id} requires {case['npu_count']} distinct NPUs")
     if case["tensor_parallel_size"] != len(cards):
@@ -34,7 +27,7 @@ def resolve(case_id, model, devices, visible_count=None):
     if model_config.get("model_type") != case["model_type"]:
         raise ValueError(f"{case_id} requires model type {case['model_type']}")
     return {**case, "model_path": model, "visible_devices": cards,
-            "npu_selection": "pod_allocation" if devices == "auto" else "explicit"}
+            "npu_selection": "explicit"}
 
 
 def engine_args(case):
@@ -58,9 +51,8 @@ def main(argv):
         print("\n".join(engine_args(json.loads(Path(argv[1]).read_text(encoding="utf-8")))))
         return
     case_id, model, devices, output = argv
-    if devices != "auto":
-        resolve(case_id, model, devices)
-        os.environ["ASCEND_RT_VISIBLE_DEVICES"] = devices
+    resolve(case_id, model, devices)
+    os.environ["ASCEND_RT_VISIBLE_DEVICES"] = devices
     import torch
     import torch_npu  # Registers torch.npu.
 

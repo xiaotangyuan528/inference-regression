@@ -12,7 +12,7 @@ for tool in python curl sha256sum; do command -v "$tool" >/dev/null; done
 if ! command -v node >/dev/null; then
   export HARNESS_TOOLS_ROOT=${HARNESS_TOOLS_ROOT:-/workspace/.dsh-tools}
   if [ ! -s "$HARNESS_TOOLS_ROOT/env.sh" ]; then
-    bash "$repo/scripts/restore-pod-tools.sh"
+    bash "$repo/scripts/restore-daily-tools.sh"
   fi
   source "$HARNESS_TOOLS_ROOT/env.sh"
 fi
