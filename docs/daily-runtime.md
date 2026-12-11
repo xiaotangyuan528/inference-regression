@@ -57,7 +57,9 @@ bash scripts/run-a2-docker-daily.sh dsh
 ### 从候选 Release 获取 Wheel
 
 设置 `UCM_DAILY_WHEEL_BASE` 为指定候选 Release 的资产目录，例如
-`https://github.com/xiaotangyuan528/unified-cache-management/releases/download/kvclient-ascend-0.1.0rc3`。
+`https://github.com/xiaotangyuan528/unified-cache-management/releases/download/kvclient-ascend-0.1.0rc4`。
 入口从该目录读取 `wheel-result.json`，下载其中指定的昇腾 ARM64 Python 3.12 FAKE Wheel，并检查版本、SHA-256 和原生库。报告保留制品清单和源码提交。
 Pod 调用 `bash scripts/run-daily-dsh.sh`，独立链路排障可用 `bash scripts/run-daily.sh script`，Docker 入口透传同一个变量。
 DSH workflow 的首个独立任务为 `download`，随后按状态调度安装和用例。源码构建入口保持可用。
+
+TC-02 在 Pod 上可直接调用 `bash scripts/run-pod-candidate-tc02.sh RELEASE_ASSET_BASE script` 做独立排障。正式调度用同一入口并选择 `dsh`。
