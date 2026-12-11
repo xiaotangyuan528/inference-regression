@@ -10,5 +10,9 @@ source "$check/runtime-env/bin/activate"
 site=$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')
 export PYTHONPATH="$site${PYTHONPATH:+:$PYTHONPATH}"
 export PATH="$check/bin:$PATH"
-export UCM_SOURCE_DIR="${DAILY_SOURCE:-$job/source}" UCM_SOURCE_CONFIG="$check/fake.yaml"
+export UCM_SOURCE_CONFIG="$check/fake.yaml"
+export UCM_SOURCE_DIR="$job/source"
+if [[ -n ${UCM_DAILY_WHEEL_BASE:-} ]]; then
+  export UCM_SOURCE_DIR="$check" UCM_VERIFIED_WHEEL_COMMIT="${DAILY_COMMIT:?}"
+fi
 exec bash "$handler" "$@"

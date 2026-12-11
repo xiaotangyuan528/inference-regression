@@ -1,0 +1,46 @@
+[
+  {
+    "id": "download",
+    "needs": [],
+    "reports": []
+  },
+  {
+    "id": "install",
+    "needs": [
+      "download"
+    ],
+    "reports": []
+  },
+  {
+    "id": "start",
+    "needs": [
+      "install"
+    ],
+    "reports": []
+  },
+  {
+    "id": "write",
+    "needs": [
+      "start"
+    ],
+    "reports": [
+      "write/test-report.json"
+    ]
+  },
+  {
+    "id": "restart",
+    "needs": [
+      "write"
+    ],
+    "reports": []
+  },
+  {
+    "id": "readback",
+    "needs": [
+      "restart"
+    ],
+    "reports": [
+      "readback/test-report.json"
+    ]
+  }
+]

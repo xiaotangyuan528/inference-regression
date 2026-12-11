@@ -22,7 +22,7 @@ output = run / "output"
 artifacts = {}
 for key, relative in {
     "commit": "ucm-commit.txt", "wheelChecksum": "wheel.sha256",
-    "wheelDirectory": "dist", "buildOptions": "build-options.txt",
+    "wheelDirectory": "dist", "wheelManifest": "wheel-result.json", "buildOptions": "build-options.txt",
     "installCheck": "runtime/install-check.log", "writeEvidence": "write",
     "readbackEvidence": "readback"
 }.items():

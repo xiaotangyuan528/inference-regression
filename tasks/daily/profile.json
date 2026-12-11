@@ -48,8 +48,8 @@
       "inputs": [
         "runtime",
         "installation",
-        "source",
-        "checksum"
+        "checksum",
+        "commit"
       ],
       "outputs": [
         "engine"
@@ -59,9 +59,9 @@
       "handler": "engine.sh",
       "inputs": [
         "runtime",
-        "source",
         "checksum",
-        "engine"
+        "engine",
+        "commit"
       ],
       "outputs": [
         "write",
@@ -73,9 +73,9 @@
       "handler": "engine.sh",
       "inputs": [
         "runtime",
-        "source",
         "checksum",
-        "engine"
+        "engine",
+        "commit"
       ],
       "outputs": [
         "engine"
@@ -85,12 +85,12 @@
       "handler": "engine.sh",
       "inputs": [
         "runtime",
-        "source",
         "checksum",
         "engine",
         "write",
         "request",
-        "answer"
+        "answer",
+        "commit"
       ],
       "outputs": [
         "readback"
@@ -100,6 +100,15 @@
       "handler": "engine.sh",
       "inputs": [],
       "outputs": []
+    },
+    "download": {
+      "handler": "download.sh",
+      "inputs": [],
+      "outputs": [
+        "commit",
+        "wheel",
+        "checksum"
+      ]
     }
   }
 }

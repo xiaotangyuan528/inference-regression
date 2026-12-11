@@ -66,7 +66,7 @@ for dev in /dev/devmm_svm /dev/uburma /dev/ummu; do [[ ! -e $dev ]] || args+=(--
 for item in /usr/local/dcmi /usr/local/bin/npu-smi; do [[ ! -e $item ]] || args+=(-v "$item:$item:ro"); done
 for var in \
   http_proxy https_proxy no_proxy HTTP_PROXY HTTPS_PROXY NO_PROXY \
-  UCM_TEST_PORT UCM_DAILY_CASE UCM_DAILY_SOURCE_REF UCM_GIT_URL UCM_DAILY_TIMEOUT PIP_INDEX_URL; do
+  UCM_TEST_PORT UCM_DAILY_CASE UCM_DAILY_WHEEL_BASE UCM_DAILY_SOURCE_REF UCM_GIT_URL UCM_DAILY_TIMEOUT PIP_INDEX_URL; do
   args+=(-e "$var")
 done
 if [[ $mode == dsh ]]; then

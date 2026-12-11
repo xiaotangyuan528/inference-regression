@@ -53,3 +53,11 @@ bash scripts/run-a2-docker-daily.sh dsh
 ### Pod 无人值守选卡
 
 由平台为单个 Pod 申请整组 8 张 NPU。Pod 启动后设置 `UCM_DAILY_CASE=TC-02` 和 `UCM_TEST_NPU=auto`，再调用 `bash scripts/run-daily-dsh.sh`。框架校验容器实际可见的卡数，沿用平台配置的设备可见范围。卡数与用例要求不一致时，预检以未完成退出。定时任务还需提前注入模型目录、DSH 网关和凭据。宿主机 Docker 入口继续使用显式物理卡号和逐卡锁。
+
+### 从候选 Release 获取 Wheel
+
+设置 `UCM_DAILY_WHEEL_BASE` 为指定候选 Release 的资产目录，例如
+`https://github.com/xiaotangyuan528/unified-cache-management/releases/download/kvclient-ascend-0.1.0rc3`。
+入口从该目录读取 `wheel-result.json`，下载其中指定的昇腾 ARM64 Python 3.12 FAKE Wheel，并检查版本、SHA-256 和原生库。报告保留制品清单和源码提交。
+Pod 调用 `bash scripts/run-daily-dsh.sh`，独立链路排障可用 `bash scripts/run-daily.sh script`，Docker 入口透传同一个变量。
+DSH workflow 的首个独立任务为 `download`，随后按状态调度安装和用例。源码构建入口保持可用。

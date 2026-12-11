@@ -39,7 +39,7 @@ node --input-type=module - "$repo" "$session" "$resource" <<'JS'
 import fs from 'node:fs';
 import path from 'node:path';
 const [repo, session, resource] = process.argv.slice(2);
-const workflow = path.join(repo, 'workflows/daily.json');
+const workflow = path.join(repo, process.env.UCM_DAILY_WHEEL_BASE ? 'workflows/daily-wheel.json' : 'workflows/daily.json');
 const task = path.join(repo, 'tasks/daily/dispatch.sh');
 fs.writeFileSync(process.env.UCM_WORKFLOW_CONFIG, JSON.stringify({
   runId: fs.readFileSync(path.join(session, 'run-id'), 'utf8').trim(), adapter: 'process', taskShell: 'bash', taskScript: task, cleanupScript: task,

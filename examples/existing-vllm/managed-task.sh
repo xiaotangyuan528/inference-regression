@@ -73,7 +73,11 @@ transfer = {"kv_connector": "UCMConnector", "kv_connector_module_path": "ucm.int
 print(json.dumps(transfer))
 PY
 )
-git -C "$source_root" rev-parse HEAD > "$session/ucm-commit.txt"
+if [[ -n ${UCM_VERIFIED_WHEEL_COMMIT:-} ]]; then
+  grep -Eq '^[a-f0-9]{40}$' "$UCM_VERIFIED_WHEEL_COMMIT"
+else
+  git -C "$source_root" rev-parse HEAD > "$session/ucm-commit.txt"
+fi
 }
 
 start_engine() {
