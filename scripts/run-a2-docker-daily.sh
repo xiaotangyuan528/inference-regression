@@ -63,10 +63,11 @@ if [[ -n ${UCM_CA_BUNDLE:-} ]]; then
     -e "NODE_EXTRA_CA_CERTS=$pem")
 fi
 for dev in /dev/devmm_svm /dev/uburma /dev/ummu; do [[ ! -e $dev ]] || args+=(--device "$dev"); done
-for item in /usr/local/dcmi /usr/local/bin/npu-smi; do [[ ! -e $item ]] || args+=(-v "$item:$item:ro"); done
+for item in /usr/local/dcmi /usr/local/bin/npu-smi /etc/hccn.conf; do [[ ! -e $item ]] || args+=(-v "$item:$item:ro"); done
 for var in \
   http_proxy https_proxy no_proxy HTTP_PROXY HTTPS_PROXY NO_PROXY \
-  UCM_TEST_PORT UCM_DAILY_CASE UCM_DAILY_WHEEL_BASE UCM_DAILY_SOURCE_REF UCM_GIT_URL UCM_DAILY_TIMEOUT PIP_INDEX_URL; do
+  UCM_TEST_PORT UCM_DAILY_CASE UCM_DAILY_WHEEL_BASE UCM_DAILY_SOURCE_REF UCM_GIT_URL UCM_DAILY_TIMEOUT UCM_ENGINE_READY_SECONDS UCM_ASCEND_INIT PIP_INDEX_URL \
+  HCCL_OP_EXPANSION_MODE HCCL_BUFFSIZE PYTORCH_NPU_ALLOC_CONF; do
   args+=(-e "$var")
 done
 if [[ $mode == dsh ]]; then
@@ -75,6 +76,14 @@ fi
 rc=0
 docker run "${args[@]}" --entrypoint /bin/bash "$image" -c '
   set -eu
+  if [[ ${UCM_ASCEND_INIT:-0} == 1 ]]; then
+    set +u
+    for env in /usr/local/Ascend/ascend-toolkit/set_env.sh /usr/local/Ascend/cann-9.0.0/share/info/ascendnpu-ir/bin/set_env.sh; do
+      if [[ -r "$env" ]]; then source "$env"; fi
+    done
+    if [[ -r /usr/local/Ascend/nnal/atb/set_env.sh ]]; then source /usr/local/Ascend/nnal/atb/set_env.sh --cxx_abi=1; fi
+    set -u
+  fi
   if [[ -r "$HARNESS_TOOLS_ROOT/env.sh" ]]; then source "$HARNESS_TOOLS_ROOT/env.sh"; fi
   if ! command -v node >/dev/null || { [[ $1 == dsh ]] && ! command -v dsh >/dev/null; }; then
     if [[ $1 == script ]]; then

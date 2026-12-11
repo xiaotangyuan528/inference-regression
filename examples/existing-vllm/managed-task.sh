@@ -81,6 +81,9 @@ fi
 }
 
 start_engine() {
+  local ready_seconds=${UCM_ENGINE_READY_SECONDS:-600}
+  [[ $ready_seconds =~ ^[1-9][0-9]{0,4}$ ]] || { echo "Invalid UCM_ENGINE_READY_SECONDS" >&2; return 2; }
+  local deadline=$((SECONDS + ready_seconds))
   if [[ -n ${UCM_CASE_PROFILE:-} ]]; then
     export UCM_LOG_PATH="$session/$1-ucm"
     export UCM_LOG_LEVEL=info
@@ -90,7 +93,7 @@ start_engine() {
   (cd "$source_root"; exec setsid vllm serve "$UCM_MODEL" --host 127.0.0.1 --port "$port" --kv-transfer-config "$transfer" "${engine_args[@]}") >"$session/$1.log" 2>&1 &
   engine=$!
   printf "%s\n" "$engine" > "$pidfile"
-  for ((i=0;i<300;i++)); do
+  while ((SECONDS < deadline)); do
     if ! kill -0 "$engine" 2>/dev/null; then
       echo "Engine exited. See $session/$1.log" >&2
       return 2
@@ -98,7 +101,7 @@ start_engine() {
     if curl --noproxy '*' -fsS --max-time 2 "$UCM_SERVICE_URL/health" >/dev/null 2>&1; then return; fi
     sleep 2
   done
-  echo "Engine readiness timed out. See $session/$1.log" >&2
+  echo "Engine readiness timed out after ${ready_seconds}s. See $session/$1.log" >&2
   return 2
 }
 case "$1" in

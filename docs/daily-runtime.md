@@ -65,3 +65,5 @@ DSH workflow 的首个独立任务为 `download`，随后按状态调度安装�
 TC-02 在 Pod 上可直接调用 `bash scripts/run-pod-candidate-tc02.sh RELEASE_ASSET_BASE script` 做独立排障。正式调度用同一入口并选择 `dsh`。
 
 已验证 Fork 出包和 Harness 下载校验。候选 kvclient-ascend-0.1.0rc4 的 Actions 运行 48733738148 已通过，实际下载的 Wheel SHA-256 为 8ffc207b033e1e9754292e76b38f6586ae5b99ffe6fa587d6e4056fd9fba8228，三项原生库检查通过。A2 上安装与 TC-02 回读结果待实际运行确认。
+
+A2 Docker 上的候选 Wheel 联调使用实际模型目录和镜像。对需要额外初始化的镜像可设置 UCM_ASCEND_INIT=1，并通过 UCM_ENGINE_READY_SECONDS 调整每次模型启动等待。Docker 入口将 HCCL_OP_EXPANSION_MODE、HCCL_BUFFSIZE 和 PYTORCH_NPU_ALLOC_CONF 透传给容器。
