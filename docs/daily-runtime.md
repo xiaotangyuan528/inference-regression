@@ -63,3 +63,5 @@ Pod 调用 `bash scripts/run-daily-dsh.sh`，独立链路排障可用 `bash scri
 DSH workflow 的首个独立任务为 `download`，随后按状态调度安装和用例。源码构建入口保持可用。
 
 TC-02 在 Pod 上可直接调用 `bash scripts/run-pod-candidate-tc02.sh RELEASE_ASSET_BASE script` 做独立排障。正式调度用同一入口并选择 `dsh`。
+
+已验证 Fork 出包和 Harness 下载校验。候选 kvclient-ascend-0.1.0rc4 的 Actions 运行 48733738148 已通过，实际下载的 Wheel SHA-256 为 8ffc207b033e1e9754292e76b38f6586ae5b99ffe6fa587d6e4056fd9fba8228，三项原生库检查通过。A2 上安装与 TC-02 回读结果待实际运行确认。
