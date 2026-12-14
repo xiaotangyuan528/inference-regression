@@ -12,9 +12,15 @@ run = session / run_id
 report = run / "result.json"
 result = {}
 if report.exists():
-    result = json.loads(report.read_text())
-    for name, step in result["steps"].items():
-        if step["state"] in {"failed", "incomplete"}:
+    try:
+        result = json.loads(report.read_text())
+    except (OSError, ValueError):
+        result = {}
+    if (not isinstance(result, dict) or result.get("runId") != run_id
+            or not isinstance(result.get("steps"), dict)):
+        result = {}
+    for name, step in result.get("steps", {}).items():
+        if isinstance(step, dict) and step.get("state") in {"failed", "incomplete"}:
             phase = name
             break
 
@@ -50,9 +56,37 @@ if mode == "script":
     if result:
         (session / "test-run-ids.txt").write_text(run_id + "\n")
 
+def valid_case_reports():
+    profile = session / "case.json"
+    if not profile.exists():
+        return True  # Legacy unnamed run.
+    try:
+        case_id = json.loads(profile.read_text())["id"]
+        for task in ("write", "readback"):
+            data = json.loads((output / task / "test-report.json").read_text())
+            checks = data["checks"]
+            if (data["case_id"] != case_id or not isinstance(checks, dict)
+                    or not checks or not all(value is True for value in checks.values())
+                    or data["checked"] != len(checks) or data["passed"] != len(checks)
+                    or data["failed"] != 0):
+                return False
+        return True
+    except (KeyError, OSError, TypeError, ValueError):
+        return False
+
+
 status = result.get("status", "incomplete")
-if not result and code == 0:
-    code = 2
+if code == 0:
+    steps = result.get("steps", {})
+    required = {"install", "start", "write", "restart", "readback"}
+    required.update({"download"} if "download" in steps else {"source", "build"})
+    if (status != "passed" or result.get("exitCode") != 0 or not required <= steps.keys()
+            or result.get("violations") or result.get("interrupted") or result.get("orchestratorError")
+            or not isinstance(result.get("cleanup"), dict)
+            or result["cleanup"].get("status") != "clean" or not valid_case_reports()
+            or not all(isinstance(step, dict) and step.get("state") == "succeeded"
+                       for step in steps.values())):
+        code, status, phase = 2, "incomplete", "report-validation"
 if status == "passed" and code != 0:
     status = "incomplete"
 

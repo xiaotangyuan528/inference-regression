@@ -44,7 +44,13 @@ def submit(config, environ):
         print(f"Running {name}", flush=True)
         results[name] = subprocess.run(["bash", str(ENTRY), "dsh"], env=env).returncode
     print(json.dumps(results))
-    return 2 if any(results.values()) else 0
+    # Preserve the workflow status priority across all selected cases.
+    codes = set(results.values())
+    if 3 in codes:
+        return 3
+    if codes - {0, 1}:
+        return 2
+    return 1 if 1 in codes else 0
 
 
 if __name__ == "__main__":

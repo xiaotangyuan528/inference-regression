@@ -28,7 +28,7 @@ else:
 
     class DailyConnector(UCMConnector):
         def observe(self, event):
-            if type(self.connector).__name__ in {"UCMDirectConnector", "UCMHybridLinearAttentionConnector"}:
+            if type(self.connector).__name__ in {"UCMDirectConnector", "UCMHybridLinearAttentionConnector", "UCMFAWAConnector"}:
                 if getattr(self.connector, "use_layerwise", None) is False:
                     record(event)
 

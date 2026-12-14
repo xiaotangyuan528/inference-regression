@@ -77,6 +77,8 @@ TC-02 可在现有 Docker 入口设置 UCM_DAILY_MODEL_VARIANT=fp8。启动前�
 
 ### 运行本轮
 
+指定 UCM_DAILY_TIMEOUT 时 DSH 和脚本都会限制整轮编排时长，超时按未完成处理。最终报告与当前运行 ID、退出状态、必要步骤或用例报告不一致时，阶段记为 report-validation。批量退出码见[用例说明](daily-additional-cases.md)。
+
 按[用例配置](daily-additional-cases.md) 准备宿主机和 DSH 环境。Mooncake 镜像需要匹配接口提交的 Store、CANN、推理引擎和 Python 依赖，另需可访问的 Master。插件与 SDK 由每日任务安装，下载必须通过 TLS 校验。
 
 ```bash

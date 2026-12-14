@@ -46,12 +46,12 @@
 
 ## 接入现有 Docker Workflow
 
-四组使用同一 A2 Docker 宿主入口 `scripts/run-a2-docker-daily.sh`。正式路径选择 `dsh`，在容器内加载候选包 Workflow，逐步调度 `download → install → start → write → restart → readback`。下载、校验、版本追溯、归档和清理可复用。每次启动分别保存启动参数。TC-01、TC-03 使用原 Connector 的观察子类记录整块或逐层回调。TC-04 检查 page_first 日志和外部预取计数。TC-05 只有在适配器提供逐层指标时才可能通过，当前公开适配器的能力仍需核对。四组回读均使用 Linux inotify 检查本轮新增 FAKE 文件的实际访问，独占运行目录，排除预热文件。文件读取不单独作为通过依据。
+四组使用同一 A2 Docker 宿主入口 `scripts/run-a2-docker-daily.sh`。正式路径选择 `dsh`，在容器内加载候选包 Workflow，逐步调度 `download → install → start → write → restart → readback`。下载、校验、版本追溯、归档和清理可复用。每次启动分别保存启动参数。TC-01、TC-03 使用原 Connector 的观察子类记录整块或逐层回调。TC-04 检查 page_first 日志和外部预取计数。TC-05 当前缺少 SGLang 逐层证据采集，在写入阶段标为未完成，阻断依赖步骤。后续需按实际适配器增加逐层写入和完成证据。五组回读均使用 Linux inotify 检查本轮新增 FAKE 文件的实际访问，独占运行目录，排除预热文件。文件读取不单独作为通过依据。
 
 ### 首次部署与执行
 
 1. 在宿主机复制 [批量配置示例](../examples/daily-matrix.json) 到 /etc/ucm-daily/cases.json，替换镜像 ID、权重路径和物理卡号。可只保留要运行的组。每组单机 TP 等于卡数，TC-02 固定八卡，FP8 权重需在该行增加 `"variant": "fp8"`。本入口不跨机器组网。按实际权重选择镜像，模型类型在挂载后校验。
 2. 用 `source examples/kvclient-releases.env` 选择已核验的双仓候选包，按 [运行说明](daily-runtime.md) 设置 DSH 凭据、网关、CA、共享内存与超时。候选版本固定，建议同时固定清单 SHA-256。不要在配置中写入凭据。
 3. Mooncake 使用已部署的 Master，镜像预装与接口提交一致的 Store 和推理引擎。宿主机 mooncake 字段指定不含凭据的 JSON，至少包括 master_server_address、正数 local_buffer_size（字节）及实际传输参数。TC-03、TC-04 只下载 Mooncake Release 的插件和 SDK，加载本次解压的 runtime/plugin/lib/libkvclient_mooncake_plugin.so。缺失时终止，禁止回退到镜像旧插件。框架将内存池设为零，生成独立配置，保留原配置。启动 Master 属于环境准备，编译插件由 Mooncake Fork 的 Actions 完成。
-4. 运行 `python3 scripts/daily/matrix.py /etc/ucm-daily/cases.json`。各组串行调用 `bash scripts/run-a2-docker-daily.sh dsh`，每组独立运行 ID 和报告。末尾汇总所选组退出码，任一非零则批次返回 2。子集通过只代表所选组。
+4. 运行 `python3 scripts/daily/matrix.py /etc/ucm-daily/cases.json`。各组串行调用 `bash scripts/run-a2-docker-daily.sh dsh`，每组独立运行 ID 和报告。末尾汇总所选组退出码，批次按优先级返回 3（编排违规）、2（未完成）、1（业务失败）、0（通过）。子集通过只代表所选组。
 5. 仅调试某一组时也可沿用单组入口，设置 UCM_DAILY_CASE、UCM_DAILY_IMAGE、UCM_TEST_NPU、UCM_MODEL，Mooncake 组补 UCM_MOONCAKE_CONFIG。观察 write 和 readback 下的 io.json、observations.json 与 test-report.json。缺少运行时指标或插件初始化记录时检查具体镜像，禁止用普通推理成功替代。

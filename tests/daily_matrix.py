@@ -91,9 +91,12 @@ class Matrix(unittest.TestCase):
             connector.connector = type("UCMDirectConnector", (), {"use_layerwise": False})()
             self.assertEqual(connector.wait_for_save(), 11)
             self.assertEqual(connector.start_load_kv(42), 42)
+            connector.connector = type("UCMFAWAConnector", (), {"use_layerwise": False})()
+            connector.wait_for_save()
+            connector.start_load_kv(42)
             connector.connector.use_layerwise = True
             connector.wait_for_save()
-            self.assertEqual(events.read_text().splitlines(), ["block-save", "block-load"])
+            self.assertEqual(events.read_text().splitlines(), ["block-save", "block-load"] * 2)
 
     def test_layer_callbacks_do_not_mask_failure(self):
         module = "vllm_ascend.distributed.kv_transfer.kv_pool.ascend_store.ascend_store_connector"
@@ -118,6 +121,13 @@ class Matrix(unittest.TestCase):
                 connector.wait_for_layer_load("failed")
             self.assertEqual(events.read_text().splitlines(), ["layer-save", "layer-load"])
 
+    def test_batch_preserves_business_failure(self):
+        row = {"image": "fixture", "model": "/model", "devices": "0"}
+        with patch.object(matrix.subprocess, "run") as run:
+            for code, expected in [(0, 0), (1, 1), (2, 2), (3, 3), (127, 2)]:
+                run.return_value.returncode = code
+                self.assertEqual(matrix.submit({"TC-01": row}, {"UCM_DAILY_WHEEL_BASE": "release"}), expected)
+
     def test_missing_plugin(self):
         self.plugin.unlink()
         with self.assertRaisesRegex(ValueError, "plugin"):
@@ -129,7 +139,7 @@ class Matrix(unittest.TestCase):
         self.assertIn("layer-load", missing)
         self.assertTrue(any("plugin" in x for x in missing))
         _, missing = ev.assess(self.profile(5), "readback", {ev.PREFETCH: 9}, "", [], ["key"], self.cache)
-        self.assertIn(case_probe.READ[2], missing)
+        self.assertIn("SGLang per-layer load evidence unavailable", missing)
 
     def exercise(self, n, answer="Shanghai"):
         case = self.profile(n)
@@ -172,6 +182,11 @@ class Matrix(unittest.TestCase):
         self.assertEqual(payloads[0], payloads[1])
         return 0
 
+    def test_tc05_page_only_is_incomplete(self):
+        with patch.object(case_probe.time, "monotonic", side_effect=[0, 61]):
+            with self.assertRaisesRegex(case_probe.Incomplete, "SGLang per-layer"):
+                self.exercise(5)
+
     def test_wrong_answer(self):
         self.assertEqual(self.exercise(3, "Shenzhen"), 1)
 
@@ -192,7 +207,7 @@ def replay(n):
     return check
 
 
-for number in (1, 3, 4, 5):
+for number in (1, 3, 4):
     setattr(Matrix, f"test_replay_tc0{number}", replay(number))
 
 

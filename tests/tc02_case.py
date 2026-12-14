@@ -4,6 +4,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -66,7 +67,13 @@ class TC02(unittest.TestCase):
         with self.assertRaises(case_probe.Incomplete):
             case_probe.difference(after, before)
 
+    def test_readback_without_access_is_not_success(self):
+        self.exercise_replay(False)
+
     def test_write_and_readback_replay_with_distinct_valid_answers(self):
+        self.exercise_replay(True)
+
+    def exercise_replay(self, access):
         cache = self.root / "cache"
         cache.mkdir()
         phase, sent = {"name": "write", "answered": False}, []
@@ -108,9 +115,19 @@ class TC02(unittest.TestCase):
                 phase.update(name=name, answered=False)
                 out = self.root / name
                 out.mkdir()
-                self.assertEqual(case_probe.run(
-                    self.profile, out, cache, self.root, f"http://127.0.0.1:{server.server_port}"
-                ), 0)
+                with patch.object(case_probe.evidence, "FileReads") as watcher:
+                    watcher.return_value.collect.return_value = ["entry.bin"] if name == "readback" and access else []
+                    if name == "readback" and not access:
+                        with patch.object(case_probe.time, "sleep", side_effect=case_probe.Incomplete("await evidence")):
+                            with self.assertRaisesRegex(case_probe.Incomplete, "await evidence"):
+                                case_probe.run(self.profile, out, cache, self.root,
+                                               f"http://127.0.0.1:{server.server_port}")
+                        self.assertFalse((out / "test-report.json").exists())
+                        return
+                    self.assertEqual(case_probe.run(
+                        self.profile, out, cache, self.root, f"http://127.0.0.1:{server.server_port}"
+                    ), 0)
+                    watcher.assert_called_once_with(cache, {"entry.bin"} if name == "readback" else set())
                 report = json.loads((out / "test-report.json").read_text(encoding="utf-8"))
                 self.assertEqual(report["case_id"], "TC-02")
             self.assertEqual(sent[0], sent[1])

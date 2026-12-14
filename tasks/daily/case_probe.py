@@ -25,7 +25,10 @@ ERRORS = (
     "ucm:connector_load_invalid_requests_total",
 )
 NATIVE_ERROR = re.compile(r"ASU .* failed:|Failed to (?:init|shutdown) ASU client:", re.I)
-LAYERWISE_CONNECTOR = re.compile(r"Init UCM(?:HybridLinearAttention)?LayerWiseConnector\b")
+LAYERWISE_CONNECTOR = re.compile(
+    r"Init UCM(?:HybridLinearAttention)?LayerWiseConnector\b|"
+    r"\bUCMHybridLinearAttentionLayerWiseConnector initialized\b"
+)
 
 
 class Incomplete(Exception):
@@ -151,7 +154,7 @@ def run(profile, out, cache, session, url):
         keys -= set(json.loads((directory / "files-before.json").read_text()))
         if not keys or not keys.issubset(files_before):
             raise Incomplete("Cold write objects missing after restart")
-    watch = evidence.FileReads(cache, keys if extended else set())
+    watch = evidence.FileReads(cache, keys)
     try:
         reply = json.loads(request("/v1/chat/completions", payload))
         accessed = watch.collect()
@@ -171,14 +174,13 @@ def run(profile, out, cache, session, url):
         log_name = "write-engine" if phase == "write" else "readback-engine"
         log_files = [session / f"{log_name}.log", *sorted((session / f"{log_name}-ucm").rglob("*.log*"))]
         logs = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in log_files if p.is_file())
+        objects = sorted(set(files_after) - set(files_before)) if phase == "write" else accessed
+        callbacks = []
         if extended:
-            callbacks = []
             if events.exists():
                 with events.open("rb") as stream:
                     stream.seek(offset)
                     callbacks = stream.read().decode("ascii").splitlines()
-            objects = sorted(set(files_after) - set(files_before)) if phase == "write" else accessed
-            write_json(out / "io.json", {"objects": objects, "callbacks": callbacks})
             checks, unavailable = evidence.assess(profile, phase, deltas, logs, callbacks, objects, cache)
             checks["answer_correct"] = answer_matches(answer, profile["prompt"]["accepted_answers"])
             checks["no_cache_errors"] &= not NATIVE_ERROR.search(logs) and not any(
@@ -188,6 +190,9 @@ def run(profile, out, cache, session, url):
             checks, unavailable = evaluate(
                 phase, answer, profile["prompt"]["accepted_answers"], deltas, files_before, files_after, logs, cache
             )
+            if phase == "readback":
+                checks["written_objects_read"] = bool(accessed)
+        write_json(out / "io.json", {"objects": objects, "callbacks": callbacks})
         if (not checks["answer_correct"] or not checks["no_cache_errors"]
                 or (all(checks.values()) and not unavailable) or time.monotonic() >= deadline):
             break

@@ -81,9 +81,9 @@ def assess(case, phase, deltas, logs, events, objects, cache):
         if not write:
             required.append(PREFETCH)
         if case["layerwise"]:
-            # A page layout does not establish layerwise operation.
-            required.append("ucm:connector_save_kv_layer_duration_ms_count" if write
-                            else "ucm:connector_wait_for_layer_load_duration_ms_count")
+            # The pinned UnifiedCacheStore exposes batch page I/O. Its vLLM
+            # namesake metrics cannot certify SGLang layer completion.
+            missing.append("SGLang per-layer " + ("write" if write else "load") + " evidence unavailable")
         elif not re.search(r"hicache_mem_layout\s*[=:]\s*['\"]?page_first\b", logs):
             missing.append("HiCache page_first runtime layout")
     for name in required:
