@@ -10,8 +10,8 @@
 
 ### 框架和首批场景复核（2026-12-14）
 
-- Linux x86_64、Python 3.12.16、Node 24.22.3、Docker 25.0.3。干净代码快照共通过 99 项检查（66 项 Python、17 项 Node、16 项 Docker），无跳过。已验证用例配置与证据判定、Linux 文件访问事件、Docker 资源冲突、超时、清理和强制中断后的恢复。离线入口见 [复测说明](nightly.md#5-无卡复测)。
-- 在隔离的 x86 Docker 内使用真实 DSH 0.2.2-rc.1 客户端，运行 ID `e4d2e62e-876f-40be-8814-3c0dbde0dcc7`。本地模拟网关返回动作，测试任务使用模拟数据，核对了六次 run、一次 finish 及截断响应重试。Linux 主机回环运行 ID 为 `4e483124-e6f4-4bfa-ad3b-23188cb325b3`。回环目录随测试清理，可用 [回环测试](../tests/dsh_loopback.py) 复现。本次没有真实模型网关或 NPU 结果。
+- Linux x86_64、Python 3.12.16、Node 24.22.3、Docker 25.0.3。干净代码快照共通过 103 项检查（70 项 Python、17 项 Node、16 项 Docker），无跳过。已验证用例配置与证据判定、Linux 文件访问事件、Docker 资源冲突、超时、清理和强制中断后的恢复。离线入口见 [复测说明](nightly.md#5-无卡复测)。
+- 在隔离的 x86 Docker 内使用真实 DSH 0.2.2-rc.1 客户端，运行 ID `4e008f34-0b66-42f4-ab0e-8e2f1bbdc12a`。本地模拟网关返回动作，测试任务使用模拟数据，核对了六次 run、一次 finish 及截断响应重试。Linux 主机回环运行 ID 为 `54824313-59f9-4247-b1e2-cec35d48cb10`。回环目录随测试清理，可用 [回环测试](../tests/dsh_loopback.py) 复现。本次没有真实模型网关或 NPU 结果。
 - 正式批次从 [nightly.py](../scripts/daily/nightly.py) 进入，先选择版本，再按组预检并调用 Docker。五组都必须通过。只做预检、子集调试或脚本模式均不能代替正式验收。
 
 | 用例 | 本轮复核 | 仍需验收 |
@@ -26,7 +26,7 @@
 
 两条独立的 ARM64 构建流水线均使用官方 develop 提交 `551b5d95bb8ed256f8a0932814929b34a5812cd0`。UCM Fork [构建 49234588305](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/49234588305) 发布 Wheel 0.1.0rc5。Mooncake Fork [构建 49234580879](https://github.com/xiaotangyuan528/Mooncake/actions/runs/49234580879) 使用 nrj868/Mooncake 提交 `80cfb69d8e04fc5a1c0c3ddcda628b95fbc1fb1c` 的接口头文件，发布插件 0.1.0rc1。两个版本都是 FAKE 预发布包。
 
-使用 Windows 本地 Python 从两个 Release 实际下载，验证清单、版本、源码提交和 SHA-256，检查 Wheel 内容及插件解包、ELF 架构和四个动态库。未在本机执行 ARM64 插件加载或推理。后续在目标镜像验证插件 ABI、Master 连通性、写入和重启回读。正式入口仍为 Docker 加 DSH，定时运行待部署。见 [双仓候选包](daily-runtime.md#双仓候选包)。
+联网复测曾出现读取包文件超时，已补充限次重试和断流测试，随后双仓实际下载再次通过。使用 Windows 本地 Python 从两个 Release 实际下载，验证清单、版本、源码提交和 SHA-256，检查 Wheel 内容及插件解包、ELF 架构和四个动态库。未在本机执行 ARM64 插件加载或推理。后续在目标镜像验证插件 ABI、Master 连通性、写入和重启回读。正式入口仍为 Docker 加 DSH，定时运行待部署。见 [双仓候选包](daily-runtime.md#双仓候选包)。
 
 ### 首批用例的真机进度
 

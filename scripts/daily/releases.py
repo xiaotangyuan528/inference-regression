@@ -8,12 +8,11 @@ import re
 import subprocess
 import sys
 import tempfile
-from urllib.request import urlopen
 
 import matrix
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tasks/daily"))
-from download import validate, download
+from download import download, fetch, validate
 
 ROOT = "https://github.com/xiaotangyuan528/"
 REPOS = {"wheel": ("unified-cache-management", "kvclient-ascend-"),
@@ -39,10 +38,7 @@ def candidates(kind):
             versions[tuple(map(int, match.groups()))] = tag
     for key in sorted(versions, reverse=True):
         base = ROOT + repo + "/releases/download/" + versions[key]
-        with urlopen(base + "/" + kind + "-result.json", timeout=40) as response:
-            raw = response.read(65537)
-        if len(raw) > 65536:
-            raise ValueError("Oversized release manifest")
+        raw = fetch(base + "/" + kind + "-result.json")
         data = validate(raw, base, kind == "mooncake")
         fields = ("source_sha", "version", "filename", "sha256", "mooncake_sha")
         yield dict({k: data[k] for k in fields if k in data},

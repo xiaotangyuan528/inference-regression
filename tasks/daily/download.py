@@ -1,17 +1,70 @@
 """Download a pinned candidate and publish only verified local handoffs."""
 import hashlib
+from http.client import IncompleteRead, RemoteDisconnected
 import json
 import os
 import re
 import ssl
 import sys
+import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import urlopen
 from zipfile import ZipFile
 
 LIBRARIES = {"libasustore.so", "libkv_client.so", "libkv_transport.so"}
+
+
+def transient(error):
+    if isinstance(error, HTTPError):
+        return error.code in {408, 429, 500, 502, 503, 504}
+    if isinstance(error, URLError):
+        error = error.reason
+    return isinstance(error, (TimeoutError, ConnectionError, IncompleteRead, RemoteDisconnected))
+
+
+def fetch(url, *, target=None, options=None, plugin=False):
+    """GET a fixed release asset. Discard partial bytes before a bounded retry."""
+    name = url.rsplit("/", 1)[-1]
+    for attempt in range(1, 4):
+        try:
+            with urlopen(url, timeout=45, **(options or {})) as response:
+                length = getattr(response, "headers", {}).get("Content-Length")
+                if target is None:
+                    value = response.read(65537)
+                    size = len(value)
+                    if size > 65536:
+                        raise ValueError("Candidate manifest is too large")
+                else:
+                    digest = hashlib.sha256()
+                    with target.open("wb") as stream:
+                        while chunk := response.read(1024 * 1024):
+                            if plugin and stream.tell() + len(chunk) > 128 * 1024 * 1024:
+                                raise ValueError("Plugin download is too large")
+                            digest.update(chunk)
+                            stream.write(chunk)
+                        size = stream.tell()
+                    value = digest.hexdigest()
+                if length is not None and size != int(length):
+                    raise IncompleteRead(b"", int(length) - size)
+                return value
+        except (OSError, IncompleteRead) as exc:
+            if isinstance(exc, HTTPError):
+                exc.close()
+            if attempt == 3 or not transient(exc):
+                raise
+            delay = 2 ** attempt
+            if isinstance(exc, HTTPError):
+                retry_after = exc.headers.get("Retry-After") if exc.headers else None
+                if retry_after:
+                    if not retry_after.isdigit() or int(retry_after) > 60:
+                        raise
+                    delay = max(int(retry_after), delay)
+            print(f"Retrying {name} after {type(exc).__name__} in {delay}s "
+                  f"(attempt {attempt + 1}/3)", file=sys.stderr, flush=True)
+            time.sleep(delay)
 
 
 def validate(raw, base, plugin=False, expected_source=None, expected_mc=None):
@@ -54,10 +107,7 @@ def download(base, output, manifest_sha=None, *, plugin=False, expected_source=N
             or url.query or url.fragment):
         raise ValueError("Provide an HTTPS candidate asset directory without credentials, query or fragment")
     base = base.rstrip("/")
-    with urlopen(base + f"/{label}-result.json", timeout=60, **options) as response:
-        raw = response.read(65537)
-    if len(raw) > 65536:
-        raise ValueError("Candidate manifest is too large")
+    raw = fetch(base + f"/{label}-result.json", options=options)
     if lock is not None and hashlib.sha256(raw).hexdigest() != lock:
         raise ValueError("Release manifest changed since selection")
     if manifest_sha is not None and hashlib.sha256(raw).hexdigest() != manifest_sha:
@@ -66,14 +116,9 @@ def download(base, output, manifest_sha=None, *, plugin=False, expected_source=N
     filename, digest, commit = (manifest[k] for k in ("filename", "sha256", "source_sha"))
     with TemporaryDirectory(dir=output) as directory:
         candidate = Path(directory) / filename
-        downloaded = hashlib.sha256()
-        with urlopen(base + "/" + filename, timeout=120, **options) as response, candidate.open("wb") as target:
-            while chunk := response.read(1024 * 1024):
-                if plugin and target.tell() + len(chunk) > 128 * 1024 * 1024:
-                    raise ValueError("Plugin download is too large")
-                downloaded.update(chunk)
-                target.write(chunk)
-        if downloaded.hexdigest() != digest:
+        print("Downloading " + filename, file=sys.stderr, flush=True)
+        actual = fetch(base + "/" + filename, target=candidate, options=options, plugin=plugin)
+        if actual != digest:
             raise ValueError("Candidate Wheel SHA-256 mismatch" if not plugin else "Plugin SHA-256 mismatch")
         if not plugin:
             with ZipFile(candidate) as wheel:

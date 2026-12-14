@@ -56,7 +56,7 @@ class Nightly(unittest.TestCase):
                     filename="uc_manager_kvclient_fake-0.1.0rc10-cp312-cp312-linux_aarch64.whl", sha256="c"*64)
         with patch.object(releases, "tags", return_value=["kvclient-ascend-0.1.0rc9",
                           "other", "kvclient-ascend-0.1.0rc10"]), patch.object(
-                              releases, "urlopen", return_value=io.BytesIO(json.dumps(data).encode())):
+                              download, "urlopen", return_value=io.BytesIO(json.dumps(data).encode())):
             self.assertEqual(next(releases.candidates("wheel"))["version"], "0.1.0rc10")
 
     def test_changed_manifest(self):

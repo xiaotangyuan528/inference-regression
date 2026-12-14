@@ -2,6 +2,8 @@ import io
 import hashlib
 import json
 import sys
+import ssl
+from urllib.error import HTTPError, URLError
 import tempfile
 import unittest
 from pathlib import Path
@@ -50,6 +52,44 @@ class DownloadTests(unittest.TestCase):
             with patch("download.urlopen", side_effect=[io.BytesIO(raw), io.BytesIO(wheel)]):
                 download(self.base, path, hashlib.sha256(raw).hexdigest())
             self.assertTrue((path / "wheel.sha256").exists())
+
+    def test_timeout_and_short_body_retry_same_asset(self):
+        wheel, metadata = self.artifact()
+        manifest = json.dumps(metadata).encode()
+        partial = io.BytesIO(b"truncated")
+        partial.headers = {"Content-Length": str(len(wheel))}
+        replies = [io.BytesIO(manifest), TimeoutError(), partial, io.BytesIO(wheel)]
+        with (tempfile.TemporaryDirectory() as root, patch("download.time.sleep") as wait,
+              patch("download.urlopen", side_effect=replies) as get):
+            download(self.base, Path(root), lock=hashlib.sha256(manifest).hexdigest())
+            self.assertEqual(wait.call_count, 2)
+            self.assertEqual([c.args[0] for c in get.call_args_list[1:]], [self.base + "/" + self.name]*3)
+            self.assertEqual((Path(root) / "dist" / self.name).read_bytes(), wheel)
+
+    def test_retry_budget_and_no_partial_publication(self):
+        with (tempfile.TemporaryDirectory() as root, patch("download.time.sleep") as wait,
+              patch("download.urlopen", side_effect=TimeoutError) as get, self.assertRaises(TimeoutError)):
+            download(self.base, Path(root))
+        self.assertEqual(wait.call_count, 2)
+        self.assertEqual(get.call_count, 3)
+
+    def test_http_service_error_retries(self):
+        wheel, metadata = self.artifact()
+        replies = [HTTPError(self.base, 503, "temporary", {"Retry-After": "3"}, None),
+                   io.BytesIO(json.dumps(metadata).encode()), io.BytesIO(wheel)]
+        with (tempfile.TemporaryDirectory() as root, patch("download.time.sleep") as wait,
+              patch("download.urlopen", side_effect=replies)):
+            download(self.base, Path(root))
+            wait.assert_called_once_with(3)
+
+    def test_certificate_and_missing_release_are_not_retried(self):
+        for exc in (URLError(ssl.SSLCertVerificationError("invalid certificate")),
+                    HTTPError(self.base, 404, "missing", {}, None)):
+            with (tempfile.TemporaryDirectory() as root, patch("download.time.sleep") as wait,
+                  patch("download.urlopen", side_effect=exc) as get, self.assertRaises(URLError)):
+                download(self.base, Path(root))
+            self.assertEqual(get.call_count, 1)
+            wait.assert_not_called()
 
     def test_rejects_simulation_wrong_sha_and_wrong_libraries(self):
         for error, expected in (
