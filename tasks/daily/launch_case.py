@@ -69,15 +69,22 @@ def command(case, session, port, transfer, env):
         sys.executable, "-m", "sglang.launch_server", "--model-path", case["model_path"],
         *address, "--served-model-name", case["model"], "--device", "npu",
         "--tp-size", str(case["tensor_parallel_size"]), "--context-length", str(case["max_model_len"]),
-        "--enable-metrics", "--enable-hierarchical-cache", "--hicache-mem-layout", "page_first",
-        "--hicache-write-policy", "write_through", "--hicache-storage-prefetch-policy", "wait_complete",
-        "--hicache-storage-backend", "mooncake" if moon else "dynamic",
+        "--enable-metrics",
     ]
     if not moon:
-        backend = {"backend_name": "unifiedcache", "module_path": "ucm.integration.sglang.unifiedcache_store",
-                   "class_name": "UnifiedCacheStore", "interface_v1": 1,
-                   "kv_connector_extra_config": transfer["kv_connector_extra_config"]}
-        args.extend(["--hicache-storage-backend-extra-config", json.dumps(backend)])
+        if case.get("transfer_mode") != "direct_batch_write_layer_load":
+            raise ValueError("Missing SGLang UCM Direct Linker profile")
+        env["ENABLE_UCM_PATCH"] = "1"
+        env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(Path(__file__).resolve().parent), env.get("PYTHONPATH")]))
+        env["DAILY_IO_EVENTS"] = str(session / "callbacks.log")
+        linker = {"linker": "DailyDirectLinker", "linker_module_path": "daily_direct_linker",
+                  "linker_extra_config": transfer["kv_connector_extra_config"]}
+        return args + ["--enable-unified-cache-external-linker",
+                       "--unified-cache-external-linker-backend", "dynamic",
+                       "--unified-cache-external-linker-config", json.dumps(linker)]
+    args.extend(["--enable-hierarchical-cache", "--hicache-mem-layout", "page_first",
+                 "--hicache-write-policy", "write_through", "--hicache-storage-prefetch-policy", "wait_complete",
+                 "--hicache-storage-backend", "mooncake"])
     return args
 
 

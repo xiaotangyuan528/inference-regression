@@ -62,7 +62,10 @@ store = connector["ucm_connector_config"]
 if (store.get("store_pipeline"), store.get("asu_mode"), store.get("asu_trans_provider_backend")) != ("ASU", "client", "fake"):
     raise SystemExit("Expected an ASU client with FAKE backend")
 if profile:
-    cfg["use_layerwise"] = json.loads(Path(profile).read_text())["layerwise"]
+    case = json.loads(Path(profile).read_text())
+    cfg["use_layerwise"] = case["layerwise"]
+    if case.get("transfer_mode") == "direct_batch_write_layer_load":
+        store["storage_backends"] = str(Path(target).parent / "direct-storage")
 store["asu_fake_backend_path"] = os.environ["UCM_FAKE_CACHE_DIR"]
 store["asu_fake_backend_complete_immediately"] = False
 Path(target).write_text(yaml.safe_dump(cfg))

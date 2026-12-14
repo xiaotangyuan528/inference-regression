@@ -52,9 +52,14 @@ class Matrix(unittest.TestCase):
                     self.assertEqual(transfer["kv_connector"], "DailyConnector")
                     if n == 3:
                         self.assertTrue(transfer["kv_connector_extra_config"]["use_layerwise"])
+                elif n == 4:
+                    self.assertEqual(args[args.index("--hicache-storage-backend") + 1], "mooncake")
                 else:
-                    self.assertEqual(args[args.index("--hicache-storage-backend") + 1],
-                                     "mooncake" if n == 4 else "dynamic")
+                    self.assertNotIn("--enable-hierarchical-cache", args)
+                    self.assertIn("--enable-unified-cache-external-linker", args)
+                    cfg = json.loads(args[args.index("--unified-cache-external-linker-config") + 1])
+                    self.assertEqual(cfg["linker"], "DailyDirectLinker")
+                    self.assertEqual(cfg["linker_extra_config"]["UCM_CONFIG_FILE"], "ucm.yaml")
                 if n in (3, 4):
                     conf = (self.root / "kvclient.conf").read_text()
                     self.assertIn("inference.engine=" + ("sglang" if n == 4 else "vllm_ascend"), conf)
@@ -141,7 +146,7 @@ class Matrix(unittest.TestCase):
         _, missing = ev.assess(self.profile(5), "readback", {ev.PREFETCH: 9}, "", [], ["key"], self.cache)
         self.assertIn("SGLang per-layer load evidence unavailable", missing)
 
-    def exercise(self, n, answer="Shanghai"):
+    def exercise(self, n, answer="Shanghai", direct=False):
         case = self.profile(n)
         payloads = []
         for phase in ("write", "readback"):
@@ -166,6 +171,8 @@ class Matrix(unittest.TestCase):
                     sent = True
                     event = ("layer" if n == 3 else "block") + ("-save" if write else "-load")
                     with (self.root / "callbacks.log").open("a") as log:
+                        if direct:
+                            event = "direct-save" if write else "direct-load:17:2:0\ndirect-load:17:2:1"
                         log.write(event + "\n")
                     return io.BytesIO(json.dumps({"choices": [{"message": {"content": answer}}]}).encode())
                 names = {1: [case_probe.WRITE[0], *case_probe.READ[:2]], 3: [ev.EXTERNAL],
@@ -184,8 +191,39 @@ class Matrix(unittest.TestCase):
 
     def test_tc05_page_only_is_incomplete(self):
         with patch.object(case_probe.time, "monotonic", side_effect=[0, 61]):
-            with self.assertRaisesRegex(case_probe.Incomplete, "SGLang per-layer"):
+            with self.assertRaisesRegex(case_probe.Incomplete, "SGLang Direct Linker"):
                 self.exercise(5)
+
+    def test_direct_replay(self):
+        self.assertEqual(self.exercise(5, direct=True), 0)
+        self.assertFalse(ev.complete_direct_load(["direct-load:1:2:0", "direct-load:2:2:1"]))
+        self.assertFalse(ev.complete_direct_load(["direct-load:1:2:0"] * 2))
+
+    def test_direct_wait(self):
+        def wait(tasks):
+            if tasks == ["bad"]:
+                raise RuntimeError("failed")
+        adapter = SimpleNamespace(submit_offload=lambda t: t,
+                                  submit_prepared_load_layer=lambda p, i: p[i], wait=wait)
+        class Base:
+            num_layers = 2
+
+            def _create_adapter(self, params, extra_config):
+                return adapter
+        events = self.root / "callbacks.log"
+        modules = {"ucm.integration.sglang.ucm_direct_linker": SimpleNamespace(UcmDirectLinker=Base)}
+        with patch.dict(sys.modules, modules), patch.dict(os.environ, DAILY_IO_EVENTS=str(events)):
+            cls = runpy.run_path(str(Path(ev.__file__).with_name("daily_direct_linker.py")))["DailyDirectLinker"]
+            a = cls()._create_adapter(None, {})
+            a.wait(a.submit_offload([]))
+            with self.assertRaises(RuntimeError):
+                a.wait(a.submit_prepared_load_layer([["bad"]], 0))
+            self.assertFalse(events.exists())
+            a.wait(a.submit_offload(["ok"]))
+            for i in range(2):
+                a.wait(a.submit_prepared_load_layer([[1], [2]], i))
+            self.assertTrue(ev.complete_direct_load(events.read_text().splitlines()))
+            self.assertEqual(events.read_text().splitlines()[0], "direct-save")
 
     def test_wrong_answer(self):
         self.assertEqual(self.exercise(3, "Shenzhen"), 1)

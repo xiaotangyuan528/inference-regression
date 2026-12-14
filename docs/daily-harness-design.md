@@ -6,7 +6,7 @@
 |---|---|
 | **目标** | 建设一套可复制、可维护、便于新增用例的每日构建 Harness，自动构建并安装 UCM＋KV Client Wheel，执行核心功能用例并归档结果。 |
 | **进展** | 两条 GitHub Actions 已独立出包。每日任务按 Connector 下载同一 KV Client 提交对应的 Wheel 或插件。五组用例已有配置，整组尚未通过真机验收。 |
-| **下一步计划** | 先确认 TC-05 的逐层接口和证据，继续固化推理镜像。分组验证启动、写入、回读，最后验收 Docker＋DSH 定时执行和通知。 |
+| **下一步计划** | 先在目标镜像验证 TC-05 的集中写入与逐层加载，继续固化推理镜像。分组验证启动、写入、回读，最后验收 Docker＋DSH 定时执行和通知。 |
 
 ### 框架和首批场景复核（2026-12-14）
 
@@ -18,7 +18,7 @@
 | TC-02 | 补充 HLA 真实初始化日志，并要求访问本轮新增 FAKE 对象 | 单机空闲八卡回读、逐层模式没有回退 |
 | TC-03 | 检查本轮插件路径、逐层回调、外部命中及对象读取 | Mooncake Master、缓冲区注册、实际插件 ABI 和逐层数据传输 |
 | TC-04 | 按页布局、外部预取及本轮对象读取联合判断 | 在目标 SGLang 版本确认整 Block 映射及指标 |
-| TC-05 | 当前 UnifiedCacheStore 接口仅能证明批量按页访问。已移除 vLLM 计数作为 SGLang 逐层证据的错误判定 | 需提供真实逐层写入与加载完成的接口或日志，再实现对应采集。当前无法给出通过结论 |
+| TC-05 | SGLang＋UCM Direct Linker 集中写入、逐层加载。已核对 rc5（SDK 551b5d95）接口与生成配置，Windows 离线模拟覆盖任务完成和证据缺失，见 tests/daily_matrix.py | 在 Docker＋DSH 下验证 GLM-5.3、动态 Linker、ASU Store＋KV Client＋FAKE 和重启回读。暂无真机运行 ID |
 
 正式入口为 matrix.py → run-a2-docker-daily.sh dsh → run-daily.sh → run-dsh.mjs → daily-wheel.json。按组核对运行 ID、退出码、步骤、清理结果和两份用例报告。任务执行失败与环境异常分别聚合。测试位于 tests/daily_integrity.py、tests/daily_matrix.py、tests/tc02_case.py 和 tests/daily.test.mjs。目标机 Docker、真实 DSH 服务、定时调度和通知尚未复验。
 

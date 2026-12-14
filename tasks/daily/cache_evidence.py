@@ -54,6 +54,18 @@ class FileReads:
             self.fd = None
 
 
+def complete_direct_load(events):
+    workers = {}
+    for event in events:
+        match = re.fullmatch(r"direct-load:(\d+):(\d+):(\d+)", event)
+        if match:
+            pid, count, layer = map(int, match.groups())
+            if count < 2 or layer >= count:
+                return False
+            workers.setdefault((pid, count), set()).add(layer)
+    return bool(workers) and all(len(layers) == count for (_, count), layers in workers.items())
+
+
 def assess(case, phase, deltas, logs, events, objects, cache):
     write = phase == "write"
     moon = case["connector"] == "mooncake"
@@ -77,13 +89,16 @@ def assess(case, phase, deltas, logs, events, objects, cache):
                 required.append(EXTERNAL)
         else:
             required = ["ucm:save_bytes_total"] if write else ["ucm:ucm_hit_tokens_total", "ucm:load_bytes_total"]
+    elif case.get("transfer_mode") == "direct_batch_write_layer_load":
+        if write and "direct-save" not in events:
+            missing.append("SGLang Direct Linker offload completion")
+        if not write and not complete_direct_load(events):
+            missing.append("SGLang per-layer load evidence unavailable")
     else:
         if not write:
             required.append(PREFETCH)
         if case["layerwise"]:
-            # The pinned UnifiedCacheStore exposes batch page I/O. Its vLLM
-            # namesake metrics cannot certify SGLang layer completion.
-            missing.append("SGLang per-layer " + ("write" if write else "load") + " evidence unavailable")
+            missing.append("Unsupported SGLang layerwise profile")
         elif not re.search(r"hicache_mem_layout\s*[=:]\s*['\"]?page_first\b", logs):
             missing.append("HiCache page_first runtime layout")
     for name in required:

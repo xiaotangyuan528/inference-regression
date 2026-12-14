@@ -7,7 +7,7 @@
 | TC-01 | vLLM-Ascend + UCM | DeepSeek-V4.1-Flash | 整 Block | 复用 UCM＋KV Client＋FAKE 的启动和读写流程，将逐层专用断言替换为整 Block 证据。 |
 | TC-03 | vLLM-Ascend + Mooncake | GLM-5.3-Flash | 逐层 | 部署 Mooncake Store、Master 和兼容的 ExternalStore 插件，检查显存缓冲区注册与逐层读写。 |
 | TC-04 | SGLang + Mooncake | DeepSeek-V4.1-Flash | 整 Block | 配置 SGLang HiCache 的 Mooncake 后端，确认实际缓存布局、外部加载和完成证据。 |
-| TC-05 | SGLang + UCM | GLM-5.3 | 逐层 | 使用支持目标组合的 HiCache 适配器，确认实际加载 ASU Store、经 KV Client 使用 FAKE，并证明逐层执行。 |
+| TC-05 | SGLang + UCM | GLM-5.3 | 集中写入、逐层加载 | Direct Linker 通过 KV Client 写入 FAKE，重启后核对本轮文件访问及各逻辑层加载完成记录。 |
 
 ## 通用执行步骤
 
@@ -41,12 +41,13 @@
 
 ## TC-05 独立判据
 
-- 先选定支持 GLM-5.3 的 SGLang 镜像，确认 HiCache 动态后端实际加载 UCM 适配器。公开快速开始以 CUDA 和 Posix 为例，允许传入其他 Store 配置，并提示后端兼容性需确认。此用例须确认 ASU Store＋KV Client＋FAKE 真正初始化，报告记录选中的 Store 和后端。 [UCM SGLang 快速开始](https://github.com/ModelEngine-Group/unified-cache-management/blob/develop/docs/source/getting-started/quickstart_sglang.md)
-- 分别记录逐层写入和逐层加载完成的证据。若目标适配版本只支持按页访问，记录实际行为和兼容性缺口，保留此用例为未完成，待确认是否调整用例范围。
+- 目标镜像须支持动态 External Linker 及 GLM-5.3。启用 UCM 补丁，使用 DailyDirectLinker。独立配置 storage_backends 和 FAKE 缓存路径。rc5 提供 SGLang 0.5.20、0.5.21、0.5.22 的补丁映射，实际镜像兼容性须实测。
+- 写入时，非空集中提交任务等待成功后记录 direct-save，同时要求本轮新增 FAKE 对象。重启后重放同一请求，检查这些文件的读取和 direct-load 事件。按进程和逻辑层数分别核对从 0 到末层的完整记录，空任务、单纯预取计数或跨进程拼接均不算通过。
+- 两阶段均检查 FAKE 路径、回答和错误日志。独占测试环境下按请求时间窗口取证，暂未独立核验未产生事件的 TP 进程。检查各阶段 io.json、observations.json 和引擎日志。
 
 ## 接入现有 Docker Workflow
 
-四组使用同一 A2 Docker 宿主入口 `scripts/run-a2-docker-daily.sh`。正式路径选择 `dsh`，在容器内加载候选包 Workflow，逐步调度 `download → install → start → write → restart → readback`。下载、校验、版本追溯、归档和清理可复用。每次启动分别保存启动参数。TC-01、TC-03 使用原 Connector 的观察子类记录整块或逐层回调。TC-04 检查 page_first 日志和外部预取计数。TC-05 当前缺少 SGLang 逐层证据采集，在写入阶段标为未完成，阻断依赖步骤。后续需按实际适配器增加逐层写入和完成证据。五组回读均使用 Linux inotify 检查本轮新增 FAKE 文件的实际访问，独占运行目录，排除预热文件。文件读取不单独作为通过依据。
+四组使用同一 A2 Docker 宿主入口 `scripts/run-a2-docker-daily.sh`。正式路径选择 `dsh`，在容器内加载候选包 Workflow，逐步调度 `download → install → start → write → restart → readback`。下载、校验、版本追溯、归档和清理可复用。每次启动分别保存启动参数。TC-01、TC-03 使用原 Connector 的观察子类记录整块或逐层回调。TC-04 检查 page_first 日志和外部预取计数。TC-05 记录 Direct Linker 的非空任务等待完成事件。五组回读均使用 Linux inotify 检查本轮新增 FAKE 文件的实际访问，独占运行目录，排除预热文件。文件读取不单独作为通过依据。
 
 ### 首次部署与执行
 

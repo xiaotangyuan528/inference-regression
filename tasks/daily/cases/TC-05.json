@@ -8,5 +8,6 @@
   "connector": "ucm",
   "model": "GLM-5.3",
   "model_type": "glm_moe_dsa",
-  "layerwise": true
+  "layerwise": true,
+  "transfer_mode": "direct_batch_write_layer_load"
 }
