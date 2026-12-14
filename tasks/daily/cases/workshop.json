@@ -1,0 +1,12 @@
+{
+  "context_lines": 96,
+  "context_line": "Archive entry {number}: This entry records the equipment used to prepare the workshop. It contains no information about the venue.",
+  "fact": "The engineering workshop takes place in Shanghai. The Shenzhen team ships the spare equipment.",
+  "question": "In which city does the engineering workshop take place? Answer with the city name only.",
+  "accepted_answers": [
+    "Shanghai",
+    "The workshop takes place in Shanghai",
+    "上海",
+    "研讨会在上海举行"
+  ]
+}

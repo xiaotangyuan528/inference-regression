@@ -11,10 +11,7 @@ source_config=${UCM_SOURCE_CONFIG:-/workspace/kvcache_data/ucm_config.yaml}
 session="$RUN_OUTPUT"
 repo=$(cd "$task_dir/../.." && pwd)
 probe=(node "$task_dir/probe.mjs")
-engine_args=()
 if [[ -n ${UCM_CASE_PROFILE:-} && $1 != cleanup ]]; then
-  case_args=$(python "$repo/tasks/daily/case_config.py" --engine-args "$UCM_CASE_PROFILE")
-  mapfile -t engine_args <<< "$case_args"
   probe=(python "$repo/tasks/daily/case_probe.py")
 fi
 export UCM_FAKE_CACHE_DIR="$session/cache"
@@ -88,7 +85,11 @@ start_engine() {
     export PYTHONHASHSEED=0
     mkdir -p "$UCM_LOG_PATH"
   fi
-  (cd "$source_root"; exec setsid vllm serve "$UCM_MODEL" --host 127.0.0.1 --port "$port" --kv-transfer-config "$transfer" "${engine_args[@]}") >"$session/$1.log" 2>&1 &
+  local -a cmd=(vllm serve "$UCM_MODEL" --host 127.0.0.1 --port "$port" --kv-transfer-config "$transfer")
+  if [[ -n ${UCM_CASE_PROFILE:-} ]]; then
+    cmd=(python "$repo/tasks/daily/launch_case.py" "$UCM_CASE_PROFILE" "$session" "$port" "$transfer" "$1")
+  fi
+  (cd "$source_root"; exec setsid "${cmd[@]}") >"$session/$1.log" 2>&1 &
   engine=$!
   printf "%s\n" "$engine" > "$pidfile"
   while ((SECONDS < deadline)); do

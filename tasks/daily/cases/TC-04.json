@@ -1,0 +1,12 @@
+{
+  "max_model_len": 4096,
+  "max_answer_tokens": 768,
+  "expert_parallel": false,
+  "quantization": null,
+  "id": "TC-04",
+  "engine": "sglang",
+  "connector": "mooncake",
+  "model": "DeepSeek-V4.1-Flash",
+  "model_type": "deepseek_v41",
+  "layerwise": false
+}

@@ -1,0 +1,29 @@
+{
+  "TC-01": {
+    "image": "REPLACE_WITH_IMAGE_ID_TC-01",
+    "model": "/data/models/DeepSeek-V4.1-Flash",
+    "devices": "REPLACE_WITH_ALLOCATED_IDS"
+  },
+  "TC-02": {
+    "image": "REPLACE_WITH_IMAGE_ID_TC-02",
+    "model": "/data/models/MiniMax-M2.7",
+    "devices": "0,1,2,3,4,5,6,7"
+  },
+  "TC-03": {
+    "image": "REPLACE_WITH_IMAGE_ID_TC-03",
+    "model": "/data/models/GLM-5.3-Flash",
+    "devices": "REPLACE_WITH_ALLOCATED_IDS",
+    "mooncake": "/etc/ucm-daily/mooncake.json"
+  },
+  "TC-04": {
+    "image": "REPLACE_WITH_IMAGE_ID_TC-04",
+    "model": "/data/models/DeepSeek-V4.1-Flash",
+    "devices": "REPLACE_WITH_ALLOCATED_IDS",
+    "mooncake": "/etc/ucm-daily/mooncake.json"
+  },
+  "TC-05": {
+    "image": "REPLACE_WITH_IMAGE_ID_TC-05",
+    "model": "/data/models/GLM-5.3",
+    "devices": "REPLACE_WITH_ALLOCATED_IDS"
+  }
+}

@@ -53,6 +53,11 @@ args=(--rm --network host --shm-size "${UCM_SHM_SIZE:-2g}" --name "ucm-daily-$id
   -v /usr/local/Ascend/driver:/usr/local/Ascend/driver:ro -w "$repo"
   -e "UCM_TEST_NPU=$logical_devices" -e UCM_RESOURCE_KEY -e "UCM_PARENT_SESSION=$session" -e "UCM_DAILY_ARCHIVE=$archive"
   -e "HARNESS_TOOLS_ROOT=$tools" -e UCM_MODEL=/models/daily)
+if [[ -n ${UCM_MOONCAKE_CONFIG:-} ]]; then
+  mc_config=$(realpath -e "$UCM_MOONCAKE_CONFIG")
+  test -s "$mc_config"
+  args+=(-v "$mc_config:/tmp/daily-mooncake.json:ro" -e UCM_MOONCAKE_CONFIG=/tmp/daily-mooncake.json)
+fi
 # Some A2 Docker installations ship without the optional docker-init binary.
 case ${UCM_DOCKER_INIT:-0} in
   0) ;;
@@ -73,7 +78,7 @@ for item in /usr/local/dcmi /usr/local/bin/npu-smi /etc/hccn.conf; do [[ ! -e $i
 for var in \
   http_proxy https_proxy no_proxy HTTP_PROXY HTTPS_PROXY NO_PROXY \
   UCM_TEST_PORT UCM_DAILY_CASE UCM_DAILY_MODEL_VARIANT UCM_DAILY_WHEEL_BASE UCM_DAILY_WHEEL_MANIFEST_SHA256 UCM_DAILY_INSECURE_DOWNLOADS UCM_DAILY_SOURCE_REF UCM_GIT_URL UCM_DAILY_TIMEOUT UCM_ENGINE_READY_SECONDS UCM_ASCEND_INIT PIP_INDEX_URL \
-  HCCL_OP_EXPANSION_MODE HCCL_BUFFSIZE PYTORCH_NPU_ALLOC_CONF; do
+  MC_EXTERNAL_STORE_PLUGIN ASCEND_GLOBAL_RESOURCE_CONFIG HCCL_OP_EXPANSION_MODE HCCL_BUFFSIZE PYTORCH_NPU_ALLOC_CONF; do
   args+=(-e "$var")
 done
 if [[ $mode == dsh ]]; then

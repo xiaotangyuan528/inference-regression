@@ -12,11 +12,14 @@ def resolve(case_id, model, devices, visible_count=None, variant="default"):
     if not re.fullmatch(r"TC-[0-9]{2}", case_id):
         raise ValueError("Expected a case ID of the form TC-02")
     case = json.loads((CASES / f"{case_id}.json").read_text(encoding="utf-8"))
+    case["prompt"] = json.loads((CASES / "workshop.json").read_text(encoding="utf-8"))
     if case["id"] != case_id:
         raise ValueError("Case ID does not match the profile")
     if not re.fullmatch(r"(?:0|[1-9][0-9]*)(?:,(?:0|[1-9][0-9]*))*", devices):
         raise ValueError("Expected a comma-separated list of Docker-visible NPU numbers")
     cards = devices.split(",")
+    case.setdefault("npu_count", len(cards))
+    case.setdefault("tensor_parallel_size", len(cards))
     if visible_count is not None and visible_count != len(cards):
         raise ValueError(f"Assigned {len(cards)} NPUs, but the runtime sees {visible_count}")
     if len(set(cards)) != len(cards) or len(cards) != case["npu_count"]:
@@ -45,12 +48,13 @@ def engine_args(case):
     args = [
         "--served-model-name", case["model"],
         "--tensor-parallel-size", str(case["tensor_parallel_size"]),
-        "--reasoning-parser", case["reasoning_parser"],
         "--max-model-len", str(case["max_model_len"]),
         "--max-num-seqs", "1",
         "--enable-prefix-caching",
         "--enforce-eager",
     ]
+    if case.get("reasoning_parser"):
+        args.extend(("--reasoning-parser", case["reasoning_parser"]))
     if case["quantization"] is not None:
         args.extend(("--quantization", case["quantization"]))
     if case["expert_parallel"]:

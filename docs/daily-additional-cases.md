@@ -1,6 +1,6 @@
-# 每日核心看护待接入用例
+# 每日核心看护自动化用例
 
-这份用例卡用于 A2 Docker 联调准备。TC-01、TC-03、TC-04、TC-05 的步骤和判据已定义，当前每个组合都需要核对目标镜像、模型和设备拓扑。现有每日入口仍执行 TC-02，其他组合尚待接入执行器和真机验证。
+这份用例卡用于 A2 Docker 联调准备。TC-01、TC-03、TC-04、TC-05 的步骤和判据已定义，当前每个组合都需要核对目标镜像、模型和设备拓扑。五组已接入同一 Docker 入口。新增四组完成离线模拟，尚无真机通过记录。
 
 | 用例 | 引擎与 Connector | 模型 | 缓存模式 | 接入重点 |
 | --- | --- | --- | --- | --- |
@@ -46,4 +46,12 @@
 
 ## 接入现有 Docker Workflow
 
-四组使用同一 A2 Docker 宿主入口 `scripts/run-a2-docker-daily.sh`。正式路径选择 `dsh`，在容器内加载候选 Wheel Workflow，逐步调度 `download → install → start → write → restart → readback`。下载、校验、版本追溯、归档和清理可复用。待补部分集中在模型拓扑、引擎启动、Connector 配置和证据采集。环境就绪前，无真实运行记录的组合全部保持待验收。
+四组使用同一 A2 Docker 宿主入口 `scripts/run-a2-docker-daily.sh`。正式路径选择 `dsh`，在容器内加载候选 Wheel Workflow，逐步调度 `download → install → start → write → restart → readback`。下载、校验、版本追溯、归档和清理可复用。每次启动分别保存启动参数。TC-01、TC-03 使用原 Connector 的观察子类记录整块或逐层回调。TC-04 检查 page_first 日志和外部预取计数。TC-05 只有在适配器提供逐层指标时才可能通过，当前公开适配器的能力仍需核对。四组回读均使用 Linux inotify 检查本轮新增 FAKE 文件的实际访问，独占运行目录，排除预热文件。文件读取不单独作为通过依据。
+
+### 首次部署与执行
+
+1. 在宿主机复制 [批量配置示例](../examples/daily-matrix.json) 到 /etc/ucm-daily/cases.json，替换镜像 ID、权重路径和物理卡号。可只保留要运行的组。每组单机 TP 等于卡数，TC-02 固定八卡，FP8 权重需在该行增加 `"variant": "fp8"`。本入口不跨机器组网。按实际权重选择镜像，模型类型在挂载后校验。
+2. 按 [运行说明](daily-runtime.md) 设置 UCM_DAILY_WHEEL_BASE、DSH 凭据、网关、CA、共享内存与超时。候选版本固定，建议同时固定清单 SHA-256。不要在配置中写入凭据。
+3. Mooncake 使用已部署的 Master，镜像预装匹配的 Store、插件及 SDK。宿主机 mooncake 字段指定不含凭据的 JSON，至少包括 master_server_address、正数 local_buffer_size（字节）及实际传输参数。容器默认读取 /opt/kvclient/lib/libkvclient_mooncake_plugin.so，可用 MC_EXTERNAL_STORE_PLUGIN 指定镜像内路径。框架将内存池设为零，生成独立配置，保留原配置。启动 Master 和编译插件属于环境准备。
+4. 运行 `python3 scripts/daily/matrix.py /etc/ucm-daily/cases.json`。各组串行调用 `bash scripts/run-a2-docker-daily.sh dsh`，每组独立运行 ID 和报告。末尾汇总所选组退出码，任一非零则批次返回 2。子集通过只代表所选组。
+5. 仅调试某一组时也可沿用单组入口，设置 UCM_DAILY_CASE、UCM_DAILY_IMAGE、UCM_TEST_NPU、UCM_MODEL，Mooncake 组补 UCM_MOONCAKE_CONFIG。观察 write 和 readback 下的 io.json、observations.json 与 test-report.json。缺少运行时指标或插件初始化记录时检查具体镜像，禁止用普通推理成功替代。

@@ -66,4 +66,4 @@ A2 Docker 上的候选 Wheel 联调使用实际模型目录和镜像。对需要
 
 TC-02 可在现有 Docker 入口设置 UCM_DAILY_MODEL_VARIANT=fp8。启动前检查 checkpoint 的 quant_method 为 fp8，随后由 vLLM 按 checkpoint 配置加载，报告记录该变体。2026-12-14，镜像 660ce23a8357 在 A2 使用 8 卡完成 MiniMax-M2.7 FP8 基础推理，返回 HTTP 200 和回答。候选包的逐层写入和重启回读仍需运行确认。
 
-其余首批用例的 Docker 联调步骤、Mooncake 插件准备及通过判据见 [每日核心看护待接入用例](daily-additional-cases.md)。
+其余首批用例的 Docker 联调步骤、Mooncake 插件准备及通过判据见 [每日核心看护自动化用例](daily-additional-cases.md)。

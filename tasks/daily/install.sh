@@ -27,7 +27,14 @@ python - <<'PY' | tee "$check/install-check.log"
 import sys
 from pathlib import Path
 import ucm
-import vllm
+import importlib
+import json
+import os
+profile = os.environ.get("UCM_CASE_PROFILE")
+case = json.loads(Path(profile).read_text()) if profile else {}
+importlib.import_module("sglang" if case.get("engine") == "sglang" else "vllm")
+if case.get("connector") == "mooncake":
+    from mooncake.store import MooncakeDistributedStore
 import yaml
 from acl.rt import memcpy
 

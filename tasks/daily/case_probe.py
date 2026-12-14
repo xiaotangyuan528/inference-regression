@@ -1,4 +1,4 @@
-"""Execute the configured UCM layerwise cache assertions, one workflow step at a time."""
+"""Execute the configured daily cache assertions, one workflow step at a time."""
 import json
 import os
 import re
@@ -7,6 +7,8 @@ import time
 import unicodedata
 from pathlib import Path
 from urllib.request import ProxyHandler, Request, build_opener
+
+import cache_evidence as evidence
 
 WRITE = ("ucm:save_bytes_total", "ucm:connector_save_kv_layer_duration_ms_count")
 READ = (
@@ -57,7 +59,7 @@ def make_payload(profile):
 
 def counters(raw):
     result = {}
-    accepted = (*WRITE, *READ, *ERRORS)
+    accepted = (*WRITE, *READ, *ERRORS, *evidence.METRICS)
     for line in raw.splitlines():
         match = re.fullmatch(r"([\w:]+)(\{.*\})?\s+(\S+)(?:\s+\d+)?", line)
         if match and match[1] in accepted:
@@ -139,14 +141,29 @@ def run(profile, out, cache, session, url):
         payload = stored
     write_json(out / "request.json", payload)
     before, files_before = snapshot("before")
-    if (phase == "write" and files_before) or (phase == "readback" and not files_before):
-        raise Incomplete(f"Unexpected FAKE storage state before {phase}")
-    reply = json.loads(request("/v1/chat/completions", payload))
+    extended = profile["id"] != "TC-02"
+    events = session / "callbacks.log"
+    offset = events.stat().st_size if events.exists() else 0
+    keys = set()
+    if phase == "readback":
+        directory = session / "write"
+        keys = set(json.loads((directory / "files-after.json").read_text()))
+        keys -= set(json.loads((directory / "files-before.json").read_text()))
+        if not keys or not keys.issubset(files_before):
+            raise Incomplete("Cold write objects missing after restart")
+    watch = evidence.FileReads(cache, keys if extended else set())
+    try:
+        reply = json.loads(request("/v1/chat/completions", payload))
+        accessed = watch.collect()
+    finally:
+        watch.close()
     write_json(out / "response-1.json", reply)
     choice = reply["choices"][0]
     if choice.get("finish_reason") == "length":
         raise Incomplete("Model reached the response token limit")
     answer = choice["message"].get("content")
+    if isinstance(answer, str) and "</think>" in answer:
+        answer = answer.rsplit("</think>", 1)[1].strip()
     deadline = time.monotonic() + 60
     while True:
         after, files_after = snapshot("after")
@@ -154,9 +171,23 @@ def run(profile, out, cache, session, url):
         log_name = "write-engine" if phase == "write" else "readback-engine"
         log_files = [session / f"{log_name}.log", *sorted((session / f"{log_name}-ucm").rglob("*.log*"))]
         logs = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in log_files if p.is_file())
-        checks, unavailable = evaluate(
-            phase, answer, profile["prompt"]["accepted_answers"], deltas, files_before, files_after, logs, cache
-        )
+        if extended:
+            callbacks = []
+            if events.exists():
+                with events.open("rb") as stream:
+                    stream.seek(offset)
+                    callbacks = stream.read().decode("ascii").splitlines()
+            objects = sorted(set(files_after) - set(files_before)) if phase == "write" else accessed
+            write_json(out / "io.json", {"objects": objects, "callbacks": callbacks})
+            checks, unavailable = evidence.assess(profile, phase, deltas, logs, callbacks, objects, cache)
+            checks["answer_correct"] = answer_matches(answer, profile["prompt"]["accepted_answers"])
+            checks["no_cache_errors"] &= not NATIVE_ERROR.search(logs) and not any(
+                deltas.get(name, 0) for name in ERRORS
+            )
+        else:
+            checks, unavailable = evaluate(
+                phase, answer, profile["prompt"]["accepted_answers"], deltas, files_before, files_after, logs, cache
+            )
         if (not checks["answer_correct"] or not checks["no_cache_errors"]
                 or (all(checks.values()) and not unavailable) or time.monotonic() >= deadline):
             break
