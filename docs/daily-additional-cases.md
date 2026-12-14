@@ -1,0 +1,49 @@
+# 每日核心看护待接入用例
+
+这份用例卡用于 A2 Docker 联调准备。TC-01、TC-03、TC-04、TC-05 的步骤和判据已定义，当前每个组合都需要核对目标镜像、模型和设备拓扑。现有每日入口仍执行 TC-02，其他组合尚待接入执行器和真机验证。
+
+| 用例 | 引擎与 Connector | 模型 | 缓存模式 | 接入重点 |
+| --- | --- | --- | --- | --- |
+| TC-01 | vLLM-Ascend + UCM | DeepSeek-V4.1-Flash | 整 Block | 复用 UCM＋KV Client＋FAKE 的启动和读写流程，将逐层专用断言替换为整 Block 证据。 |
+| TC-03 | vLLM-Ascend + Mooncake | GLM-5.3-Flash | 逐层 | 部署 Mooncake Store、Master 和兼容的 ExternalStore 插件，检查显存缓冲区注册与逐层读写。 |
+| TC-04 | SGLang + Mooncake | DeepSeek-V4.1-Flash | 整 Block | 配置 SGLang HiCache 的 Mooncake 后端，确认实际缓存布局、外部加载和完成证据。 |
+| TC-05 | SGLang + UCM | GLM-5.3 | 逐层 | 使用支持目标组合的 HiCache 适配器，确认实际加载 ASU Store、经 KV Client 使用 FAKE，并证明逐层执行。 |
+
+## 通用执行步骤
+
+1. **准备。** 固定镜像摘要、引擎版本、模型权重版本及量化格式、分词器、运行拓扑、实际设备、候选 Wheel 的 SHA-256。Mooncake 组另记录 Mooncake 和插件的源码提交、插件及配套 SDK 库校验值。首次试跑先验证基础推理。每次运行预留独立的可写 FAKE 目录。
+2. **启动。** 按用例加载 Connector、KV Client 和 FAKE，确认服务就绪。将初始化日志、实际启动参数、缓存布局、请求前的缓存目录清单和指标保存到本轮证据。若服务启动有预热写入，预热结束后再取基线。
+3. **写入。** 使用同一份有足够可缓存前缀的长材料，问题只问研讨会所在城市。参考事实为“研讨会在上海举行，深圳团队仅负责寄送备件”。参考答案接受“上海”“在上海举行”及其明确等价表达。回复深圳、答非所问或存在矛盾判失败。保存请求、回答和请求前后指标，等待后端写入完成，并核对本轮请求产生的 FAKE 对象。
+4. **重启。** 结束旧引擎及其 worker，保留同一 FAKE 目录，使用相同模型和缓存参数启动新引擎。Mooncake 组继续使用本轮配置并关闭可用于读回的原生内存池，按下节配置。
+5. **回读。** 重放相同请求和可缓存 token 前缀，独立检查第二次回答，并采集本次请求的外部命中、KV Client 读取与加载完成证据。结合请求 ID、缓存 key 或独占环境下请求前后的计数关联证据。重复跑预热时出现的对象只能计入基线。
+6. **归档。** 保留两次请求与回答、运行 ID、引擎及 Connector 日志、缓存模式证据、FAKE 文件差异、制品版本与校验值。所有断言满足才通过。已有证据证明结果错误或发生错误回退，判失败。缺可用环境、兼容制品或关键证据，判未完成。
+
+## TC-01 独立判据
+
+- 在 vLLM-Ascend 的 UCM 配置选择 ASU Store 和 FAKE，关闭逐层模式。实跑前按 DeepSeek-V4.1-Flash 的部署指南选定镜像、权重和拓扑。单台 A2 的 TC-02 配置无法代表该组合。 [vLLM-Ascend 模型部署](https://docs.vllm.ai/projects/ascend/en/v0.34.0rc/tutorials/models/DeepSeek-V4.1-Flash.html)
+- 写入和回读均需要 UCM 日志或指标证明实际执行整 Block 路径，同时取得对应的 KV Client 读写完成证据。现有 TC-02 逐层计数和启动日志仅用于逐层用例。
+
+## TC-03 与 TC-04 的 Mooncake 准备
+
+1. 固定兼容引擎镜像。从部署指南指定的 Mooncake 开发仓取得带 ExternalStore 接口的源码，记录提交，构建并准备 Mooncake Store Python 扩展、库和 Master。使用同一 ABI 的 KV Client 源码，打开 `BUILD_MOONCAKE_PLUGIN`，将插件头文件目录指向同一 Mooncake 版本的 `external_store_plugin.h`，并启用 FAKE。发布镜像或制品时校验插件和 SDK 依赖库齐备。当前 `0.1.0rc4` 的构建命令没有启用 ExternalStore 插件构建，这两组还需配套插件制品。 [Mooncake＋KV Client 部署指南](https://github.com/ModelEngine-Group/unified-cache-management/blob/develop/kv_semantics/docs/zh/guide/mooncake-deployment.md)
+2. 在独立运行目录生成 `kvclient.conf` 和视图配置。设置 `transport.provider_type=FAKE`、`transport.fake_backend.complete_immediately=false` 及独占的 FAKE 落盘目录。TC-03 使用 `inference.engine=vllm_ascend`。TC-04 使用 `inference.engine=sglang`，若镜像采用指南中的启动预热机制，在关闭内存池时按实际租户补预热对象大小。 [Mooncake＋KV Client 部署指南](https://github.com/ModelEngine-Group/unified-cache-management/blob/develop/kv_semantics/docs/zh/guide/mooncake-deployment.md#4-配置kvclient)
+3. 按对应引擎的文档启动 Mooncake Master 和推理服务。将 `MC_EXTERNAL_STORE_PLUGIN` 指向插件绝对路径，并用 `MC_EXTERNAL_STORE_OPTIONS` 传入配置路径。校验实际 Python 环境加载的 Mooncake 包和库。以 worker 中插件初始化成功的记录作为接入证据。验证外部读回时设 `global_segment_size=0`，保留非零 `local_buffer_size`。 [Mooncake＋KV Client 部署指南](https://github.com/ModelEngine-Group/unified-cache-management/blob/develop/kv_semantics/docs/zh/guide/mooncake-deployment.md#5-启用-externalstore-并启动服务)
+
+### TC-03 独立判据
+
+- 使用目标 GLM-5.3-Flash 权重和镜像，按匹配版本部署 vLLM-Ascend 的 Mooncake Store。若基于指南的 v0.30.0 `AscendStoreConnector`，核对独立 Transfer Engine 分支已启用，记录缓冲区通过 Mooncake 注册的证据。检查 GLM-5.3-Flash 的镜像和 UCM 组合限制。 [缓冲区注册要求](https://github.com/ModelEngine-Group/unified-cache-management/blob/develop/kv_semantics/docs/zh/guide/mooncake-deployment.md#52-vllm-ascend-v0300-显存缓冲区注册要求) · [GLM-5.3-Flash 部署指南](https://docs.vllm.ai/projects/ascend/en/v0.32.0rc/tutorials/models/GLM5.3-Flash.html) · [UCM 发布说明](https://github.com/ModelEngine-Group/unified-cache-management/releases)
+- 本轮请求须有逐层写入和重启后逐层读取完成的证据，且相应 FAKE 文件在写入阶段新增。仅有 Mooncake Put 成功或总命中数增加时，关键证据不足。
+
+### TC-04 独立判据
+
+- 固定支持 DeepSeek-V4.1-Flash 的 SGLang 镜像和拓扑，再接 HiCache 的 Mooncake 后端。从启动参数与运行证据确认实际使用整 Block 或对应的整页布局。
+- 回读须同时取得 HiCache 外部预取完成、Mooncake ExternalStore 使用 KV Client 读取及 FAKE 来源的证据。HiCache 缓存 token 计数可作辅助。若目标镜像缺少整 Block 的证据，记录为未完成，并保留实际布局。
+
+## TC-05 独立判据
+
+- 先选定支持 GLM-5.3 的 SGLang 镜像，确认 HiCache 动态后端实际加载 UCM 适配器。公开快速开始以 CUDA 和 Posix 为例，允许传入其他 Store 配置，并提示后端兼容性需确认。此用例须确认 ASU Store＋KV Client＋FAKE 真正初始化，报告记录选中的 Store 和后端。 [UCM SGLang 快速开始](https://github.com/ModelEngine-Group/unified-cache-management/blob/develop/docs/source/getting-started/quickstart_sglang.md)
+- 分别记录逐层写入和逐层加载完成的证据。若目标适配版本只支持按页访问，记录实际行为和兼容性缺口，保留此用例为未完成，待确认是否调整用例范围。
+
+## 接入现有 Docker Workflow
+
+四组使用同一 A2 Docker 宿主入口 `scripts/run-a2-docker-daily.sh`。正式路径选择 `dsh`，在容器内加载候选 Wheel Workflow，逐步调度 `download → install → start → write → restart → readback`。下载、校验、版本追溯、归档和清理可复用。待补部分集中在模型拓扑、引擎启动、Connector 配置和证据采集。环境就绪前，无真实运行记录的组合全部保持待验收。
