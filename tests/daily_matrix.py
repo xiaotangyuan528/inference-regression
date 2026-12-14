@@ -67,11 +67,16 @@ class Matrix(unittest.TestCase):
                 for name in matrix.IDS}
         with patch.object(matrix.subprocess, "run") as run:
             run.side_effect = [SimpleNamespace(returncode=rc) for rc in (0, 2, 0, 0, 0)]
-            self.assertEqual(matrix.submit(rows, {"UCM_DAILY_WHEEL_BASE": "release"}), 2)
+            self.assertEqual(matrix.submit(rows, {
+                "UCM_DAILY_WHEEL_BASE": "release", "UCM_DAILY_MOONCAKE_BASE": "plugin",
+                "UCM_DAILY_SDK_SHA": "a" * 40, "UCM_DAILY_MC_SHA": "b" * 40,
+            }), 2)
             self.assertEqual(run.call_count, 5)
             for call, name in zip(run.call_args_list, matrix.IDS):
                 self.assertEqual(call.args[0][-1], "dsh")
                 self.assertEqual(call.kwargs["env"]["UCM_DAILY_CASE"], name)
+                self.assertEqual("UCM_DAILY_WHEEL_BASE" in call.kwargs["env"], name not in {"TC-03", "TC-04"})
+                self.assertEqual("UCM_DAILY_MOONCAKE_BASE" in call.kwargs["env"], name in {"TC-03", "TC-04"})
                 self.assertEqual("UCM_MOONCAKE_CONFIG" in call.kwargs["env"], name in {"TC-03", "TC-04"})
 
     def test_observe_block(self):
@@ -135,7 +140,7 @@ class Matrix(unittest.TestCase):
             out.mkdir()
             key = self.cache / "x.bin"
             (self.cache / "warmup.bin").write_bytes(b"warmup")
-            logs = (f"Initialized external store: {self.plugin}\nhicache_mem_layout='page_first'"
+            logs = (f"Initialized external store: {self.root / 'runtime/plugin/lib/libkvclient_mooncake_plugin.so'}\nhicache_mem_layout='page_first'"
                     if n in (3, 4) else f"AsuStore::TransProviderBackend to fake. AsuStore::FakeBackendPath to {self.cache}.")
             (self.root / (phase + "-engine.log")).write_text(logs)
             sent = False

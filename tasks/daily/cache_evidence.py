@@ -61,7 +61,8 @@ def assess(case, phase, deltas, logs, events, objects, cache):
               "new_fake_objects" if write else "written_objects_read": bool(objects)}
     missing = []
     if moon:
-        if not re.search(r"Initialized external store:\s+\S*libkvclient_mooncake_plugin\.so\b", logs):
+        plugin = cache.parent / "runtime/plugin/lib/libkvclient_mooncake_plugin.so"
+        if not re.search(r"Initialized external store:\s+" + re.escape(str(plugin)) + r"(?=\s|$)", logs):
             missing.append("KV Client Mooncake plugin initialization")
     elif not (re.search(r"AsuStore::TransProviderBackend to fake\b", logs, re.I)
               and f"AsuStore::FakeBackendPath to {cache}." in logs):

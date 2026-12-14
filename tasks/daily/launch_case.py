@@ -15,9 +15,9 @@ def configure_mooncake(case, session, env):
         raise ValueError("Mooncake requires master_server_address and positive local_buffer_size in bytes")
     if config.get("client_server_address") or config.get("enable_ssd_offload"):
         raise ValueError("FAKE verification requires in-process Mooncake with SSD offload disabled")
-    plugin = Path(env.get("MC_EXTERNAL_STORE_PLUGIN", "/opt/kvclient/lib/libkvclient_mooncake_plugin.so"))
+    plugin = Path(env["MC_EXTERNAL_STORE_PLUGIN"])
     if not plugin.is_absolute() or not plugin.is_file() or not plugin.stat().st_size:
-        raise ValueError(f"Missing Mooncake KV Client plugin in image: {plugin}")
+        raise ValueError(f"Missing Mooncake KV Client plugin in download: {plugin}")
     config["global_segment_size"] = 0
     mc = session / "runtime" / "mooncake.json"
     mc.parent.mkdir(exist_ok=True)

@@ -8,6 +8,12 @@
 | **进展** | 1、**A2 物理机 Docker＋脚本**已验证从固定源码构建并安装 Wheel 的流程。<br>2、已用自拟场景验证真机推理、FAKE 存储后端的缓存写入及重启回读。该场景可作为首批正式用例的候选，由本次评审确认。 |
 | **下一步计划** | 1、本次评审确认正式每日构建**测什么、怎么测、依据什么判定通过**，会后接入确认的用例。<br>2、并行落实长期机器、算力和每日调度入口，验收 Docker＋DSH 无人值守运行。<br>3、后续若由 CI 提供成品 Wheel，可按版本获取并校验，沿用安装、测试和归档流程。 |
 
+### 双仓出包和下载（2026-12-14）
+
+两条独立的 ARM64 构建流水线均使用官方 develop 提交 `551b5d95bb8ed256f8a0932814929b34a5812cd0`。UCM Fork [构建 49234588305](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/49234588305) 发布 Wheel 0.1.0rc5。Mooncake Fork [构建 49234580879](https://github.com/xiaotangyuan528/Mooncake/actions/runs/49234580879) 使用 nrj868/Mooncake 提交 `80cfb69d8e04fc5a1c0c3ddcda628b95fbc1fb1c` 的接口头文件，发布插件 0.1.0rc1。两个版本都是 FAKE 预发布包。
+
+使用 Windows 本地 Python 从两个 Release 实际下载，验证清单、版本、源码提交和 SHA-256，检查 Wheel 内容及插件解包、ELF 架构和四个动态库。未在本机执行 ARM64 插件加载或推理。后续在目标镜像验证插件 ABI、Master 连通性、写入和重启回读。正式入口仍为 Docker 加 DSH，定时运行待部署。见 [双仓候选包](daily-runtime.md#双仓候选包)。
+
 ### 首批用例自动化进展（2026-12-14）
 
 TC-01 至 TC-05 已配置为独立 Docker 任务，批量入口按组调用 DSH，任务仍由 Workflow 逐步调度。见 [执行方法与证据要求](daily-additional-cases.md)。四个新增组合只完成离线模拟。Linux 文件访问、Mooncake 外部插件、SGLang 逐层能力及目标镜像需真机验证。TC-02 的候选包运行 ab85cf3a-a54b-4b3b-9e34-528c7bdb6a15 已完成下载安装，启动时可用显存不足，未验证重启回读。定时运行尚未验收。

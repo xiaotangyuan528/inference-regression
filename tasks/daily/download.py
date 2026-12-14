@@ -14,7 +14,8 @@ from zipfile import ZipFile
 LIBRARIES = {"libasustore.so", "libkv_client.so", "libkv_transport.so"}
 
 
-def download(base, output, manifest_sha=None):
+def download(base, output, manifest_sha=None, *, plugin=False, expected_source=None, expected_mc=None):
+    label = "mooncake" if plugin else "wheel"
     options = {}
     if manifest_sha is not None:
         if not re.fullmatch(r"[a-f0-9]{64}", manifest_sha):
@@ -25,7 +26,7 @@ def download(base, output, manifest_sha=None):
             or url.query or url.fragment):
         raise ValueError("Provide an HTTPS candidate asset directory without credentials, query or fragment")
     base = base.rstrip("/")
-    with urlopen(base + "/wheel-result.json", timeout=60, **options) as response:
+    with urlopen(base + f"/{label}-result.json", timeout=60, **options) as response:
         raw = response.read(65537)
     if len(raw) > 65536:
         raise ValueError("Candidate manifest is too large")
@@ -35,10 +36,21 @@ def download(base, output, manifest_sha=None):
     filename, digest, commit, version = (
         manifest["filename"], manifest["sha256"], manifest["source_sha"], manifest["version"]
     )
+    if expected_source and commit != expected_source:
+        raise ValueError("Unexpected KV Client source commit")
+    if plugin:
+        if (not re.fullmatch("[0-9a-f]{40}", manifest.get("mooncake_sha", ""))
+                or (expected_mc and manifest["mooncake_sha"] != expected_mc)
+                or manifest.get("platform") != "linux_aarch64"):
+            raise ValueError("Mooncake interface commit or platform mismatch")
+        tag = "kvclient-mooncake-" + version
+        expected = f"kvclient-mooncake-{version}-linux-aarch64.tar.gz"
+    else:
+        tag = "kvclient-ascend-" + version
+        expected = f"uc_manager_kvclient_fake-{version}-cp312-cp312-linux_aarch64.whl"
     if (manifest.get("runtime") != "ascend" or manifest.get("backend") != "FAKE"
             or not re.fullmatch(r"[0-9]+(?:\.[0-9]+){2}rc[0-9]+", version)
-            or url.path.rstrip("/").rsplit("/", 1)[-1] != "kvclient-ascend-" + version
-            or not re.fullmatch(r"uc_manager_kvclient_fake-" + re.escape(version) + r"-cp312-cp312-linux_aarch64\.whl", filename)
+            or url.path.rstrip("/").rsplit("/", 1)[-1] != tag or filename != expected
             or not re.fullmatch("[0-9a-f]{64}", digest)
             or not re.fullmatch("[0-9a-f]{40}", commit)):
         raise ValueError("Candidate identity, version, platform or checksum is invalid")
@@ -47,19 +59,22 @@ def download(base, output, manifest_sha=None):
         downloaded = hashlib.sha256()
         with urlopen(base + "/" + filename, timeout=120, **options) as response, candidate.open("wb") as target:
             while chunk := response.read(1024 * 1024):
+                if plugin and target.tell() + len(chunk) > 128 * 1024 * 1024:
+                    raise ValueError("Plugin download is too large")
                 downloaded.update(chunk)
                 target.write(chunk)
         if downloaded.hexdigest() != digest:
-            raise ValueError("Candidate Wheel SHA-256 mismatch")
-        with ZipFile(candidate) as wheel:
-            if not LIBRARIES <= {name.rsplit("/", 1)[-1] for name in wheel.namelist()}:
-                raise ValueError("Candidate Wheel is missing required native libraries")
+            raise ValueError("Candidate Wheel SHA-256 mismatch" if not plugin else "Plugin SHA-256 mismatch")
+        if not plugin:
+            with ZipFile(candidate) as wheel:
+                if not LIBRARIES <= {name.rsplit("/", 1)[-1] for name in wheel.namelist()}:
+                    raise ValueError("Candidate Wheel is missing required native libraries")
         dist = output / "dist"
         dist.mkdir()
         candidate.replace(dist / filename)
-    (output / "wheel.sha256").write_text(f"{digest}  dist/{filename}\n", encoding="utf-8")
+    (output / f"{label}.sha256").write_text(f"{digest}  dist/{filename}\n", encoding="utf-8")
     (output / "ucm-commit.txt").write_text(commit + "\n", encoding="utf-8")
-    (output / "wheel-result.json").write_bytes(raw)
+    (output / f"{label}-result.json").write_bytes(raw)
     print(f"Verified {filename} from source {commit}", flush=True)
 
 
@@ -67,7 +82,12 @@ if __name__ == "__main__":
     try:
         bypass = os.environ.get("UCM_DAILY_INSECURE_DOWNLOADS") == "1"
         pin = os.environ.get("UCM_DAILY_WHEEL_MANIFEST_SHA256", "") if bypass else None
-        download(os.environ["UCM_DAILY_WHEEL_BASE"], Path(os.environ["RUN_OUTPUT"]), pin)
+        plugin = os.environ.get("UCM_ARTIFACT_KIND") == "mooncake"
+        if plugin and bypass:
+            raise ValueError("Plugin downloads require verified TLS")
+        base = os.environ["UCM_DAILY_MOONCAKE_BASE" if plugin else "UCM_DAILY_WHEEL_BASE"]
+        download(base, Path(os.environ["RUN_OUTPUT"]), pin, plugin=plugin,
+                 expected_source=os.getenv("UCM_DAILY_SDK_SHA"), expected_mc=os.getenv("UCM_DAILY_MC_SHA"))
     except (OSError, ValueError, KeyError) as error:
         print(f"Candidate download failed: {error}", file=sys.stderr)
         raise SystemExit(2) from error

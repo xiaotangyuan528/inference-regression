@@ -25,7 +25,7 @@
 
 ## TC-03 与 TC-04 的 Mooncake 准备
 
-1. 固定兼容引擎镜像。从部署指南指定的 Mooncake 开发仓取得带 ExternalStore 接口的源码，记录提交，构建并准备 Mooncake Store Python 扩展、库和 Master。使用同一 ABI 的 KV Client 源码，打开 `BUILD_MOONCAKE_PLUGIN`，将插件头文件目录指向同一 Mooncake 版本的 `external_store_plugin.h`，并启用 FAKE。发布镜像或制品时校验插件和 SDK 依赖库齐备。当前 `0.1.0rc4` 的构建命令没有启用 ExternalStore 插件构建，这两组还需配套插件制品。 [Mooncake＋KV Client 部署指南](https://github.com/ModelEngine-Group/unified-cache-management/blob/develop/kv_semantics/docs/zh/guide/mooncake-deployment.md)
+1. 固定兼容引擎镜像。从部署指南指定的 Mooncake 开发仓取得带 ExternalStore 接口的源码，记录提交，构建并准备 Mooncake Store Python 扩展、库和 Master。使用同一 ABI 的 KV Client 源码，打开 `BUILD_MOONCAKE_PLUGIN`，将插件头文件目录指向同一 Mooncake 版本的 `external_store_plugin.h`，并启用 FAKE。发布镜像或制品时校验插件和 SDK 依赖库齐备。独立插件制品见 [双仓出包说明](daily-runtime.md#双仓候选包)。 [Mooncake＋KV Client 部署指南](https://github.com/ModelEngine-Group/unified-cache-management/blob/develop/kv_semantics/docs/zh/guide/mooncake-deployment.md)
 2. 在独立运行目录生成 `kvclient.conf` 和视图配置。设置 `transport.provider_type=FAKE`、`transport.fake_backend.complete_immediately=false` 及独占的 FAKE 落盘目录。TC-03 使用 `inference.engine=vllm_ascend`。TC-04 使用 `inference.engine=sglang`，若镜像采用指南中的启动预热机制，在关闭内存池时按实际租户补预热对象大小。 [Mooncake＋KV Client 部署指南](https://github.com/ModelEngine-Group/unified-cache-management/blob/develop/kv_semantics/docs/zh/guide/mooncake-deployment.md#4-配置kvclient)
 3. 按对应引擎的文档启动 Mooncake Master 和推理服务。将 `MC_EXTERNAL_STORE_PLUGIN` 指向插件绝对路径，并用 `MC_EXTERNAL_STORE_OPTIONS` 传入配置路径。校验实际 Python 环境加载的 Mooncake 包和库。以 worker 中插件初始化成功的记录作为接入证据。验证外部读回时设 `global_segment_size=0`，保留非零 `local_buffer_size`。 [Mooncake＋KV Client 部署指南](https://github.com/ModelEngine-Group/unified-cache-management/blob/develop/kv_semantics/docs/zh/guide/mooncake-deployment.md#5-启用-externalstore-并启动服务)
 
@@ -46,12 +46,12 @@
 
 ## 接入现有 Docker Workflow
 
-四组使用同一 A2 Docker 宿主入口 `scripts/run-a2-docker-daily.sh`。正式路径选择 `dsh`，在容器内加载候选 Wheel Workflow，逐步调度 `download → install → start → write → restart → readback`。下载、校验、版本追溯、归档和清理可复用。每次启动分别保存启动参数。TC-01、TC-03 使用原 Connector 的观察子类记录整块或逐层回调。TC-04 检查 page_first 日志和外部预取计数。TC-05 只有在适配器提供逐层指标时才可能通过，当前公开适配器的能力仍需核对。四组回读均使用 Linux inotify 检查本轮新增 FAKE 文件的实际访问，独占运行目录，排除预热文件。文件读取不单独作为通过依据。
+四组使用同一 A2 Docker 宿主入口 `scripts/run-a2-docker-daily.sh`。正式路径选择 `dsh`，在容器内加载候选包 Workflow，逐步调度 `download → install → start → write → restart → readback`。下载、校验、版本追溯、归档和清理可复用。每次启动分别保存启动参数。TC-01、TC-03 使用原 Connector 的观察子类记录整块或逐层回调。TC-04 检查 page_first 日志和外部预取计数。TC-05 只有在适配器提供逐层指标时才可能通过，当前公开适配器的能力仍需核对。四组回读均使用 Linux inotify 检查本轮新增 FAKE 文件的实际访问，独占运行目录，排除预热文件。文件读取不单独作为通过依据。
 
 ### 首次部署与执行
 
 1. 在宿主机复制 [批量配置示例](../examples/daily-matrix.json) 到 /etc/ucm-daily/cases.json，替换镜像 ID、权重路径和物理卡号。可只保留要运行的组。每组单机 TP 等于卡数，TC-02 固定八卡，FP8 权重需在该行增加 `"variant": "fp8"`。本入口不跨机器组网。按实际权重选择镜像，模型类型在挂载后校验。
-2. 按 [运行说明](daily-runtime.md) 设置 UCM_DAILY_WHEEL_BASE、DSH 凭据、网关、CA、共享内存与超时。候选版本固定，建议同时固定清单 SHA-256。不要在配置中写入凭据。
-3. Mooncake 使用已部署的 Master，镜像预装匹配的 Store、插件及 SDK。宿主机 mooncake 字段指定不含凭据的 JSON，至少包括 master_server_address、正数 local_buffer_size（字节）及实际传输参数。容器默认读取 /opt/kvclient/lib/libkvclient_mooncake_plugin.so，可用 MC_EXTERNAL_STORE_PLUGIN 指定镜像内路径。框架将内存池设为零，生成独立配置，保留原配置。启动 Master 和编译插件属于环境准备。
+2. 用 `source examples/kvclient-releases.env` 选择已核验的双仓候选包，按 [运行说明](daily-runtime.md) 设置 DSH 凭据、网关、CA、共享内存与超时。候选版本固定，建议同时固定清单 SHA-256。不要在配置中写入凭据。
+3. Mooncake 使用已部署的 Master，镜像预装与接口提交一致的 Store 和推理引擎。宿主机 mooncake 字段指定不含凭据的 JSON，至少包括 master_server_address、正数 local_buffer_size（字节）及实际传输参数。TC-03、TC-04 只下载 Mooncake Release 的插件和 SDK，加载本次解压的 runtime/plugin/lib/libkvclient_mooncake_plugin.so。缺失时终止，禁止回退到镜像旧插件。框架将内存池设为零，生成独立配置，保留原配置。启动 Master 属于环境准备，编译插件由 Mooncake Fork 的 Actions 完成。
 4. 运行 `python3 scripts/daily/matrix.py /etc/ucm-daily/cases.json`。各组串行调用 `bash scripts/run-a2-docker-daily.sh dsh`，每组独立运行 ID 和报告。末尾汇总所选组退出码，任一非零则批次返回 2。子集通过只代表所选组。
 5. 仅调试某一组时也可沿用单组入口，设置 UCM_DAILY_CASE、UCM_DAILY_IMAGE、UCM_TEST_NPU、UCM_MODEL，Mooncake 组补 UCM_MOONCAKE_CONFIG。观察 write 和 readback 下的 io.json、observations.json 与 test-report.json。缺少运行时指标或插件初始化记录时检查具体镜像，禁止用普通推理成功替代。

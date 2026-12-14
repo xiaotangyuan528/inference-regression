@@ -53,6 +53,9 @@ source, target, port, profile = sys.argv[1:]
 with socket.socket() as sock:
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     sock.bind(("127.0.0.1", int(port)))
+if os.environ.get("UCM_ARTIFACT_KIND") == "mooncake":
+    print("{}")
+    sys.exit(0)
 cfg = yaml.safe_load(Path(source).read_text())
 connector, = cfg["ucm_connectors"]
 store = connector["ucm_connector_config"]
@@ -68,8 +71,8 @@ transfer = {"kv_connector": "UCMConnector", "kv_connector_module_path": "ucm.int
 print(json.dumps(transfer))
 PY
 )
-if [[ -n ${UCM_VERIFIED_WHEEL_COMMIT:-} ]]; then
-  grep -Eq '^[a-f0-9]{40}$' "$UCM_VERIFIED_WHEEL_COMMIT"
+if [[ -n ${UCM_VERIFIED_SOURCE_COMMIT:-} ]]; then
+  grep -Eq '^[a-f0-9]{40}$' "$UCM_VERIFIED_SOURCE_COMMIT"
 else
   git -C "$source_root" rev-parse HEAD > "$session/ucm-commit.txt"
 fi

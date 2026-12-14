@@ -67,3 +67,43 @@ A2 Docker 上的候选 Wheel 联调使用实际模型目录和镜像。对需要
 TC-02 可在现有 Docker 入口设置 UCM_DAILY_MODEL_VARIANT=fp8。启动前检查 checkpoint 的 quant_method 为 fp8，随后由 vLLM 按 checkpoint 配置加载，报告记录该变体。2026-12-14，镜像 660ce23a8357 在 A2 使用 8 卡完成 MiniMax-M2.7 FP8 基础推理，返回 HTTP 200 和回答。候选包的逐层写入和重启回读仍需运行确认。
 
 其余首批用例的 Docker 联调步骤、Mooncake 插件准备及通过判据见 [每日核心看护自动化用例](daily-additional-cases.md)。
+
+## 双仓候选包
+
+| 用例 | 下载地址 | 本次 SHA-256 |
+| --- | --- | --- |
+| TC-01、TC-02、TC-05 | [UCM Wheel 0.1.0rc5](https://github.com/xiaotangyuan528/unified-cache-management/releases/tag/kvclient-ascend-0.1.0rc5) | ca61686cc534f0f58277624c42d77cb45cdf8651974ce3aa4ac68662e1479f50 |
+| TC-03、TC-04 | [Mooncake 插件 0.1.0rc1](https://github.com/xiaotangyuan528/Mooncake/releases/tag/kvclient-mooncake-0.1.0rc1) | e8075a753749c656d432670141db7fdbc8c8a5d9d0bec535d8f3fb6294b821b0 |
+
+### 运行本轮
+
+按[用例配置](daily-additional-cases.md) 准备宿主机和 DSH 环境。Mooncake 镜像需要匹配接口提交的 Store、CANN、推理引擎和 Python 依赖，另需可访问的 Master。插件与 SDK 由每日任务安装，下载必须通过 TLS 校验。
+
+```bash
+source examples/kvclient-releases.env
+python3 scripts/daily/matrix.py /etc/ucm-daily/cases.json
+```
+
+每组通过 scripts/run-a2-docker-daily.sh dsh 进入容器，由 run-daily.sh 读取用例 Connector，加载 workflows/daily-wheel.json。DSH 逐步选择任务，dispatch.py 根据 Connector 切换安装任务和交接文件。Mooncake 组不安装 UCM Wheel。安装阶段验证 ABI 入口，运行时校验实际插件的加载路径。报告目录包含 mooncake-result.json、mooncake.sha256、runtime/plugin-files.json、plugin.sha256 和引擎日志。两组分别校验同一个 UCM_DAILY_SDK_SHA，Mooncake 额外校验 UCM_DAILY_MC_SHA。源码不符时阻断该组。
+
+### 准备下一轮
+
+在有两个 Fork 写权限的构建端执行，日常测试机只需下载权限。命令读取一次官方 develop，固定 Mooncake 接口提交。可用 --sdk-sha 指定已知提交，用 --mc-sha 更新接口和配套运行镜像。以下仅预演。
+
+```bash
+python3 scripts/daily/candidates.py --wheel 0.1.0rc6 --plugin 0.1.0rc2
+```
+
+追加 --publish 将推送分支和新标签并触发两条 Actions。两个仓库独立发布，各自禁止覆盖已有标签。跨仓不具备原子性，若一侧失败，用新版本号和原 --sdk-sha 单独补发失败的一侧。成功后将输出的 export 行保存为新的候选配置，核实两个 Release 均可下载后再切换看护版本。预演不创建标签。此命令不负责定时调度。
+
+### 固定 Mooncake 运行层
+
+[docker/mooncake](../docker/mooncake) 提供待验收的镜像构建模板。先按 [Mooncake 部署指南](https://github.com/ModelEngine-Group/unified-cache-management/blob/develop/kv_semantics/docs/zh/guide/mooncake-deployment.md) 准备 ARM64 基础镜像，预装目标推理引擎、CANN、torch_npu、PyYAML、mooncake-transfer-engine、CMake、Ninja、patchelf、Git 和指南中的系统开发依赖。基础镜像需能访问开发仓和子模块。针对两个引擎分别指定 ENGINE_IMAGE 为基础镜像摘要，LOCAL_IMAGE 为新的本地镜像名。
+
+```bash
+source examples/kvclient-releases.env
+docker build --build-arg ENGINE_IMAGE="$ENGINE_IMAGE" --build-arg MC_SHA="$UCM_DAILY_MC_SHA" -t "$LOCAL_IMAGE" docker/mooncake
+docker image inspect "$LOCAL_IMAGE" --format '{{.Id}}'
+```
+
+将生成的镜像 ID 写入对应的用例配置。构建脚本在 _store 扩展旁记录 kvclient-mooncake.commit，安装任务核对该文件、插件清单和预期提交。已有自制镜像须从构建记录确认实际提交并在构建时写入标记。Master 需要单独部署，镜像不自动启动服务。当前未验证目标镜像构建、NPU 运行和 Linux 端插件动态加载。

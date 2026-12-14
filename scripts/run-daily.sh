@@ -29,10 +29,20 @@ export UCM_MODEL=${UCM_MODEL:-/models/Qwen2.5-0.5B-Instruct}
 export UCM_TEST_PORT=${UCM_TEST_PORT:-18081}
 export PYTHONNOUSERSITE=1
 test -s "$UCM_MODEL/config.json"
-unset UCM_CASE_PROFILE
+unset UCM_CASE_PROFILE UCM_ARTIFACT_KIND
 if [[ -n ${UCM_DAILY_CASE:-} ]]; then
   export UCM_CASE_PROFILE="$session/case.json"
   python "$repo/tasks/daily/case_config.py" "$UCM_DAILY_CASE" "$UCM_MODEL" "$UCM_TEST_NPU" "$UCM_CASE_PROFILE"
+  UCM_ARTIFACT_KIND=$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["connector"])' "$UCM_CASE_PROFILE")
+  export UCM_ARTIFACT_KIND
+  if [[ $UCM_ARTIFACT_KIND == mooncake ]]; then
+    [[ ${UCM_DAILY_SDK_SHA:-} =~ ^[0-9a-f]{40}$ && ${UCM_DAILY_MC_SHA:-} =~ ^[0-9a-f]{40}$ ]] || {
+      echo 'Mooncake requires UCM_DAILY_SDK_SHA and UCM_DAILY_MC_SHA' >&2
+      exit 2
+    }
+    : "${UCM_DAILY_MOONCAKE_BASE:?Provide Mooncake candidate release}"
+    [[ ${UCM_DAILY_INSECURE_DOWNLOADS:-0} == 0 ]] || exit 2
+  fi
   export UCM_DAILY_SOURCE_REF=${UCM_DAILY_SOURCE_REF:-refs/heads/main}
 fi
 unset UCM_DSH_DRIVER UCM_DSH_SCENARIO REGRESSION_ADAPTER REGRESSION_RUNS_DIR
@@ -42,7 +52,7 @@ node --input-type=module - "$repo" "$session" "$resource" <<'JS'
 import fs from 'node:fs';
 import path from 'node:path';
 const [repo, session, resource] = process.argv.slice(2);
-const workflow = path.join(repo, process.env.UCM_DAILY_WHEEL_BASE ? 'workflows/daily-wheel.json' : 'workflows/daily.json');
+const workflow = path.join(repo, (process.env.UCM_DAILY_WHEEL_BASE || process.env.UCM_ARTIFACT_KIND === 'mooncake') ? 'workflows/daily-wheel.json' : 'workflows/daily.json');
 const task = path.join(repo, 'tasks/daily/dispatch.sh');
 fs.writeFileSync(process.env.UCM_WORKFLOW_CONFIG, JSON.stringify({
   runId: fs.readFileSync(path.join(session, 'run-id'), 'utf8').trim(), adapter: 'process', taskShell: 'bash', taskScript: task, cleanupScript: task,

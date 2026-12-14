@@ -37,6 +37,18 @@ def run(profile, step, args, output, run_id):
     return 0
 
 
-if __name__ == "__main__":
+def load_profile(kind):
     profile = json.loads((HERE / "profile.json").read_text())
+    if kind == "mooncake":
+        profile["tasks"]["install"]["handler"] = "install-plugin.sh"
+        profile["artifacts"]["checksum"] = "mooncake.sha256"
+        profile["artifacts"]["plugin"] = profile["artifacts"].pop("wheel")
+        for task in profile["tasks"].values():
+            for group in ("inputs", "outputs"):
+                task[group] = ["plugin" if key == "wheel" else key for key in task[group]]
+    return profile
+
+
+if __name__ == "__main__":
+    profile = load_profile(os.environ.get("UCM_ARTIFACT_KIND"))
     raise SystemExit(run(profile, sys.argv[1], sys.argv[2:], Path(os.environ["RUN_OUTPUT"]), os.environ["RUN_ID"]))
