@@ -118,10 +118,10 @@ class TC02(unittest.TestCase):
                 with patch.object(case_probe.evidence, "FileReads") as watcher:
                     watcher.return_value.collect.return_value = ["entry.bin"] if name == "readback" and access else []
                     if name == "readback" and not access:
-                        with patch.object(case_probe.time, "sleep", side_effect=case_probe.Incomplete("await evidence")):
-                            with self.assertRaisesRegex(case_probe.Incomplete, "await evidence"):
-                                case_probe.run(self.profile, out, cache, self.root,
-                                               f"http://127.0.0.1:{server.server_port}")
+                        with (patch.object(case_probe.time, "sleep", side_effect=case_probe.Incomplete("await evidence")),
+                              self.assertRaisesRegex(case_probe.Incomplete, "await evidence")):
+                            case_probe.run(self.profile, out, cache, self.root,
+                                           f"http://127.0.0.1:{server.server_port}")
                         self.assertFalse((out / "test-report.json").exists())
                         return
                     self.assertEqual(case_probe.run(

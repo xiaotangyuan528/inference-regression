@@ -19,12 +19,19 @@ export UCM_DAILY_ARCHIVE=${UCM_DAILY_ARCHIVE:-$root/reports/ucm-daily}
 export UCM_RESOURCE_KEY=${UCM_RESOURCE_KEY:-"$(hostname)-npu-$resource_devices"}
 daily_python=python3
 unset UCM_PARENT_SESSION
+# shellcheck source=scripts/daily/session.sh
 source "$repo/scripts/daily/session.sh"
 if [[ ${UCM_DAILY_INSECURE_DOWNLOADS:-0} == 1 ]]; then
   [[ $mode == script && -n ${UCM_DAILY_WHEEL_BASE:-} && ${UCM_DAILY_WHEEL_MANIFEST_SHA256:-} =~ ^[a-f0-9]{64}$ ]] || {
     echo 'Temporary TLS exception requires script mode, a candidate Release and its pinned manifest SHA-256' >&2
     exit 2
   }
+fi
+if [[ -n ${UCM_SESSION_INDEX:-} ]]; then
+  [[ $(dirname "$(dirname "$UCM_SESSION_INDEX")") == "$archive" &&
+     $(basename "$(dirname "$UCM_SESSION_INDEX")") == batch.* &&
+     $(basename "$UCM_SESSION_INDEX") == "$UCM_DAILY_CASE" ]]
+  (set -C; printf '%s\n' "$session" > "$UCM_SESSION_INDEX")
 fi
 phase=lock
 # Use physical-card locks so a multi-card job cannot overlap a single-card job.
@@ -78,7 +85,7 @@ for item in /usr/local/dcmi /usr/local/bin/npu-smi /etc/hccn.conf; do [[ ! -e $i
 for var in \
   http_proxy https_proxy no_proxy HTTP_PROXY HTTPS_PROXY NO_PROXY \
   UCM_TEST_PORT UCM_DAILY_CASE UCM_DAILY_MODEL_VARIANT UCM_DAILY_WHEEL_BASE UCM_DAILY_WHEEL_MANIFEST_SHA256 UCM_DAILY_INSECURE_DOWNLOADS UCM_DAILY_SOURCE_REF UCM_GIT_URL UCM_DAILY_TIMEOUT UCM_ENGINE_READY_SECONDS UCM_ASCEND_INIT PIP_INDEX_URL \
-  UCM_DAILY_SDK_SHA UCM_DAILY_MC_SHA UCM_DAILY_MOONCAKE_BASE ASCEND_GLOBAL_RESOURCE_CONFIG HCCL_OP_EXPANSION_MODE HCCL_BUFFSIZE PYTORCH_NPU_ALLOC_CONF; do
+  UCM_RELEASE_LOCK UCM_DAILY_SDK_SHA UCM_DAILY_MC_SHA UCM_DAILY_MOONCAKE_BASE ASCEND_GLOBAL_RESOURCE_CONFIG HCCL_OP_EXPANSION_MODE HCCL_BUFFSIZE PYTORCH_NPU_ALLOC_CONF; do
   args+=(-e "$var")
 done
 if [[ $mode == dsh ]]; then
@@ -95,7 +102,13 @@ docker run "${args[@]}" --entrypoint /bin/bash "$image" -c '
     if [[ -r /usr/local/Ascend/nnal/atb/set_env.sh ]]; then source /usr/local/Ascend/nnal/atb/set_env.sh --cxx_abi=1; fi
     set -u
   fi
-  if [[ -r "$HARNESS_TOOLS_ROOT/env.sh" ]]; then source "$HARNESS_TOOLS_ROOT/env.sh"; fi
+  if [[ -n ${UCM_PREPARED_TOOLS:-} ]]; then
+    source "$UCM_PREPARED_TOOLS/env.sh"
+    test "$(node --version)" = v24.22.3
+    if [[ $1 == dsh ]]; then test "$(dsh --version)" = 0.2.2-rc.1; fi
+  elif [[ -r "$HARNESS_TOOLS_ROOT/env.sh" ]]; then
+    source "$HARNESS_TOOLS_ROOT/env.sh"
+  fi
   if ! command -v node >/dev/null || { [[ $1 == dsh ]] && ! command -v dsh >/dev/null; }; then
     if [[ $1 == script ]]; then
       bash scripts/restore-daily-tools.sh --node-only

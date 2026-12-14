@@ -77,7 +77,7 @@ class Matrix(unittest.TestCase):
                 "UCM_DAILY_SDK_SHA": "a" * 40, "UCM_DAILY_MC_SHA": "b" * 40,
             }), 2)
             self.assertEqual(run.call_count, 5)
-            for call, name in zip(run.call_args_list, matrix.IDS):
+            for call, name in zip(run.call_args_list, matrix.IDS, strict=True):
                 self.assertEqual(call.args[0][-1], "dsh")
                 self.assertEqual(call.kwargs["env"]["UCM_DAILY_CASE"], name)
                 self.assertEqual("UCM_DAILY_WHEEL_BASE" in call.kwargs["env"], name not in {"TC-03", "TC-04"})
@@ -160,7 +160,7 @@ class Matrix(unittest.TestCase):
             (self.root / (phase + "-engine.log")).write_text(logs)
             sent = False
 
-            def respond(req, timeout):
+            def respond(req, timeout, write=write, key=key):
                 nonlocal sent
                 if req.data:
                     payloads.append(req.data)
@@ -172,7 +172,7 @@ class Matrix(unittest.TestCase):
                     event = ("layer" if n == 3 else "block") + ("-save" if write else "-load")
                     with (self.root / "callbacks.log").open("a") as log:
                         if direct:
-                            event = "direct-save" if write else "direct-load:17:2:0\ndirect-load:17:2:1"
+                            event = "direct-save" if write else "direct-load:0:2:0\ndirect-load:0:2:1\ndirect-load:1:2:0\ndirect-load:1:2:1"
                         log.write(event + "\n")
                     return io.BytesIO(json.dumps({"choices": [{"message": {"content": answer}}]}).encode())
                 names = {1: [case_probe.WRITE[0], *case_probe.READ[:2]], 3: [ev.EXTERNAL],
@@ -190,14 +190,22 @@ class Matrix(unittest.TestCase):
         return 0
 
     def test_tc05_page_only_is_incomplete(self):
-        with patch.object(case_probe.time, "monotonic", side_effect=[0, 61]):
-            with self.assertRaisesRegex(case_probe.Incomplete, "SGLang Direct Linker"):
-                self.exercise(5)
+        with (patch.object(case_probe.time, "monotonic", side_effect=[0, 61]),
+              self.assertRaisesRegex(case_probe.Incomplete, "SGLang Direct Linker")):
+            self.exercise(5)
 
     def test_direct_replay(self):
         self.assertEqual(self.exercise(5, direct=True), 0)
         self.assertFalse(ev.complete_direct_load(["direct-load:1:2:0", "direct-load:2:2:1"]))
         self.assertFalse(ev.complete_direct_load(["direct-load:1:2:0"] * 2))
+
+    def test_all_load_ranks_required(self):
+        first = ["direct-load:0:2:0", "direct-load:0:2:1"]
+        self.assertTrue(ev.complete_direct_load(first))
+        self.assertFalse(ev.complete_direct_load(first, 2))
+        self.assertFalse(ev.complete_direct_load(first + ["direct-load:1:2:0"], 2))
+        self.assertFalse(ev.complete_direct_load(first + ["direct-load:1:3:0", "direct-load:1:3:1",
+                                                         "direct-load:1:3:2"], 2))
 
     def test_direct_wait(self):
         def wait(tasks):
@@ -207,6 +215,7 @@ class Matrix(unittest.TestCase):
                                   submit_prepared_load_layer=lambda p, i: p[i], wait=wait)
         class Base:
             num_layers = 2
+            _tp_rank = 0
 
             def _create_adapter(self, params, extra_config):
                 return adapter

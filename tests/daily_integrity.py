@@ -6,10 +6,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "tasks/daily"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tasks/daily"))
 import case_probe
 import cache_evidence
+import criteria
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 class Integrity(unittest.TestCase):
@@ -26,13 +28,35 @@ class Integrity(unittest.TestCase):
                 for phase, case in cases.items():
                     location = session / "run/output" / phase
                     location.mkdir(parents=True)
+                    checks = {"answer_correct": True, "no_cache_errors": True}
+                    if phase == "write":
+                        checks.update(kvclient_write_observed=True, layerwise_write_observed=True)
+                    else:
+                        checks.update(external_hit=True, kvclient_load_observed=True,
+                                      layerwise_wait_completed=True, written_objects_read=True)
+                    if case == "answer-only":
+                        case, checks = "TC-02", {"answer_correct": True}
                     (location / "test-report.json").write_text(json.dumps(dict(
-                        case_id=case, checked=1, passed=1, failed=0, checks={"answer_correct": True}
+                        case_id=case, checked=len(checks), passed=len(checks), failed=0, checks=checks
                     )))
             job = subprocess.run([sys.executable, str(ROOT / "scripts/daily/finalize.py"),
                                   folder, str(code), "workflow"])
             summary = json.loads((session / "daily-result.json").read_text())
             return job.returncode, summary["exitCode"], summary["status"]
+
+    def test_all_cases_require_each_business_check(self):
+        for name in criteria.RULES:
+            for phase in ("write", "readback"):
+                keys = criteria.required_checks(name, phase)
+                data = dict(case_id=name, checks=dict.fromkeys(keys, True),
+                            checked=len(keys), passed=len(keys), failed=0)
+                self.assertTrue(criteria.valid_report(data, name, phase))
+                self.assertFalse(criteria.valid_report(dict(data, skipped=1), name, phase))
+                for missing in keys:
+                    other = keys - {missing}
+                    incomplete = dict(data, checks=dict.fromkeys(other, True),
+                                      checked=len(other), passed=len(other))
+                    self.assertFalse(criteria.valid_report(incomplete, name, phase))
 
     def test_missing_report(self):
         self.assertEqual(self.finalize(), (2, 2, "incomplete"))
@@ -53,6 +77,8 @@ class Integrity(unittest.TestCase):
     def test_case_evidence_must_belong_to_same_case(self):
         report = self.good_report()
         cases = {"write": "TC-02"}
+        self.assertEqual(self.finalize(report, cases=cases), (2, 2, "incomplete"))
+        cases["readback"] = "answer-only"
         self.assertEqual(self.finalize(report, cases=cases), (2, 2, "incomplete"))
         cases["readback"] = "TC-03"
         self.assertEqual(self.finalize(report, cases=cases), (2, 2, "incomplete"))

@@ -24,7 +24,7 @@ class DailyDirectLinker(UcmDirectLinker):
 
         def load_layer(prepared, logical_layer, **kwargs):
             tasks = load(prepared, logical_layer, **kwargs)
-            return ObservedTasks(tasks, f"direct-load:{os.getpid()}:{self.num_layers}:{logical_layer}")
+            return ObservedTasks(tasks, f"direct-load:{self._tp_rank}:{self.num_layers}:{logical_layer}")
 
         def complete(tasks):
             event = getattr(tasks, "event", None) if tasks else None

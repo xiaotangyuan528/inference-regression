@@ -5,6 +5,16 @@ from pathlib import Path
 
 
 def pending(archive):
+    for folder in sorted(archive.glob("batch.*")):
+        if folder.is_symlink() or not folder.is_dir():
+            continue
+        try:
+            data = json.loads((folder / "summary.json").read_text())
+            if isinstance(data, dict) and data.get("batch") == folder.name and data.get("finished"):
+                continue
+        except (OSError, ValueError):
+            pass
+        yield {"batch": folder.name, "status": "awaiting-finalization"}
     for marker in sorted(archive.glob("daily*/run-id")):
         session = marker.parent
         if (session / "daily-result.json").is_file() and (session / "exit-code").is_file():

@@ -1,3 +1,4 @@
+from contextlib import suppress
 import json
 import os
 import sys
@@ -16,10 +17,8 @@ mode = (session / "mode").read_text().strip()
 report = session / run_id / "result.json" if run_id else None
 result = {}
 if report and report.is_file():
-    try:
+    with suppress(OSError, ValueError):
         result = json.loads(report.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        pass
 
 summary_path = session / "daily-result.json"
 summary = json.loads(summary_path.read_text()) if summary_path.is_file() else result
@@ -37,6 +36,14 @@ if run_id:
     lines.append(f"运行 ID：{run_id}")
 lines.append(f"证据路径：{report if report and report.is_file() else session}")
 
+batch = session / "summary.json"
+if batch.is_file():
+    data = json.loads(batch.read_text())
+    lines = [f"【KV Client 每日看护】DSH {data['status']} · {data['phase']}"]
+    for name, row in data.get("cases", {}).items():
+        lines.append(f"{name} {row['status']} · {row['phase']} {row.get('runId', '')}")
+    lines.append(str(batch))
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
@@ -53,9 +60,9 @@ try:
         status = response.status
         body = response.read(65536)
 except urllib.error.HTTPError as error:
-    raise SystemExit(f"小鲁班 HTTP 请求失败：{error.code}")
+    raise SystemExit(f"小鲁班 HTTP 请求失败：{error.code}") from None
 except (OSError, urllib.error.URLError):
-    raise SystemExit("小鲁班连接失败或超时")
+    raise SystemExit("小鲁班连接失败或超时") from None
 
 try:
     reply = json.loads(body)

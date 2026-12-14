@@ -28,9 +28,10 @@ else:
 
     class DailyConnector(UCMConnector):
         def observe(self, event):
-            if type(self.connector).__name__ in {"UCMDirectConnector", "UCMHybridLinearAttentionConnector", "UCMFAWAConnector"}:
-                if getattr(self.connector, "use_layerwise", None) is False:
-                    record(event)
+            whole_block = {"UCMDirectConnector", "UCMHybridLinearAttentionConnector", "UCMFAWAConnector"}
+            if (type(self.connector).__name__ in whole_block
+                    and getattr(self.connector, "use_layerwise", None) is False):
+                record(event)
 
         def wait_for_save(self):
             result = super().wait_for_save()

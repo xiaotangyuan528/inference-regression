@@ -27,9 +27,12 @@ def resolve(case_id, model, devices, visible_count=None, variant="default"):
     if case["tensor_parallel_size"] != len(cards):
         raise ValueError("TP must match the assigned NPU count")
     model_config = json.loads((Path(model) / "config.json").read_text(encoding="utf-8"))
-    if model_config.get("model_type") != case["model_type"]:
+    if not isinstance(model_config, dict) or model_config.get("model_type") != case["model_type"]:
         raise ValueError(f"{case_id} requires model type {case['model_type']}")
-    checkpoint_quantization = (model_config.get("quantization_config") or {}).get("quant_method")
+    quantization = model_config.get("quantization_config") or {}
+    if not isinstance(quantization, dict):
+        raise ValueError("Invalid checkpoint quantization_config")
+    checkpoint_quantization = quantization.get("quant_method")
     if variant == "fp8":
         if case_id != "TC-02" or checkpoint_quantization != "fp8":
             raise ValueError("The FP8 variant requires TC-02 and a checkpoint configured for FP8")
@@ -71,7 +74,7 @@ def main(argv):
     resolve(case_id, model, devices, variant=variant)
     os.environ["ASCEND_RT_VISIBLE_DEVICES"] = devices
     import torch
-    import torch_npu  # Registers torch.npu.
+    import torch_npu  # noqa: F401 - registers torch.npu
 
     case = resolve(case_id, model, devices, torch.npu.device_count(), variant=variant)
     Path(output).write_text(json.dumps(case, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

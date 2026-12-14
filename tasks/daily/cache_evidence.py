@@ -4,8 +4,8 @@ import os
 import re
 import struct
 
-EXTERNAL = "vllm:external_prefix_cache_hits_total"
-PREFETCH = "sglang:prefetched_tokens_total"
+from criteria import EXTERNAL, PREFETCH
+
 METRICS = (EXTERNAL, PREFETCH)
 MC_ERROR = re.compile(r"KVClient (?:load|store|entry).*fail|failed to register buffer", re.I)
 
@@ -54,16 +54,17 @@ class FileReads:
             self.fd = None
 
 
-def complete_direct_load(events):
+def complete_direct_load(events, tp_size=1):
     workers = {}
     for event in events:
         match = re.fullmatch(r"direct-load:(\d+):(\d+):(\d+)", event)
         if match:
-            pid, count, layer = map(int, match.groups())
-            if count < 2 or layer >= count:
+            rank, count, layer = map(int, match.groups())
+            if count < 2 or layer >= count or rank >= tp_size:
                 return False
-            workers.setdefault((pid, count), set()).add(layer)
-    return bool(workers) and all(len(layers) == count for (_, count), layers in workers.items())
+            workers.setdefault((rank, count), set()).add(layer)
+    return (len(workers) == tp_size and len({count for _, count in workers}) == 1
+            and all(len(layers) == count for (_, count), layers in workers.items()))
 
 
 def assess(case, phase, deltas, logs, events, objects, cache):
@@ -92,7 +93,7 @@ def assess(case, phase, deltas, logs, events, objects, cache):
     elif case.get("transfer_mode") == "direct_batch_write_layer_load":
         if write and "direct-save" not in events:
             missing.append("SGLang Direct Linker offload completion")
-        if not write and not complete_direct_load(events):
+        if not write and not complete_direct_load(events, case["tensor_parallel_size"]):
             missing.append("SGLang per-layer load evidence unavailable")
     else:
         if not write:

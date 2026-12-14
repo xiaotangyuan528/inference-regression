@@ -14,24 +14,8 @@ from zipfile import ZipFile
 LIBRARIES = {"libasustore.so", "libkv_client.so", "libkv_transport.so"}
 
 
-def download(base, output, manifest_sha=None, *, plugin=False, expected_source=None, expected_mc=None):
-    label = "mooncake" if plugin else "wheel"
-    options = {}
-    if manifest_sha is not None:
-        if not re.fullmatch(r"[a-f0-9]{64}", manifest_sha):
-            raise ValueError("Temporary TLS exception requires a pinned manifest SHA-256")
-        options["context"] = ssl._create_unverified_context()
+def validate(raw, base, plugin=False, expected_source=None, expected_mc=None):
     url = urlsplit(base)
-    if (url.scheme != "https" or not url.hostname or url.username is not None or url.password is not None
-            or url.query or url.fragment):
-        raise ValueError("Provide an HTTPS candidate asset directory without credentials, query or fragment")
-    base = base.rstrip("/")
-    with urlopen(base + f"/{label}-result.json", timeout=60, **options) as response:
-        raw = response.read(65537)
-    if len(raw) > 65536:
-        raise ValueError("Candidate manifest is too large")
-    if manifest_sha is not None and hashlib.sha256(raw).hexdigest() != manifest_sha:
-        raise ValueError("Candidate manifest SHA-256 mismatch")
     manifest = json.loads(raw)
     filename, digest, commit, version = (
         manifest["filename"], manifest["sha256"], manifest["source_sha"], manifest["version"]
@@ -48,12 +32,38 @@ def download(base, output, manifest_sha=None, *, plugin=False, expected_source=N
     else:
         tag = "kvclient-ascend-" + version
         expected = f"uc_manager_kvclient_fake-{version}-cp312-cp312-linux_aarch64.whl"
-    if (manifest.get("runtime") != "ascend" or manifest.get("backend") != "FAKE"
+    if (manifest.get("platform", "linux_aarch64") != "linux_aarch64"
+            or manifest.get("runtime") != "ascend" or manifest.get("backend") != "FAKE"
             or not re.fullmatch(r"[0-9]+(?:\.[0-9]+){2}rc[0-9]+", version)
             or url.path.rstrip("/").rsplit("/", 1)[-1] != tag or filename != expected
             or not re.fullmatch("[0-9a-f]{64}", digest)
             or not re.fullmatch("[0-9a-f]{40}", commit)):
         raise ValueError("Candidate identity, version, platform or checksum is invalid")
+    return manifest
+
+
+def download(base, output, manifest_sha=None, *, plugin=False, expected_source=None, expected_mc=None, lock=None):
+    label = "mooncake" if plugin else "wheel"
+    options = {}
+    if manifest_sha is not None:
+        if not re.fullmatch(r"[a-f0-9]{64}", manifest_sha):
+            raise ValueError("Temporary TLS exception requires a pinned manifest SHA-256")
+        options["context"] = ssl._create_unverified_context()
+    url = urlsplit(base)
+    if (url.scheme != "https" or not url.hostname or url.username is not None or url.password is not None
+            or url.query or url.fragment):
+        raise ValueError("Provide an HTTPS candidate asset directory without credentials, query or fragment")
+    base = base.rstrip("/")
+    with urlopen(base + f"/{label}-result.json", timeout=60, **options) as response:
+        raw = response.read(65537)
+    if len(raw) > 65536:
+        raise ValueError("Candidate manifest is too large")
+    if lock is not None and hashlib.sha256(raw).hexdigest() != lock:
+        raise ValueError("Release manifest changed since selection")
+    if manifest_sha is not None and hashlib.sha256(raw).hexdigest() != manifest_sha:
+        raise ValueError("Candidate manifest SHA-256 mismatch")
+    manifest = validate(raw, base, plugin, expected_source, expected_mc)
+    filename, digest, commit = (manifest[k] for k in ("filename", "sha256", "source_sha"))
     with TemporaryDirectory(dir=output) as directory:
         candidate = Path(directory) / filename
         downloaded = hashlib.sha256()
@@ -67,7 +77,7 @@ def download(base, output, manifest_sha=None, *, plugin=False, expected_source=N
             raise ValueError("Candidate Wheel SHA-256 mismatch" if not plugin else "Plugin SHA-256 mismatch")
         if not plugin:
             with ZipFile(candidate) as wheel:
-                if not LIBRARIES <= {name.rsplit("/", 1)[-1] for name in wheel.namelist()}:
+                if not LIBRARIES.issubset(name.rsplit("/", 1)[-1] for name in wheel.namelist()):
                     raise ValueError("Candidate Wheel is missing required native libraries")
         dist = output / "dist"
         dist.mkdir()
@@ -86,7 +96,7 @@ if __name__ == "__main__":
         if plugin and bypass:
             raise ValueError("Plugin downloads require verified TLS")
         base = os.environ["UCM_DAILY_MOONCAKE_BASE" if plugin else "UCM_DAILY_WHEEL_BASE"]
-        download(base, Path(os.environ["RUN_OUTPUT"]), pin, plugin=plugin,
+        download(base, Path(os.environ["RUN_OUTPUT"]), pin, plugin=plugin, lock=os.getenv("UCM_RELEASE_LOCK"),
                  expected_source=os.getenv("UCM_DAILY_SDK_SHA"), expected_mc=os.getenv("UCM_DAILY_MC_SHA"))
     except (OSError, ValueError, KeyError) as error:
         print(f"Candidate download failed: {error}", file=sys.stderr)

@@ -44,7 +44,7 @@ node --version
 if [[ ${1:-} != --node-only ]]; then
   npm_config_engine_strict=true \
     npm_config_strict_ssl=$([ "${HARNESS_ALLOW_INSECURE_TLS:-0}" = 1 ] && echo false || echo true) \
-    npm install --prefix "$tools/dsh" \
+    npm install --ignore-scripts --no-audit --no-fund --prefix "$tools/dsh" \
     --registry "${HARNESS_NPM_REGISTRY:-https://registry.npmjs.org}" \
     @deepseek-ai/dsh@0.2.2-rc.1
   dsh --version

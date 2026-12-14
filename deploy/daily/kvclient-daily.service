@@ -1,0 +1,13 @@
+[Unit]
+Description=KV Client daily Docker DSH regression
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/inference-regression
+EnvironmentFile=/etc/ucm-daily/daily.env
+UMask=0077
+ExecStart=/usr/bin/python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json
+TimeoutStartSec=20h

@@ -2,11 +2,12 @@
 
 每日看护由 A2 宿主机运行 Docker。默认通过模型网关启动 DSH headless，脚本模式用于独立排障。
 
-A2 宿主机入口为 `bash scripts/run-a2-docker-daily.sh [dsh|script]`。先设置已分配的 `UCM_TEST_NPU`、本机模型目录 `UCM_MODEL`。默认工作盘为 /data/zsx，基础镜像为本地 vllm-ascend:v0.23.0。工作盘挂载到同一绝对路径。多执行器使用同一报告盘及同一个代表物理设备的 UCM_RESOURCE_KEY。宿主机需具备 Docker、Python 3 和可访问的工具与构建依赖，工具缓存可预置到 HARNESS_TOOLS_ROOT。DSH 模式还需模型地址、模型名和 API Key。定时器只调用该入口。
+A2 宿主机入口为 `bash scripts/run-a2-docker-daily.sh [dsh|script]`。先设置已分配的 `UCM_TEST_NPU`、本机模型目录 `UCM_MODEL`。默认工作盘为 /data/zsx，基础镜像为本地 vllm-ascend:v0.23.0。工作盘挂载到同一绝对路径。多执行器使用同一报告盘及同一个代表物理设备的 UCM_RESOURCE_KEY。宿主机需具备 Docker、Python 3 和可访问的工具与构建依赖，工具缓存可预置到 HARNESS_TOOLS_ROOT。DSH 模式还需模型地址、模型名和 API Key。[正式定时器](nightly.md)调用 nightly.py，后者通过 matrix.py 为每组调用此入口。
 
 | 调整内容 | 修改位置 |
 |---|---|
-| 任务顺序、依赖、报告路径 | workflows/daily.json |
+| 任务顺序、依赖、报告路径 | 候选包使用 workflows/daily-wheel.json，源码构建使用 workflows/daily.json |
+| 选包、预检与批次验收 | scripts/daily/releases.py、preflight.py、nightly.py、evidence.py |
 | 编排策略 | lib/controller.mjs；模型协议在 lib/dsh.mjs |
 | 构建与安装 | tasks/daily/source.sh、build.sh、install.sh |
 | 引擎与用例 | tasks/daily/engine.sh、examples/existing-vllm/managed-task.sh 和 probe.mjs |

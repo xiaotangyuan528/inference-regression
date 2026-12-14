@@ -1,0 +1,10 @@
+[Unit]
+Description=KV Client nightly schedule (host local time)
+
+[Timer]
+OnCalendar=*-*-* 01:00:00
+Persistent=false
+Unit=kvclient-daily.service
+
+[Install]
+WantedBy=timers.target

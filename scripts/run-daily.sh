@@ -7,6 +7,7 @@ if [[ -z ${UCM_PARENT_SESSION:-} ]]; then
   echo 'Use the A2 Docker host entry: bash scripts/run-a2-docker-daily.sh [dsh|script]' >&2
   exit 64
 fi
+# shellcheck source=scripts/daily/session.sh
 source "$repo/scripts/daily/session.sh"
 if [[ ${UCM_DAILY_INSECURE_DOWNLOADS:-0} == 1 ]]; then
   [[ $mode == script && -n ${UCM_DAILY_WHEEL_BASE:-} && ${UCM_DAILY_WHEEL_MANIFEST_SHA256:-} =~ ^[a-f0-9]{64}$ ]] || {

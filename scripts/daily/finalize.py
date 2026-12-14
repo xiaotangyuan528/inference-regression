@@ -3,6 +3,9 @@ import json
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tasks/daily"))
+from criteria import valid_report
+
 session = Path(sys.argv[1])
 code = int(sys.argv[2])
 phase = sys.argv[3]
@@ -64,11 +67,7 @@ def valid_case_reports():
         case_id = json.loads(profile.read_text())["id"]
         for task in ("write", "readback"):
             data = json.loads((output / task / "test-report.json").read_text())
-            checks = data["checks"]
-            if (data["case_id"] != case_id or not isinstance(checks, dict)
-                    or not checks or not all(value is True for value in checks.values())
-                    or data["checked"] != len(checks) or data["passed"] != len(checks)
-                    or data["failed"] != 0):
+            if not valid_report(data, case_id, task):
                 return False
         return True
     except (KeyError, OSError, TypeError, ValueError):

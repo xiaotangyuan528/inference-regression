@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 task_dir="$(cd "$(dirname "$0")" && pwd)"
-export ENABLE_UCM_PATCH=1
+if [[ ${UCM_ARTIFACT_KIND:-} == mooncake ]]; then
+  export ENABLE_UCM_PATCH=0
+else
+  export ENABLE_UCM_PATCH=1
+fi
 port=${UCM_TEST_PORT:-18000}
 export UCM_SERVICE_URL="http://127.0.0.1:$port"
 export UCM_MODEL=${UCM_MODEL:-/models/Qwen2.5-0.5B-Instruct}
-export REGRESSION_RUNS_DIR="$(pwd)/runs"
+export REGRESSION_RUNS_DIR="$PWD/runs"
 source_root=${UCM_SOURCE_DIR:-/workspace/code/unified-cache-management}
 source_config=${UCM_SOURCE_CONFIG:-/workspace/kvcache_data/ucm_config.yaml}
 session="$RUN_OUTPUT"

@@ -115,12 +115,13 @@ async function main() {
       '        api: anthropic-messages', '        baseURL: http://127.0.0.1:' + server.address().port,
       '        apiKeyEnv: UCM_DSH_API_KEY', '        models:', '          - id: ' + quotedModel,
       '- id: agent-default-model', '  config:', '    provider: ucm-green', '    model: ' + quotedModel,
-      ...(process.env.UCM_DSH_DRIVER ? [
+      // A decision can only select an action. The workflow owns all side effects.
+      ...[
         'tool-bash', 'tool-pwsh', 'tool-jobs', 'tool-fs', 'tool-fs-search',
         'tool-working-directory', 'tool-skill', 'tool-subagent-control',
         'tool-subagent', 'tool-subagent-fork', 'tool-workflow', 'tool-todo',
         'tool-goal', 'tool-web',
-      ].flatMap(id => ['- id: ' + id, '  disabled: true']) : []),
+      ].flatMap(id => ['- id: ' + id, '  disabled: true']),
       '',
     ].join('\n'), { mode: 0o600 });
 

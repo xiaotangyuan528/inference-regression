@@ -42,14 +42,16 @@
 ## TC-05 独立判据
 
 - 目标镜像须支持动态 External Linker 及 GLM-5.3。启用 UCM 补丁，使用 DailyDirectLinker。独立配置 storage_backends 和 FAKE 缓存路径。rc5 提供 SGLang 0.5.20、0.5.21、0.5.22 的补丁映射，实际镜像兼容性须实测。
-- 写入时，非空集中提交任务等待成功后记录 direct-save，同时要求本轮新增 FAKE 对象。重启后重放同一请求，检查这些文件的读取和 direct-load 事件。按进程和逻辑层数分别核对从 0 到末层的完整记录，空任务、单纯预取计数或跨进程拼接均不算通过。
-- 两阶段均检查 FAKE 路径、回答和错误日志。独占测试环境下按请求时间窗口取证，暂未独立核验未产生事件的 TP 进程。检查各阶段 io.json、observations.json 和引擎日志。
+- 写入时，非空集中提交任务等待成功后记录 direct-save，同时要求本轮新增 FAKE 对象。重启后重放同一请求，检查这些文件的读取和 direct-load 事件。按配置的 TP 分片逐一核对从 0 到末层的完整记录，空任务、单纯预取计数或跨分片拼接均不算通过。
+- 两阶段均检查 FAKE 路径、回答和错误日志。独占测试环境下按请求时间窗口取证，任何 TP 分片未上报或层数不一致均视为证据不完整。检查各阶段 io.json、observations.json 和引擎日志。
 
 ## 接入现有 Docker Workflow
 
-四组使用同一 A2 Docker 宿主入口 `scripts/run-a2-docker-daily.sh`。正式路径选择 `dsh`，在容器内加载候选包 Workflow，逐步调度 `download → install → start → write → restart → readback`。下载、校验、版本追溯、归档和清理可复用。每次启动分别保存启动参数。TC-01、TC-03 使用原 Connector 的观察子类记录整块或逐层回调。TC-04 检查 page_first 日志和外部预取计数。TC-05 记录 Direct Linker 的非空任务等待完成事件。五组回读均使用 Linux inotify 检查本轮新增 FAKE 文件的实际访问，独占运行目录，排除预热文件。文件读取不单独作为通过依据。
+五组使用同一 Docker 宿主入口 `scripts/run-a2-docker-daily.sh`。正式路径选择 `dsh`，在容器内加载候选包 Workflow，逐步调度 `download → install → start → write → restart → readback`。下载、校验、版本追溯、归档和清理可复用。每次启动分别保存启动参数。TC-01、TC-03 使用原 Connector 的观察子类记录整块或逐层回调。TC-04 检查 page_first 日志和外部预取计数。TC-05 记录 Direct Linker 的非空任务等待完成事件。五组回读均使用 Linux inotify 检查本轮新增 FAKE 文件的实际访问，独占运行目录，排除预热文件。文件读取不单独作为通过依据。
 
-### 首次部署与执行
+### 指定候选版本的单组或批量联调
+
+每日自动选包、五组运行与汇总请使用[正式调度入口](nightly.md)。
 
 1. 在宿主机复制 [批量配置示例](../examples/daily-matrix.json) 到 /etc/ucm-daily/cases.json，替换镜像 ID、权重路径和物理卡号。可只保留要运行的组。每组单机 TP 等于卡数，TC-02 固定八卡，FP8 权重需在该行增加 `"variant": "fp8"`。本入口不跨机器组网。按实际权重选择镜像，模型类型在挂载后校验。
 2. 用 `source examples/kvclient-releases.env` 选择已核验的双仓候选包，按 [运行说明](daily-runtime.md) 设置 DSH 凭据、网关、CA、共享内存与超时。候选版本固定，建议同时固定清单 SHA-256。不要在配置中写入凭据。

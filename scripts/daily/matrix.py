@@ -6,14 +6,27 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tasks/daily"))
+from criteria import RULES
+
 ENTRY = Path(__file__).resolve().parents[1] / "run-a2-docker-daily.sh"
-IDS = tuple(f"TC-{n:02}" for n in range(1, 6))
+PROFILES = ENTRY.parents[1] / "tasks" / "daily" / "cases"
+
+IDS = tuple(RULES)
 
 
-def submit(config, environ):
+def artifact(name):
+    if name not in IDS:
+        raise ValueError("Unknown case ID")
+    profile = json.loads((PROFILES / (name + ".json")).read_text(encoding="utf8"))
+    return {"ucm": "wheel", "mooncake": "mooncake"}[profile["connector"]]
+
+
+
+def submit(config, environ, runner=None):
     if not config or set(config) - set(IDS):
         raise ValueError("Expected a nonempty mapping of TC-01 through TC-05")
-    moon = {"TC-03", "TC-04"}
+    moon = {name for name in config if artifact(name) == "mooncake"}
     if set(config) & moon:
         if not environ.get("UCM_DAILY_MOONCAKE_BASE"):
             raise ValueError("Set UCM_DAILY_MOONCAKE_BASE to the plugin Release")
@@ -33,16 +46,23 @@ def submit(config, environ):
                    UCM_MODEL=row["model"], UCM_TEST_NPU=row["devices"],
                    UCM_DAILY_MODEL_VARIANT=row.get("variant", "default"))
         env.pop("UCM_MOONCAKE_CONFIG", None)
+        env.pop("UCM_RELEASE_LOCK", None)
         if name in moon:
             env.pop("UCM_DAILY_WHEEL_BASE", None)
             env["UCM_MOONCAKE_CONFIG"] = row["mooncake"]
         else:
             env.pop("UCM_DAILY_MOONCAKE_BASE", None)
+        for key, var in (("port", "UCM_TEST_PORT"), ("ready_seconds", "UCM_ENGINE_READY_SECONDS"),
+                         ("timeout_seconds", "UCM_DAILY_TIMEOUT"), ("shm_size", "UCM_SHM_SIZE"),
+                         ("manifest_lock", "UCM_RELEASE_LOCK")):
+            if key in row:
+                env[var] = str(row[key])
         jobs.append((name, env))
     results = {}
     for name, env in jobs:
         print(f"Running {name}", flush=True)
-        results[name] = subprocess.run(["bash", str(ENTRY), "dsh"], env=env).returncode
+        command = ["bash", str(ENTRY), "dsh"]
+        results[name] = runner(name, command, env) if runner else subprocess.run(command, env=env).returncode
     print(json.dumps(results))
     # Preserve the workflow status priority across all selected cases.
     codes = set(results.values())

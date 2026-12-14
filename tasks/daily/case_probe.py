@@ -9,6 +9,7 @@ from pathlib import Path
 from urllib.request import ProxyHandler, Request, build_opener
 
 import cache_evidence as evidence
+from criteria import valid_report
 
 WRITE = ("ucm:save_bytes_total", "ucm:connector_save_kv_layer_duration_ms_count")
 READ = (
@@ -192,6 +193,8 @@ def run(profile, out, cache, session, url):
             )
             if phase == "readback":
                 checks["written_objects_read"] = bool(accessed)
+        if extended:
+            checks["connector_evidence"] = not unavailable
         write_json(out / "io.json", {"objects": objects, "callbacks": callbacks})
         if (not checks["answer_correct"] or not checks["no_cache_errors"]
                 or (all(checks.values()) and not unavailable) or time.monotonic() >= deadline):
@@ -205,6 +208,8 @@ def run(profile, out, cache, session, url):
         "case_id": profile["id"], "checked": len(checks), "passed": passed,
         "failed": len(checks) - passed, "checks": checks,
     }
+    if not report["failed"] and not valid_report(report, profile["id"], phase):
+        raise Incomplete("Case report is missing mandatory evidence")
     write_json(out / "test-report.json", report)
     print(json.dumps(report), flush=True)
     return 1 if report["failed"] else 0

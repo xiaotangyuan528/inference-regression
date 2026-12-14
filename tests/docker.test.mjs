@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync,writeFileSync,readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync,writeFileSync,readFileSync } from 'node:fs';
 import { join,dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const root=dirname(dirname(fileURLToPath(import.meta.url)));
+mkdirSync(join(root,'runs'), {recursive:true});
 const temporary=mkdtempSync(join(root,'runs','suite-'));
 const base = {
   adapter:'docker',
@@ -15,6 +16,8 @@ const base = {
   runsDir:temporary,
   timeoutMs:10000,
 };
+// The suite already selected its image. Do not override individual negative-test images.
+delete process.env.REGRESSION_IMAGE;
 function run(mode,scenario,extra={}) {
   const path=join(temporary,'config.json');
   writeFileSync(path,JSON.stringify({...base,...extra}));
