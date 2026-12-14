@@ -8,7 +8,7 @@ from pathlib import Path
 CASES = Path(__file__).with_name("cases")
 
 
-def resolve(case_id, model, devices, visible_count=None):
+def resolve(case_id, model, devices, visible_count=None, variant="default"):
     if not re.fullmatch(r"TC-[0-9]{2}", case_id):
         raise ValueError("Expected a case ID of the form TC-02")
     case = json.loads((CASES / f"{case_id}.json").read_text(encoding="utf-8"))
@@ -26,21 +26,33 @@ def resolve(case_id, model, devices, visible_count=None):
     model_config = json.loads((Path(model) / "config.json").read_text(encoding="utf-8"))
     if model_config.get("model_type") != case["model_type"]:
         raise ValueError(f"{case_id} requires model type {case['model_type']}")
+    checkpoint_quantization = (model_config.get("quantization_config") or {}).get("quant_method")
+    if variant == "fp8":
+        if case_id != "TC-02" or checkpoint_quantization != "fp8":
+            raise ValueError("The FP8 variant requires TC-02 and a checkpoint configured for FP8")
+        # Match the validated baseline and let vLLM read the quantization from config.json.
+        case["quantization"] = None
+    elif variant != "default":
+        raise ValueError(f"Unknown model variant: {variant}")
+    elif case_id == "TC-02" and checkpoint_quantization == "fp8":
+        raise ValueError("For this FP8 checkpoint, set UCM_DAILY_MODEL_VARIANT=fp8")
     return {**case, "model_path": model, "visible_devices": cards,
-            "npu_selection": "explicit"}
+            "npu_selection": "explicit", "model_variant": variant,
+            "checkpoint_quantization": checkpoint_quantization}
 
 
 def engine_args(case):
     args = [
         "--served-model-name", case["model"],
         "--tensor-parallel-size", str(case["tensor_parallel_size"]),
-        "--quantization", case["quantization"],
         "--reasoning-parser", case["reasoning_parser"],
         "--max-model-len", str(case["max_model_len"]),
         "--max-num-seqs", "1",
         "--enable-prefix-caching",
         "--enforce-eager",
     ]
+    if case["quantization"] is not None:
+        args.extend(("--quantization", case["quantization"]))
     if case["expert_parallel"]:
         args.append("--enable-expert-parallel")
     return args
@@ -51,12 +63,13 @@ def main(argv):
         print("\n".join(engine_args(json.loads(Path(argv[1]).read_text(encoding="utf-8")))))
         return
     case_id, model, devices, output = argv
-    resolve(case_id, model, devices)
+    variant = os.environ.get("UCM_DAILY_MODEL_VARIANT", "default")
+    resolve(case_id, model, devices, variant=variant)
     os.environ["ASCEND_RT_VISIBLE_DEVICES"] = devices
     import torch
     import torch_npu  # Registers torch.npu.
 
-    case = resolve(case_id, model, devices, torch.npu.device_count())
+    case = resolve(case_id, model, devices, torch.npu.device_count(), variant=variant)
     Path(output).write_text(json.dumps(case, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 

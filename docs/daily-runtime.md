@@ -63,3 +63,5 @@ DSH workflow 的首个独立任务为 `download`，随后按状态调度安装�
 A2 Docker 上的候选 Wheel 联调使用实际模型目录和镜像。对需要额外初始化的镜像可设置 UCM_ASCEND_INIT=1，并通过 UCM_ENGINE_READY_SECONDS 调整每次模型启动等待。Docker 入口将 HCCL_OP_EXPANSION_MODE、HCCL_BUFFSIZE 和 PYTORCH_NPU_ALLOC_CONF 透传给容器。
 
 临时 TLS 例外仅适用于脚本模式的候选 Wheel 联调。设置 UCM_DAILY_INSECURE_DOWNLOADS=1，同时提供由可信渠道取得的 UCM_DAILY_WHEEL_MANIFEST_SHA256。框架会先验证清单，再验证 Wheel。ARM64 Node 和 wrapt 使用各自固定的 SHA-256。默认路径及 DSH 继续使用正常的 TLS 校验。
+
+TC-02 可在现有 Docker 入口设置 UCM_DAILY_MODEL_VARIANT=fp8。启动前检查 checkpoint 的 quant_method 为 fp8，随后由 vLLM 按 checkpoint 配置加载，报告记录该变体。2026-12-14，镜像 660ce23a8357 在 A2 使用 8 卡完成 MiniMax-M2.7 FP8 基础推理，返回 HTTP 200 和回答。候选包的逐层写入和重启回读仍需运行确认。

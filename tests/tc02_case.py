@@ -30,6 +30,20 @@ class TC02(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 case_config.resolve("TC-02", str(self.root), bad)
 
+    def test_fp8_variant_uses_checkpoint_quantization(self):
+        self.assertIn("--quantization", case_config.engine_args(self.profile))
+        with self.assertRaisesRegex(ValueError, "checkpoint configured for FP8"):
+            case_config.resolve("TC-02", str(self.root), self.cards, variant="fp8")
+        (self.root / "config.json").write_text(json.dumps({
+            "model_type": "minimax_m2", "quantization_config": {"quant_method": "fp8"},
+        }), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "UCM_DAILY_MODEL_VARIANT"):
+            case_config.resolve("TC-02", str(self.root), self.cards)
+        profile = case_config.resolve("TC-02", str(self.root), self.cards, variant="fp8")
+        self.assertEqual(profile["checkpoint_quantization"], "fp8")
+        self.assertNotIn("--quantization", case_config.engine_args(profile))
+        self.assertTrue(profile["layerwise"])
+
     def test_requires_explicit_docker_devices_and_matching_visibility(self):
         with self.assertRaisesRegex(ValueError, "Docker-visible"):
             case_config.resolve("TC-02", str(self.root), "auto", visible_count=8)
