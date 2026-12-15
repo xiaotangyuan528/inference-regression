@@ -40,8 +40,14 @@ batch = session / "summary.json"
 if batch.is_file():
     data = json.loads(batch.read_text())
     lines = [f"【KV Client 每日看护】DSH {data['status']} · {data['phase']}"]
+    if data.get("source"):
+        lines.append("KV Client 提交 " + data["source"][:12])
+    for kind, repo in data.get("repositories", {}).items():
+        lines.append(f"{kind} {repo.get('version', '-')} · {repo['phase']} · {repo['status']}")
     for name, row in data.get("cases", {}).items():
         lines.append(f"{name} {row['status']} · {row['phase']} {row.get('runId', '')}")
+    if data.get("rc"):
+        lines.append(f"UCM RC {data['rc']['status']} {data['rc'].get('checking', '')}")
     lines.append(str(batch))
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):

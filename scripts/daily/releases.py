@@ -5,44 +5,53 @@ import json
 import os
 from pathlib import Path
 import re
-import subprocess
 import sys
 import tempfile
 
+import candidates as builder
 import matrix
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tasks/daily"))
 from download import download, fetch, validate
 
-ROOT = "https://github.com/xiaotangyuan528/"
-REPOS = {"wheel": ("unified-cache-management", "kvclient-ascend-"),
-         "mooncake": ("Mooncake", "kvclient-mooncake-")}
+ROOT = builder.OWNER
+REPOS = {("mooncake" if k == "plugin" else k): (repo, prefix + "-")
+         for k, (repo, _, _, prefix) in builder.TARGETS.items()}
 
 
 def tags(kind):
     repo, prefix = REPOS[kind]
-    data = subprocess.check_output(
-        ["git", "-c", "http.sslVerify=true", "ls-remote", "--tags", "--refs", ROOT + repo + ".git", prefix + "*"],
-        text=True, timeout=60, env={**{k: v for k, v in os.environ.items()
-                                      if k not in ("UCM_DSH_API_KEY", "UCM_XIAOLUBAN_TOKEN")},
-                                   "GIT_TERMINAL_PROMPT": "0"})
+    data = builder.git("ls-remote", "--tags", "--refs", ROOT + repo + ".git", prefix + "*")
     return [line.split("/")[-1] for line in data.splitlines()]
 
 
-def candidates(kind):
-    repo, prefix = REPOS[kind]
+def versions(kind):
+    _, prefix = REPOS[kind]
     versions = {}
     for tag in tags(kind):
         match = re.fullmatch(re.escape(prefix) + r"(\d+)\.(\d+)\.(\d+)rc(\d+)", tag)
         if match:
-            versions[tuple(map(int, match.groups()))] = tag
-    for key in sorted(versions, reverse=True):
-        base = ROOT + repo + "/releases/download/" + versions[key]
-        raw = fetch(base + "/" + kind + "-result.json")
-        data = validate(raw, base, kind == "mooncake")
-        fields = ("source_sha", "version", "filename", "sha256", "mooncake_sha")
-        yield dict({k: data[k] for k in fields if k in data},
-                   base=base, lock=hashlib.sha256(raw).hexdigest())
+            versions[tuple(map(int, match.groups()))] = tag[len(prefix):]
+    return [versions[key] for key in sorted(versions, reverse=True)]
+
+
+def release_base(kind, version):
+    repo, prefix = REPOS[kind]
+    return ROOT + repo + "/releases/download/" + prefix + version
+
+
+def read(kind, version, source=None, interface=None):
+    base = release_base(kind, version)
+    raw = fetch(base + "/" + kind + "-result.json")
+    data = validate(raw, base, kind == "mooncake", source, interface)
+    fields = ("source_sha", "version", "filename", "sha256", "mooncake_sha")
+    return dict({k: data[k] for k in fields if k in data},
+                base=base, lock=hashlib.sha256(raw).hexdigest())
+
+
+def candidates(kind):
+    for version in versions(kind):
+        yield read(kind, version)
 
 
 def select(names, mc_sha):

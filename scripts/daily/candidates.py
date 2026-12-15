@@ -1,12 +1,13 @@
 """Prepare independent candidate tags from one official develop snapshot."""
 import argparse
+import os
 import re
+import stat
 import subprocess
 import tempfile
 from pathlib import Path
 
 SDK = "https://github.com/ModelEngine-Group/unified-cache-management.git"
-MC = "https://github.com/nrj868/Mooncake.git"
 OWNER = "https://github.com/xiaotangyuan528/"
 TARGETS = {
     "wheel": ("unified-cache-management", "codex/kvclient-pinned", "kvclient-ascend-candidate", "kvclient-ascend"),
@@ -14,8 +15,37 @@ TARGETS = {
 }
 
 
-def git(*args, cwd=None):
-    return subprocess.check_output(["git", *args], cwd=cwd, text=True).strip()
+def git(*args, cwd=None, secret=None):
+    # No production keys, interactive prompts or credentials in repository URLs/arguments.
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith(("UCM_", "GITHUB_", "GH_", "GIT_TRACE"))}
+    env.update(GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never")
+    options = ["-c", "http.sslVerify=true"]
+    if secret:
+        env["KVCLIENT_GIT_AUTH"] = secret
+        helper = ('!f() { if test "$1" = get; then printf "username=x-access-token\\npassword=%s\\n" '
+                  '"$KVCLIENT_GIT_AUTH"; fi; }; f')
+        options += ["-c", "credential.helper=", "-c", "credential.helper=" + helper]
+    return subprocess.check_output(["git", *options, *args], cwd=cwd, text=True, env=env,
+                                   timeout=180, stderr=subprocess.PIPE).strip()
+
+
+def read_token(filename):
+    if not filename:
+        raise ValueError("Host GitHub credential file is missing")
+    path = Path(filename)
+    if not path.is_absolute() or path.is_symlink() or not path.is_file():
+        raise ValueError("Expected an absolute regular credential file")
+    if os.name == "posix" and stat.S_IMODE(path.stat().st_mode) & 0o077:
+        raise ValueError("Restrict credential file permissions to the service user")
+    token = path.read_text(encoding="utf-8").strip()
+    if not token or not token.isascii() or not token.isprintable() or " " in token:
+        raise ValueError("Invalid GitHub credential file")
+    return token
+
+
+def develop():
+    return pin(git("ls-remote", "--exit-code", SDK, "refs/heads/develop").split()[0])
 
 
 def pin(value):
@@ -33,7 +63,7 @@ def prepare(root, kind, version, source, interface):
     if git("ls-remote", url, "refs/tags/" + tag):
         raise ValueError(f"Tag already exists: {repo}/{tag}")
     folder = root / kind
-    git("clone", "--depth=1", "--single-branch", "-b", branch, url, str(folder))
+    git("clone", "--depth=1", "--no-tags", "--single-branch", "-b", branch, url, str(folder))
     path = folder / ".github/workflows" / (workflow + ".yml")
     text = path.read_text()
     changes = {"SDK_SHA": pin(source)}
@@ -46,8 +76,23 @@ def prepare(root, kind, version, source, interface):
     path.write_bytes(text.encode())
     git("add", str(path), cwd=folder)
     if git("diff", "--cached", "--name-only", cwd=folder):
-        git("commit", "-m", f"Pin {tag} to KV Client {source}", cwd=folder)
+        git("-c", "user.name=KV Client daily", "-c", "user.email=kvclient-daily@localhost",
+            "commit", "-m", f"Pin {tag} to KV Client {source}", cwd=folder)
     return folder, branch, tag, url + "/releases/download/" + tag
+
+
+def push(folder, branch, tag, secret=None):
+    git("push", "--atomic", "origin", f"HEAD:refs/heads/{branch}", f"HEAD:refs/tags/{tag}",
+        cwd=folder, secret=secret)
+
+
+def trigger(kind, version, source, interface, credential):
+    """One independent push, using the same pinning rules as the manual CLI."""
+    secret = read_token(credential)
+    with tempfile.TemporaryDirectory() as tmp:
+        folder, branch, tag, _ = prepare(Path(tmp), "plugin" if kind == "mooncake" else "wheel",
+                                         version, source, interface)
+        push(folder, branch, tag, secret)
 
 
 def main():
@@ -60,7 +105,7 @@ def main():
     args = parser.parse_args()
     if not (args.wheel or args.plugin):
         parser.error("Select --wheel VERSION and/or --plugin VERSION")
-    source = pin(args.sdk_sha or git("ls-remote", "--exit-code", SDK, "refs/heads/develop").split()[0])
+    source = pin(args.sdk_sha) if args.sdk_sha else develop()
     interface = pin(args.mc_sha)
     print(f"export UCM_DAILY_SDK_SHA={source}")
     print(f"export UCM_DAILY_MC_SHA={interface}")
@@ -69,7 +114,7 @@ def main():
                 for k, v in (("wheel", args.wheel), ("plugin", args.plugin)) if v]
         for folder, branch, tag, url in jobs:
             if args.publish:
-                git("push", "--atomic", "origin", f"HEAD:refs/heads/{branch}", f"HEAD:refs/tags/{tag}", cwd=folder)
+                push(folder, branch, tag)
             var = "WHEEL" if folder.name == "wheel" else "MOONCAKE"
             print(f"export UCM_DAILY_{var}_BASE={url}")
     if not args.publish:

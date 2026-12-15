@@ -1,5 +1,6 @@
 {
   "mooncake_sha": "80cfb69d8e04fc5a1c0c3ddcda628b95fbc1fb1c",
+  "build_wait_seconds": 3000,
   "images": {
     "sglang": "REPLACE_SGLANG_IMAGE_ID",
     "vllm": "REPLACE_VLLM_ASCEND_IMAGE_ID"

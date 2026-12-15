@@ -99,3 +99,26 @@ esac
         second = self.invoke(125)
         self.assertEqual(second["phase"], "docker-start")
         self.assertNotEqual(first["runId"], second["runId"])
+
+    def test_watchdog_only_stops_confirmed_session_container(self):
+        self.stub("docker", """
+case "$1" in
+    image) echo "$UCM_DAILY_IMAGE" ;;
+    run) exit 124 ;;
+    container)
+      id=${!#}
+      owner=${id#ucm-daily-}
+      if [[ $FIXTURE_MATCH != 1 ]]; then owner=other; fi
+      printf '%s %064d\\n' "$owner" 1 ;;
+    stop) printf '%s\\n' "$@" >"$HOME/stopped" ;;
+    *) exit 99 ;;
+esac
+""")
+        self.env.update(UCM_DAILY_TIMEOUT="9000", FIXTURE_MATCH="0")
+        self.invoke(124)
+        self.assertFalse((self.root / "stopped").exists())
+        self.index = self.archive / "batch.retry" / "TC-02"
+        self.index.parent.mkdir()
+        self.env.update(UCM_SESSION_INDEX=str(self.index), FIXTURE_MATCH="1")
+        self.invoke(124)
+        self.assertEqual((self.root / "stopped").read_text().splitlines(), ["stop", "--time", "20", "1".zfill(64)])

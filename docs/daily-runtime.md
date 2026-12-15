@@ -7,7 +7,9 @@ A2 宿主机入口为 `bash scripts/run-a2-docker-daily.sh [dsh|script]`。先�
 | 调整内容 | 修改位置 |
 |---|---|
 | 任务顺序、依赖、报告路径 | 候选包使用 workflows/daily-wheel.json，源码构建使用 workflows/daily.json |
-| 选包、预检与批次验收 | scripts/daily/releases.py、preflight.py、nightly.py、evidence.py |
+| 双仓出包、选包 | scripts/daily/delivery.py、candidates.py、releases.py |
+| 镜像准备、设备与模型预检 | scripts/daily/images.py、preflight.py |
+| 批次执行、结果校验与周级 RC | scripts/daily/nightly.py、evidence.py、promotion.py |
 | 编排策略 | lib/controller.mjs；模型协议在 lib/dsh.mjs |
 | 构建与安装 | tasks/daily/source.sh、build.sh、install.sh |
 | 引擎与用例 | tasks/daily/engine.sh、examples/existing-vllm/managed-task.sh 和 probe.mjs |
@@ -89,15 +91,15 @@ python3 scripts/daily/matrix.py /etc/ucm-daily/cases.json
 
 每组通过 scripts/run-a2-docker-daily.sh dsh 进入容器，由 run-daily.sh 读取用例 Connector，加载 workflows/daily-wheel.json。DSH 逐步选择任务，dispatch.py 根据 Connector 切换安装任务和交接文件。Mooncake 组不安装 UCM Wheel。安装阶段验证 ABI 入口，运行时校验实际插件的加载路径。报告目录包含 mooncake-result.json、mooncake.sha256、runtime/plugin-files.json、plugin.sha256 和引擎日志。两组分别校验同一个 UCM_DAILY_SDK_SHA，Mooncake 额外校验 UCM_DAILY_MC_SHA。源码不符时阻断该组。
 
-### 准备下一轮
+### 手动准备指定版本
 
-在有两个 Fork 写权限的构建端执行，日常测试机只需下载权限。命令读取一次官方 develop，固定 Mooncake 接口提交。可用 --sdk-sha 指定已知提交，用 --mc-sha 更新接口和配套运行镜像。以下仅预演。
+自动出包使用[每日入口的主机配置](nightly.md#2-首次安装)。如需手动补发，在有两个 Fork 写权限的构建端运行下面的命令。命令读取一次官方 develop，固定 Mooncake 接口提交。可用 --sdk-sha 指定已知提交，用 --mc-sha 匹配配套运行镜像。以下仅预演。
 
 ```bash
 python3 scripts/daily/candidates.py --wheel 0.1.0rc6 --plugin 0.1.0rc2
 ```
 
-追加 --publish 将推送分支和新标签并触发两条 Actions。两个仓库独立发布，各自禁止覆盖已有标签。跨仓不具备原子性，若一侧失败，用新版本号和原 --sdk-sha 单独补发失败的一侧。成功后将输出的 export 行保存为新的候选配置，核实两个 Release 均可下载后再切换看护版本。预演不创建标签。此命令不负责定时调度。
+追加 --publish 将推送分支和新标签并触发两条 Actions。单仓的分支和标签一起更新，跨仓独立，已有标签不能覆盖。若一侧失败，用新版本号和原 --sdk-sha 单独补发失败的一侧。输出的 export 行仅供手动调试。正式批次会自行读取 develop 并验证候选清单。
 
 ### 固定 Mooncake 运行层
 

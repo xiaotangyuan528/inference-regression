@@ -22,7 +22,6 @@ def artifact(name):
     return {"ucm": "wheel", "mooncake": "mooncake"}[profile["connector"]]
 
 
-
 def submit(config, environ, runner=None):
     if not config or set(config) - set(IDS):
         raise ValueError("Expected a nonempty mapping of TC-01 through TC-05")
@@ -52,6 +51,7 @@ def submit(config, environ, runner=None):
             env["UCM_MOONCAKE_CONFIG"] = row["mooncake"]
         else:
             env.pop("UCM_DAILY_MOONCAKE_BASE", None)
+            env.pop("UCM_DAILY_MC_SHA", None)
         for key, var in (("port", "UCM_TEST_PORT"), ("ready_seconds", "UCM_ENGINE_READY_SECONDS"),
                          ("timeout_seconds", "UCM_DAILY_TIMEOUT"), ("shm_size", "UCM_SHM_SIZE"),
                          ("manifest_lock", "UCM_RELEASE_LOCK")):

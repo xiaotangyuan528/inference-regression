@@ -12,12 +12,14 @@ import tempfile
 import time
 from urllib.parse import urlsplit
 
+import delivery
+import images
 import matrix
+import promotion
 from evidence import decision_failure, document, verify_decisions
 import preflight
-import releases
 
-ERRORS = (HTTPException, ValueError, TypeError, OSError, KeyError, IndexError, subprocess.SubprocessError)
+ERRORS = (HTTPException, OverflowError, ValueError, TypeError, OSError, KeyError, IndexError, subprocess.SubprocessError)
 
 
 def save(path, data):
@@ -41,29 +43,31 @@ def describe(exc):
     return str(exc)[:512]
 
 
-def expand(cfg):
-    rows = {}
-    if not cfg["cases"] or set(cfg["cases"]) - set(matrix.IDS):
-        raise ValueError("Unknown or empty case list")
-    for name, spec in cfg["cases"].items():
-        row = {**cfg["defaults"], **spec}
-        row["image"], row["image_source"] = preflight.image_spec(cfg["images"][row["image"]])
-        if not re.fullmatch("sha256:[0-9a-f]{64}", row["image"]):
-            raise ValueError(f"{name}: pin a full local image ID")
-        for key in ("ready_seconds", "timeout_seconds", "min_free_hbm_mb", "min_disk_gib", "port"):
-            if type(row[key]) is not int or row[key] <= 0:
-                raise ValueError(f"{name}: invalid {key}")
-        if (row["port"] > 65535 or row["ready_seconds"] >= 3600
-                or row["timeout_seconds"] <= 2 * row["ready_seconds"]
-                or not re.fullmatch("[1-9][0-9]*[gGmM]", row["shm_size"])):
-            raise ValueError(f"{name}: invalid port, shm or timeout budget")
-        if (not Path(row["model"]).is_absolute() or not isinstance(row["devices"], str)
-                or not re.fullmatch("[0-9]+(,[0-9]+)*", row["devices"])):
-            raise ValueError(f"{name}: missing model or NPU allocation")
-        if matrix.artifact(name) == "mooncake" and not Path(row["mooncake"]).is_absolute():
-            raise ValueError("Expected absolute Mooncake config path")
-        rows[name] = row
-    return rows
+def expand_case(cfg, name):
+    spec = cfg["cases"][name]
+    row = {**cfg["defaults"], **spec}
+    row["image"], row["image_source"] = images.image_spec(cfg["images"][row["image"]])
+    if not re.fullmatch("sha256:[0-9a-f]{64}", row["image"]):
+        raise ValueError(f"{name}: pin a full local image ID")
+    for key in ("ready_seconds", "timeout_seconds", "min_free_hbm_mb", "min_disk_gib", "port"):
+        if type(row[key]) is not int or row[key] <= 0:
+            raise ValueError(f"{name}: invalid {key}")
+    if (row["port"] > 65535 or row["ready_seconds"] >= 3600
+            or row["timeout_seconds"] <= 2 * row["ready_seconds"]
+            or not re.fullmatch("[1-9][0-9]*[gGmM]", row["shm_size"])):
+        raise ValueError(f"{name}: invalid port, shm or timeout budget")
+    if (not Path(row["model"]).is_absolute() or not isinstance(row["devices"], str)
+            or not re.fullmatch("[0-9]+(,[0-9]+)*", row["devices"])):
+        raise ValueError(f"{name}: missing model or NPU allocation")
+    if matrix.artifact(name) == "mooncake" and not Path(row["mooncake"]).is_absolute():
+        raise ValueError("Expected absolute Mooncake config path")
+    if not isinstance(row.get("variant", "default"), str):
+        raise ValueError("Invalid model variant")
+    return row
+
+
+def blocked(phase, message):
+    return dict(status="incomplete", phase=phase, error=message, exitCode=2)
 
 
 def collect(session, name, rc, lock):
@@ -90,8 +94,8 @@ def collect(session, name, rc, lock):
                 report=str(session / "daily-result.json"))
 
 
-def execute(name, row, cmd, env, folder, entry, check):
-    entry["resources"] = preflight.inspect(row, name, env, folder)
+def execute(name, row, cmd, env, folder, entry, check, catalog=None):
+    entry["resources"] = preflight.inspect(row, name, env, folder, catalog)
     if check:
         entry["status"] = "ready"
         return 0
@@ -103,7 +107,9 @@ def execute(name, row, cmd, env, folder, entry, check):
     actual = subprocess.run(cmd, env=env).returncode
     entry["processExit"] = actual
     if actual < 0 or actual in (130, 143):
-        raise InterruptedError("Docker wrapper interrupted")
+        # The child died. A Ctrl-C delivered to the coordinator still stops the batch.
+        entry.update(status="incomplete", error="Docker wrapper interrupted")
+        return 2
     session = Path(index.read_text().strip()).resolve(strict=True)
     if session.parent != folder.parent or not session.name.startswith("daily-dsh."):
         raise ValueError("Unexpected session path")
@@ -131,7 +137,23 @@ def execute(name, row, cmd, env, folder, entry, check):
     return 2 if actual else 0
 
 
+def track_selection(folder, result):
+    """Compare the selected manifest with the previous real batch, including failed attempts."""
+    path = folder.parent / "last-selection.json"
+    try:
+        previous = document(path)
+    except (ValueError, OSError):
+        previous = {}
+    current = {}
+    for kind, item in result["candidates"].items():
+        current[kind] = item["lock"]
+        result["repositories"][kind]["sameAsPrevious"] = (
+            previous[kind] == item["lock"] if kind in previous else None)
+    save(path, current)
+
+
 def batch(config, folder, env, check=False):
+    env = dict(env)
     result = {"batch": folder.name, "mode": "check" if check else "dsh",
               "status": "incomplete", "phase": "configuration", "started": time.time(), "cases": {}}
     target = folder / "summary.json"
@@ -142,9 +164,22 @@ def batch(config, folder, env, check=False):
         cfg = json.loads(raw)
         if not isinstance(cfg, dict) or not isinstance(cfg.get("cases"), dict):
             raise ValueError("Expected JSON configuration with a cases mapping")
-        rows = expand(cfg)
-        if not check and set(rows) != set(matrix.IDS):
-            raise ValueError("Nightly requires all five cases. Use matrix.py for individual diagnostics.")
+        if not cfg["cases"] or set(cfg["cases"]) - set(matrix.IDS):
+            raise ValueError("Unknown or empty case list")
+        result["configured"] = sorted(cfg["cases"])
+        for flag in ("UCM_AUTO_BUILD", "UCM_RC_PUBLISH"):
+            if env.get(flag, "0") not in ("0", "1"):
+                raise ValueError(f"Invalid {flag}")
+        rows = {}
+        for name in matrix.IDS:
+            if name not in cfg["cases"]:
+                if not check:
+                    result["cases"][name] = blocked("configuration", "Missing mandatory daily case")
+                continue
+            try:
+                rows[name] = expand_case(cfg, name)
+            except ERRORS as exc:
+                result["cases"][name] = blocked("configuration", describe(exc))
         if (env.get("UCM_DAILY_INSECURE_DOWNLOADS", "0") != "0"
                 or env.get("GIT_SSL_NO_VERIFY") or env.get("HARNESS_ALLOW_INSECURE_TLS") == "1"):
             raise ValueError("Verified HTTPS required")
@@ -164,20 +199,42 @@ def batch(config, folder, env, check=False):
                 raise ValueError("Use an HTTP(S) DSH endpoint ending in /v1/messages without credentials")
         for key in ("UCM_DAILY_WHEEL_BASE", "UCM_DAILY_MOONCAKE_BASE", "UCM_RELEASE_LOCK"):
             env.pop(key, None)
-        env["UCM_DAILY_MC_SHA"] = cfg["mooncake_sha"]
+        env["UCM_DAILY_MC_SHA"] = cfg.get("mooncake_sha", "")
         if not check and env.get("UCM_KEEP_DAYS"):
             from retention import expire
             result["phase"] = "retention"
             expire(folder.parent, int(env["UCM_KEEP_DAYS"]))
         result["phase"] = "release-selection"
-        choice = releases.select(rows, cfg["mooncake_sha"])
-        result["candidates"] = choice
+        save(target, result)
+        auto = not check and env.get("UCM_AUTO_BUILD") == "1"
+        kinds = {matrix.artifact(n) for n in rows}
+        if kinds:
+            result.update(delivery.resolve(
+                kinds, env["UCM_DAILY_MC_SHA"], auto=auto, archive=folder.parent,
+                credential=env.get("UCM_BUILD_TOKEN_FILE"),
+                seconds=cfg.get("build_wait_seconds", 3000)))
+            env["UCM_DAILY_SDK_SHA"] = result["source"]
+            if not check:
+                track_selection(folder, result)
+        ready = {}
+        catalog = images.Catalog()
         for name, row in rows.items():
             kind = matrix.artifact(name)
-            item = choice[kind]
+            item = result["candidates"].get(kind)
+            if not item:
+                issue = result["repositories"][kind]
+                entry = blocked("release-" + issue["phase"], issue["error"])
+                if check:
+                    # An unpublished candidate should not conceal an image/model setup issue.
+                    try:
+                        entry["resources"] = preflight.inspect(row, name, env, folder, catalog)
+                    except ERRORS as exc:
+                        entry["resourceError"] = describe(exc)
+                result["cases"][name] = entry
+                continue
             row["manifest_lock"] = item["lock"]
             env["UCM_DAILY_" + kind.upper() + "_BASE"] = item["base"]
-            env["UCM_DAILY_SDK_SHA"] = item["source_sha"]
+            ready[name] = row
         result["phase"] = "cases"
         save(target, result)
 
@@ -185,9 +242,7 @@ def batch(config, folder, env, check=False):
             entry = result["cases"][name] = dict(status="incomplete", phase="preflight")
             save(target, result)
             try:
-                rc = execute(name, rows[name], cmd, child, folder, entry, check)
-            except InterruptedError:
-                raise
+                rc = execute(name, rows[name], cmd, child, folder, entry, check, catalog)
             except ERRORS as exc:
                 entry["status"] = "incomplete"
                 entry["error"] = describe(exc)
@@ -196,15 +251,27 @@ def batch(config, folder, env, check=False):
             save(target, result)
             return rc
 
-        code = matrix.submit(rows, env, runner=run)
-        if set(result["cases"]) != set(rows):
+        child_env = {k: v for k, v in env.items() if k not in ("UCM_BUILD_TOKEN_FILE", "UCM_RC_TOKEN_FILE")}
+        code = matrix.submit(ready, child_env, runner=run) if ready else 2
+        if code != 3 and (set(result["cases"]) != set(ready) or not ready):
             code = 2
         result["status"] = {0: "ready" if check else "passed", 1: "failed",
                             2: "incomplete", 3: "workflow_error"}[code]
+        result["caseStatus"] = result["status"]
+        if not check:
+            result["phase"] = "rc-gate"
+            save(target, result)
+            result["rc"] = promotion.evaluate(folder, result, env)
+            if result["rc"]["status"] in {"error", "blocked"} and code == 0:
+                code, result["status"] = 2, "incomplete"
         result["phase"] = "finished"
     except ERRORS as exc:
         code = 2
         result["error"] = describe(exc)
+        result["status"] = "incomplete"
+        if not check:
+            for name in matrix.IDS:
+                result["cases"].setdefault(name, blocked(result["phase"], result["error"]))
         print("Batch error:", result["error"], file=sys.stderr)
     finally:
         result.update(exitCode=code, finished=time.time())

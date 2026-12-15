@@ -1,7 +1,7 @@
 # 推理回归测试框架原型
 
 控制层按 Workflow 协调环境和任务，支持确定性编排与受约束的 Agent 决策。
-已实现五组 KV Client＋FAKE 用例的批次入口，目标环境的端到端验收尚未完成。
+五组 KV Client＋FAKE 用例共用每日入口。宿主机按官方 develop 提交协调双仓构建，逐组运行 Docker＋DSH，并复核 UCM Wheel 的周级 RC 条件。GitHub 写入默认关闭，目标环境的端到端验收尚未完成。
 
 正式每日看护见[五组 Docker＋DSH 部署说明](docs/nightly.md)。无卡开发可运行[离线回归和候选包校验](docs/nightly.md#5-无卡复测)。下方快速开始用于框架原型测试。
 
@@ -9,7 +9,7 @@
 
 需要 Node.js 22+、Docker 和本机已有的 Linux 镜像（包含 /bin/sh 与 awk）。
 默认镜像 ucm-cpu-validation:v2 是本机实验镜像，不是公开发布依赖；其他机器请修改 config.json 的 image。
-框架使用 --pull never，不会自动下载镜像。
+下方原型使用 --pull never。正式每日看护支持按镜像摘要拉取。
 
 ```powershell
 node cli.mjs run script success

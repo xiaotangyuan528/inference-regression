@@ -9,6 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tasks/daily"))
 from case_config import resolve
+from images import Catalog
 
 
 def check_weights(folder):
@@ -64,66 +65,10 @@ def master(path):
         pass
 
 
-def dependencies(image, case):
-    modules = ["torch", "torch_npu", "yaml", "venv", "pip"]
-    modules.extend(["vllm", "vllm_ascend"] if case["engine"] == "vllm_ascend" else ["sglang"])
-    if case["connector"] == "mooncake":
-        modules.append("mooncake")
-    probe = """
-import importlib.util, os, sys, shutil, platform
-if sys.version_info[:2] != (3, 12) or platform.machine() != "aarch64":
-    sys.exit("Expected CPython 3.12 on aarch64")
-missing = [name for name in sys.argv[1:] if importlib.util.find_spec(name) is None]
-if not os.access("/usr/bin/env", os.X_OK):
-    missing.append("/usr/bin/env")
-missing += [name for name in ("bash", "git", "timeout", "curl", "sha256sum", "flock", "setsid",
-                            "ps", "awk", "grep", "tar", "tee", "realpath")
-            if not shutil.which(name)]
-if missing:
-    sys.exit("Missing dependencies: " + ", ".join(missing))
-"""
-    subprocess.run(["docker", "run", "--rm", "--network", "none", "--entrypoint", "python",
-                    image, "-c", probe, *modules], timeout=60, check=True)
-
-
-def image_spec(spec):
-    if isinstance(spec, str):
-        return spec, None
-    if not isinstance(spec, dict) or set(spec) != {"id", "source"}:
-        raise ValueError("Specify an image ID, or an id/source mapping")
-    source = spec["source"]
-    # Never pull floating tags. The registry digest and the local image ID are distinct.
-    if not isinstance(source, str) or not re.fullmatch(
-            r"[a-z0-9][a-z0-9.-]*(?::[0-9]+)?/[a-z0-9][a-z0-9._/-]*@sha256:[0-9a-f]{64}", source):
-        raise ValueError("Expected registry/repository@sha256:<64 hex digits>")
-    return spec["id"], source
-
-
-def image_metadata(image, source):
-    if not re.fullmatch(r"sha256:[0-9a-f]{64}", image):
-        raise ValueError("Pin the complete local Docker image ID")
-    command = ["docker", "image", "inspect", image]
-    try:
-        raw = subprocess.check_output(command, stderr=subprocess.PIPE, timeout=30)
-    except subprocess.CalledProcessError as error:
-        if not source or b"no such" not in (error.stderr or b"").lower():
-            raise ValueError("Cannot inspect pinned Docker image. Check local ID and daemon.") from error
-        image_spec({"id": image, "source": source})
-        subprocess.run(["docker", "pull", source], timeout=1800, check=True)
-        raw = subprocess.check_output(["docker", "image", "inspect", source], timeout=30)
-    metadata = json.loads(raw)[0]
-    if not isinstance(metadata, dict) or not isinstance(metadata.get("Config"), dict):
-        raise ValueError("Invalid Docker inspect result")
-    if metadata["Id"] != image or metadata["Architecture"] != "arm64":
-        raise ValueError("Expected pinned ARM64 image")
-    return metadata
-
-
-def inspect(row, name, env, archive):
+def inspect(row, name, env, archive, catalog=None):
     image = row["image"]
-    metadata = image_metadata(image, row.get("image_source"))
     case = resolve(name, row["model"], row["devices"], variant=row.get("variant", "default"))
-    dependencies(image, case)
+    (catalog or Catalog()).prepare(image, row.get("image_source"), case, env.get("UCM_DAILY_MC_SHA"))
     size = check_weights(row["model"])
     if shutil.disk_usage(archive).free < row["min_disk_gib"] * 2**30:
         raise ValueError("Insufficient archive space")
@@ -139,9 +84,6 @@ def inspect(row, name, env, archive):
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         sock.bind(("127.0.0.1", row["port"]))
     if case["connector"] == "mooncake":
-        labels = metadata["Config"].get("Labels") or {}
-        if not isinstance(labels, dict) or labels.get("kvclient.mooncake.commit") != env["UCM_DAILY_MC_SHA"]:
-            raise ValueError("Image Mooncake revision mismatch")
         master(row["mooncake"])
     return dict(weightBytes=size, freeHBMmb=free, engine=case["engine"], image=image,
                 model=case["model"], connector=case["connector"], tpSize=case["tensor_parallel_size"],
