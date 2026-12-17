@@ -7,7 +7,7 @@
 | 项目 | 汇报内容 |
 |---|---|
 | **目标** | 1. 每日使用最新源码对应的候选包验证 KV Client 核心功能，失败时可定位到版本、请求和步骤。<br>2. 在已有执行能力内，新增、停用或删除用例只改测试目录。不同环境复用同一套调度、执行、验收和归档机制。 |
-| **进展** | 1. 首批 5 组均已独立配置，当前只启用 **TC-02**。A2 新安装在固定 Docker 内按脚本运行，站点可选 DSH，框架复核结果。<br>2. 宿主机 Python 3.9.9 下 209 项 Python 测试通过。在临时副本中只改测试目录就能增加用例、调整顺序、插入健康检查和自定义断言。<br>3. A2 既往单卡脚本验证和 MiniMax 独立推理预检已有结果，TC-02 的正式定时全流程仍待实机验收。 |
+| **进展** | 1. 首批 5 组均已独立配置，当前只启用 **TC-02**。A2 新安装在固定 Docker 内按脚本运行，站点可选 DSH，框架复核结果。<br>2. 242 项离线测试通过，其中 209 项 Python 测试也在宿主机版本 3.9.9 下通过。在临时副本中只改测试目录就能增加用例、调整顺序、插入健康检查和自定义断言。<br>3. A2 既往单卡脚本验证和 MiniMax 独立推理预检已有结果，TC-02 的正式定时全流程仍待实机验收。 |
 | **下一步计划** | 1. 在 A2 固定镜像下验证 TC-02 从定时触发、选包到重启回读、报告归档和实际收件。<br>2. 其余 4 组分别验证，通过一组再启用一组。保留独立的 RC 放行要求，完成全流程验收后再接入蓝区飞书通知。 |
 
 ## 02 每日构建守护总体架构
@@ -127,13 +127,13 @@ python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 
 ## 04 阶段性验证与能力边界
 
-本次实现见 [0652cb5](https://github.com/xiaotangyuan528/inference-regression/commit/0652cb51052663e648cc0f0ac29ad7128c721133)。离线环境为 Linux x86_64、Python 3.12、Node.js 24、Docker 和 DSH。使用真实 Docker 和 DSH 程序，模型网关由本地模拟服务响应。设备、候选包、业务推理、缓存观测和通知由测试数据模拟。
+当前部署包见 [tc02-a2-20261217.5](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261217.5)。离线环境为 Linux x86_64、Python 3.12、Node.js 24、Docker 和 DSH。使用真实 Docker 和 DSH 程序，模型网关由本地模拟服务响应。设备、候选包、业务推理、缓存观测和通知由测试数据模拟。
 
 | 验证项 | 证据 | 可得结论 |
 |---|---|---|
-| [离线回归](../scripts/check-daily-offline.sh) | 165 项 Python、17 项 Node.js、16 项 Docker 测试全部通过 | 覆盖配置解析、隔离、动作校验、报告复核和放行规则 |
+| [离线回归](../scripts/check-daily-offline.sh) | 209 项 Python、17 项 Node.js、16 项 Docker 测试全部通过 | 覆盖配置解析、隔离、动作校验、报告复核和放行规则 |
 | [用例扩展](../tests/test_case_suites.py) | 临时复制为 TC-06，清单按 TC-06、TC-02 排序，预览和 Python 回归通过 | 沿用已有执行能力时可只改测试目录。临时用例没有加入正式清单 |
-| [DSH 逐步决策](../tests/dsh_loopback.py) | TC-02 运行 `53d4cf98-7569-4e42-87aa-705dc609a8a3` 有 7 次决策。临时扩展组 `cde84870-b4db-409f-a1f6-5110a2480862` 增加两次健康检查和自定义验收，共 10 次决策 | DSH 可根据不同步骤清单逐次选择任务并结束。已离线联跑两组，未连接真实模型网关 |
+| [DSH 逐步决策](../tests/dsh_loopback.py) | TC-02 运行 `ed1ca30f-2504-4e27-9b2e-658301d35371` 有 7 次决策。临时扩展组 `5d8651d5-aeab-4bd9-8656-560dc922798c` 增加两次健康检查和自定义验收，共 10 次决策 | DSH 可根据不同步骤清单逐次选择任务并结束。已离线联跑两组，未连接真实模型网关 |
 | 既往 A2 单卡 Docker 验证 | 脚本模式 `9905df01-05a6-472d-b50a-01fc9b68faab` 完成写入和重启回读，宿主机通知超时 | 仅证明当时的单卡场景 |
 | TC-02 既往 A2 进展 | `ab85cf3a-a54b-4b3b-9e34-528c7bdb6a15` 下载、安装通过，服务启动未通过。FP8 单独推理预检随后通过 | 尚缺固定成品镜像下 DSH、8 卡、真实逐层读写、定时触发及通知送达的完整证据 |
 
@@ -175,6 +175,12 @@ python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 - [上一版 .4](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261217.4) 的 240 项离线测试和公开下载校验已通过，但安装程序要求宿主机 Python 3.10 及以上。3.9.9 主机请使用 [新版安装说明](tc02-download.md)。
 - 宿主机安装、配置和任务验收支持 Python 3.9，固定镜像内仍使用 CPython 3.12 安装 ARM64 Wheel。核对动作前检查 Workflow 长度，再逐项校验顺序和内容。下载错误即使没有响应体也保留原始状态和重试判断。
 - 隔离 Linux 下，Python 3.9.9 通过 209 项 Python 测试。脚本模式使用真实 Docker 和容器内 Python 3.12 演练了 TC-02（`b08775d1-c5b1-4144-86b6-042942b4eb55`）及临时 TC-06（`ca9f67ef-2ed1-4e46-ac04-5efc8c90a641`）。演练模拟设备、候选、网络与推理，无法证明 A2 上的模型、缓存或通知已经通过。
+
+### 版本交付与首次部署核对 · 2026-12-17
+
+- [安装器 366bf56](https://github.com/xiaotangyuan528/inference-regression/commit/366bf56a0dcc2a644e432c1656775dc86b7dfc59) 固定[框架 bed332b](https://github.com/xiaotangyuan528/inference-regression/commit/bed332b77644f45ef4c22ad8f13b4181e0cdba06)。从 GitHub 未登录下载 .5 版，文件与发布前一致。[部署包校验值](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261217.5/tc02-a2.tar.sha256)为 `fa65cecf096cbe0cab67f0e19e7114dab4b592833a156207594d5ba112990f87`。
+- 用公开下载的文件和 Python 3.9.9 模拟安装，核对镜像 ID、权重目录与 `--mode script` 一起使用时不会提示输入镜像或 DSH 密钥。同版复检、模型搬迁后的拦截与恢复均通过。手动入口已核对到 `systemctl start kvclient-daily.service`，系统服务与设备由测试替身提供。现场需要验证推理、逐层缓存和通知，单次手动运行无法证明定时器触发。
+- 本次从 [UCM Fork 候选 0.1.0rc7](https://github.com/xiaotangyuan528/unified-cache-management/releases/tag/kvclient-ascend-0.1.0rc7) 实际下载并校验 Wheel，对应 UCM develop 提交 `1e04364c8c8c434da646546c911d4a0317ef14f8`。每日运行按当轮上游提交匹配候选，不固定使用 rc7。
 
 ## 05 下一步计划
 

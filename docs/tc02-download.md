@@ -14,6 +14,18 @@
 python3 install.py --mode script
 ```
 
+**沿用之前验证过的 A2 环境时**，可以直接指定基础镜像和模型目录，省去手工查找镜像。安装器会通过 Docker 查询本地镜像，核对 Linux ARM64 架构并解析完整 ID。以下命令和上一条首次安装命令任选一条。
+
+```bash
+/usr/bin/python3 install.py --mode script --image 660ce23a8357 --model /data/models/MiniMax-M2.7
+```
+
+| 输入 | 作用 |
+|---|---|
+| `--image 660ce23a8357` | [曾跑通基础推理的镜像](daily-runtime.md)，提供 vLLM-Ascend 和运行依赖。当前主机没有这个 ID 时，改填已验证的本地基础镜像。 |
+| `--model /data/models/MiniMax-M2.7` | 权重、分词器及 `config.json` 的宿主机目录。运行时只读挂载到容器的 `/models/daily`。 |
+| 用例中的 `variant: fp8` | 核对模型的 `quantization_config.quant_method` 为 `fp8`，启动时由 vLLM 读取权重配置。无需额外下载模型或名为 FP8 的镜像。 |
+
 首次安装默认 `script`，无需模型网关。预检显示 `CHECK_RESULT=ready` 后执行手动测试。该命令会实际运行用例并按站点配置发送通知。可以先在另一个终端执行 `journalctl -fu kvclient-daily.service` 查看实时日志。
 
 ```bash
