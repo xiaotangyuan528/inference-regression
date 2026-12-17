@@ -159,6 +159,8 @@ python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 - 已部署站点和定时任务使用[同一套本机检查](../scripts/daily/host_paths.py)。只检查已启用用例实际需要的资源。先检查再选包，每组运行前复检。诊断结果写入 `summary.json`，缺项组不进入 DSH 业务流程。独立预检还检查网络入口，不发送模型或通知请求。
 - [主机检查回归](../tests/test_site_preflight.py)覆盖旧地址、平铺目录、分片和分词器缺失、配置冲突、异常隔离及凭据保护。隔离 Linux 环境通过 198 项 Python、17 项 Node.js、16 项 Docker 测试。DSH 离线回环记录为 TC-02 `1e94fdc7-c98c-45c9-89da-5cdbeddc4054` 和临时扩展组 `50110951-455e-47df-aa3d-bb4b69767989`。真实 Docker 与 DSH 客户端的模拟批次通过，NPU、候选、模型和外部服务均为测试替身。A2 的实际目录、模型加载和定时执行尚未现场验收。
 
+- [部署包 tc02-a2-20261217.3](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261217.3) 使用框架 [ed63b06](https://github.com/xiaotangyuan528/inference-regression/commit/ed63b0678893167498275790e04b056858b6bc78)，独立安装器固定部署包 SHA-256。隔离环境用该包演练了首次检查、首次安装、同版复检、模型移走后阻断、修改站点路径后恢复。演练使用真实离线包和 Git，模拟主机设备、Docker 构建、systemd 与外部服务。原 .2 版保留用于回退。
+
 ## 05 下一步计划
 
 | 顺序 | 执行内容 | 完成依据 |
