@@ -15,6 +15,49 @@
 
 Linux ARM64 宿主机需要 Python 3.10+、Git、Docker、systemd、Ascend 驱动和 npu-smi。使用独立 Git 克隆，部署到 `/opt/inference-regression`。宿主机访问 GitHub、镜像仓库和小鲁班，容器访问 DSH 模型服务。正式运行不依赖宿主机的 Node、DSH 或 Python 包缓存。凭据放在受控的宿主机配置中。
 
+### A2 验收操作
+
+在 A2 宿主机上准备一份经过核对的推理基础镜像、MiniMax-M2.7 FP8 权重、8 张已分配的空闲 910B3 和可用的 DSH 模型网关。只在首次部署时配置这些信息。宿主机需要能校验 GitHub HTTPS 证书并访问小鲁班。
+
+**首次部署**。使用离线移交包时，先在独立目录核对外层文件摘要，再执行下面的命令。输入已验证的基础镜像、权重目录和本机凭据。只在 A2 终端输入凭据。接收人填自己的工号。
+
+```bash
+tar -xf tc02-a2.tar && bash tc02-a2/install-tc02.sh
+```
+
+[安装入口](../deploy/daily/install-tc02.sh)核对每个文件、克隆包内的独立 Git 仓库，并检查提交号。已有不同版本或工作区有改动时停止。它调用 `deploy/daily/tc02.sh prepare`，以断网模式制作成品镜像并校验镜像内 DSH，初始化 TC-02 配置，读取本机凭据后执行预检。既有站点配置保持不变。此时定时器尚未启用。
+
+已按下文部署的主机可在 `/opt/inference-regression` 直接执行 `bash deploy/daily/tc02.sh check`。首次预检若显示 `release-build-required`，现有包和上游提交不一致。需要先通过 Fork 工作流生成对应的新候选，或在获得授权后按第 2 节配置自动出包。不要改用旧包。即使工具离线安装，每批仍需从 GitHub 选包并校验。
+
+**异常演练和定时运行**。确认站点配置、候选供应与资源可用后，先用以下命令演练。它单独启动一次受控进程，仅为该进程移除 DSH Key，关闭写仓与发布。预期在配置阶段阻断并发送一条真实异常通知。观察到 `expected-failure-confirmed` 只表示演练符合预期。不会修改正式环境文件。需要手动调试正常路径时先执行 `bash deploy/daily/tc02.sh manual`，再做异常演练，以便紧随演练的下一批由定时器触发。
+
+```bash
+cd /opt/inference-regression
+bash deploy/daily/tc02.sh drill && systemctl enable --now kvclient-daily.timer
+systemctl list-timers kvclient-daily.timer
+```
+
+**定时运行完成后**，对照 WeLink 的异常、成功两条消息，读取各自报告路径里的 `batch.……` 目录名。只在实际收到后，用这两个目录名替换下方的示例。接收人确认单独列为人工证据。
+
+```bash
+cd /opt/inference-regression
+bash deploy/daily/tc02.sh report --received batch.异常批次 batch.成功批次
+```
+
+[验收核对程序](../scripts/daily/tc02_acceptance.py)默认核对最近一次正式执行和它之前的异常批次，跳过预检。复查历史记录用 `--batch batch.成功批次`。未提供 `--received` 时可先查看各项状态。只有本次正式定时执行、前次异常及恢复、两次接口回执、人工确认收件和业务证据齐备时，验收结果才为 `passed`。单组通过不触发周级 RC。
+
+| 报告字段 | 核对内容 |
+|---|---|
+| `timerJournal` | 批次记录的触发单元、时间与同一次服务调用的 journal 记录相符。手动执行、预检以及仅凭启动时间推测的记录均不计入。 |
+| `evidenceVerified` | 检查实际 Wheel 文件、源码和摘要，复核镜像与模型配置、任务顺序和 DSH 结束决策、两份业务断言报告。 |
+| `resourcesReleased` | 容器退出后按运行 ID 只读检查带标签的容器与 8 张已分配的卡。未能确认空闲时保留待核对状态，不终止其他进程。 |
+| `notificationReceipt`、`weLinkConfirmedByOperator` | 分别检查本轮小鲁班回执和人工核实的收件批次。 |
+| `recovery` | 上一批异常与本轮共用同一站点配置，失败阶段有记录、异常通知收到，下一次正式定时运行成功。 |
+
+`report` 核对全部通过后，在成功批次目录生成独立的 `tc02-acceptance.json`。原始 `summary.json`、任务日志和通知回执保持不变。
+
+systemd 252 起提供 [TRIGGER_UNIT 等触发信息](https://man7.org/linux/man-pages/man5/systemd.exec.5.html)，这些字段可能缺失。缺失时保留 `timerJournal=false`，结合 `systemctl show kvclient-daily.timer -p LastTriggerUSec` 与 `journalctl -u kvclient-daily.service` 单独核对，不能把手动执行算作定时通过。验收报告输出不含 API Key 或 Token。
+
 ### 启用范围和异常处理
 
 - [新部署模板](../examples/nightly.json)使用 `"enabled_cases": ["TC-02"]`。未启用的用例列入 `inactiveCases`，不检查对应仓库、镜像、模型或 Master。启用列表不能为空、重复或包含未知编号。启用的用例缺配置，整批记为未完成。
@@ -43,7 +86,9 @@ docker image inspect "$OUTPUT_IMAGE" --format '{{.Id}} {{.Architecture}} {{json 
 
 ### 一次制作成品镜像
 
-在具备可信 HTTPS、可访问工具依赖源的 ARM64 构建机上，准备包含 CANN、推理引擎和配套依赖的基础镜像。`ENGINE_IMAGE` 接受仓库地址加 `@sha256:` 和完整摘要，或本机已核对的完整 `sha256:` 镜像 ID。脚本为本地基础镜像设置按 ID 命名的专用标签，并在构建后检查层继承关系。给 `OUTPUT_IMAGE` 指定一个新的本地名称。
+准备包含 CANN、推理引擎和配套依赖的基础镜像。`ENGINE_IMAGE` 接受仓库地址加 `@sha256:` 和完整摘要，或本机已核对的完整 `sha256:` 镜像 ID。脚本为本地基础镜像设置按 ID 命名的专用标签，并在构建后检查层继承关系。给 `OUTPUT_IMAGE` 指定一个新的本地名称。
+
+常规构建要求 ARM64 构建机能通过可信 HTTPS 获取依赖。已有移交包时可设置 `UCM_DAILY_TOOLS_DIR` 指向包内 `tools` 并使用本地基础镜像。脚本会核对 Node、ARM64 DSH 依赖归档和 wrapt 的 SHA-256，再使用[离线 Dockerfile](../docker/daily/Dockerfile.offline)构建。只发送 Dockerfile、工具检查脚本和三个经过校验的输入文件。生产镜像固定后，每轮都直接复用该镜像。
 
 ```bash
 cd /opt/inference-regression
@@ -52,7 +97,7 @@ export OUTPUT_IMAGE='kvclient-daily-minimax:fp8-v1'
 bash scripts/build-daily-image.sh
 ```
 
-构建脚本只发送 Dockerfile 和工具安装脚本。成品镜像内固定 Node 24.22.3、DSH 0.2.2-rc.1、wrapt 1.17.2。构建后执行断网 DSH 回环，成功时输出 `DAILY_IMAGE=sha256:…`。将这个**成品 ID** 写入部署配置。已完成的裸推理预检只能作为选择基础镜像的依据。
+成品镜像内固定 Node 24.22.3、DSH 0.2.2-rc.1、wrapt 1.17.2。构建后执行断网 DSH 回环，成功时输出 `DAILY_IMAGE=sha256:…`。将这个**成品 ID** 写入部署配置。已完成的裸推理预检只能作为选择基础镜像的依据。
 
 日常运行只允许完整 ID。预检校验 Linux ARM64、镜像标签及镜像内工具，容器再次检查实际二进制路径、版本和离线依赖。任一不匹配即停止，不从宿主机借用工具、不在线安装、不回退到脚本模式。模型只读挂载，Wheel 每批更新，容器结束自动删除。若接口不兼容，需有计划地更新镜像并重新验证。
 

@@ -17,7 +17,7 @@ import images
 import matrix
 import promotion
 import releases
-from evidence import decision_failure, document, verify_decisions
+from evidence import decision_failure, document, service_context, verify_decisions
 import preflight
 from case_config import resolve as resolve_case
 from criteria import valid_report
@@ -180,10 +180,27 @@ def track_selection(folder, result):
     save(path, current)
 
 
+def validate_dsh(env):
+    for key in ("UCM_DSH_API_KEY", "UCM_DSH_MODEL", "UCM_DSH_UPSTREAM"):
+        if not env.get(key, "").strip():
+            raise ValueError("Missing " + key)
+    try:
+        endpoint = urlsplit(env["UCM_DSH_UPSTREAM"])
+        port = endpoint.port
+    except ValueError:
+        raise ValueError("Invalid DSH endpoint or port") from None
+    if (endpoint.scheme not in ("http", "https") or not endpoint.hostname or port == 0
+            or endpoint.username is not None or endpoint.password is not None
+            or endpoint.query or endpoint.fragment or endpoint.path != "/v1/messages"):
+        raise ValueError("Use an HTTP(S) DSH endpoint ending in /v1/messages without credentials")
+
+
 def batch(config, folder, env, check=False):
     env = dict(env)
     result = {"batch": folder.name, "mode": "check" if check else "dsh",
               "status": "incomplete", "phase": "configuration", "started": time.time(), "cases": {}}
+    if not check:
+        result["host"] = service_context(env)
     target = folder / "summary.json"
     code = 2
     enabled = ()
@@ -221,14 +238,7 @@ def batch(config, folder, env, check=False):
             if env.get("UCM_NOTIFY_WHEN") != "off" and not all(
                     env.get(k) for k in ("UCM_XIAOLUBAN_TOKEN", "UCM_XIAOLUBAN_RECEIVER")):
                 result["notificationWarning"] = "Missing notification credentials"
-            for key in ("UCM_DSH_API_KEY", "UCM_DSH_MODEL", "UCM_DSH_UPSTREAM"):
-                if not env.get(key):
-                    raise ValueError("Missing " + key)
-            endpoint = urlsplit(env["UCM_DSH_UPSTREAM"])
-            if (endpoint.scheme not in ("http", "https") or not endpoint.hostname
-                    or endpoint.username is not None or endpoint.password is not None
-                    or endpoint.query or endpoint.fragment or endpoint.path != "/v1/messages"):
-                raise ValueError("Use an HTTP(S) DSH endpoint ending in /v1/messages without credentials")
+            validate_dsh(env)
         for key in ("UCM_DAILY_WHEEL_BASE", "UCM_DAILY_MOONCAKE_BASE", "UCM_RELEASE_LOCK",
                     "UCM_STAGED_CANDIDATE"):
             env.pop(key, None)
@@ -296,6 +306,8 @@ def batch(config, folder, env, check=False):
                 entry["status"] = "incomplete"
                 entry["error"] = describe(exc)
                 rc = 2
+            if not check and "invocationId" in result["host"] and entry.get("runId"):
+                entry["release"] = preflight.release_state(entry["runId"], rows[name])
             entry["exitCode"] = rc
             save(target, result)
             return rc
@@ -372,6 +384,25 @@ def finish_delivery(folder, code, env):
     return report["serviceExitCode"]
 
 
+def describe_check(folder, env):
+    """Show operators the next blocking phase without exposing keys or signed download URLs."""
+    report = document(folder / "summary.json")
+    for name, entry in report["cases"].items():
+        phase, status = entry["phase"], entry["status"]
+        print(f"{name} CHECK={status} PHASE={phase}")
+        if phase == "release-build-required":
+            repo = report["repositories"][matrix.artifact(name)]
+            print(f"上游提交 {report['source']}，缺少匹配候选包，计划版本 {repo['version']}")
+            print("预检不写 GitHub。" + ("正式服务可按授权触发出包。"
+                  if env.get("UCM_AUTO_BUILD") == "1" else "当前未启用自动出包。"))
+        if entry.get("resourceError"):
+            print("资源检查也未通过，请核对报告中的 resourceError。")
+        if entry.get("resources"):
+            data = entry["resources"]
+            print(f"IMAGE={data['image']} MODEL={data['model']} TP={data['tpSize']}")
+    print(f"CHECK_RESULT={report['status']} 预检不计入正式验收。")
+
+
 def main():
     import fcntl
     parser = argparse.ArgumentParser()
@@ -394,7 +425,10 @@ def main():
         folder = Path(tempfile.mkdtemp(prefix="batch.", dir=archive))
         print("BATCH_REPORT=" + str(folder / "summary.json"), flush=True)
         code = batch(args.config, folder, env, args.check)
-        return code if args.check else finish_delivery(folder, code, env)
+        if args.check:
+            describe_check(folder, env)
+            return code
+        return finish_delivery(folder, code, env)
 
 
 if __name__ == "__main__":

@@ -18,6 +18,8 @@ import images
 import releases
 import retention
 import audit
+import tc02_acceptance as acceptance
+from evidence import service_context
 import download
 import delivery
 import promotion
@@ -502,6 +504,157 @@ class Nightly(unittest.TestCase):
         cfg["enabled_cases"] = names
         nightly.save(self.path, cfg)
         return cfg
+
+    def test_systemd_context_never_treats_manual_service_as_timer(self):
+        env = dict(INVOCATION_ID="a" * 32, UCM_DSH_API_KEY="secret", TRIGGER_UNIT="another.timer",
+                   TRIGGER_TIMER_REALTIME_USEC="100")
+        host = service_context(env)
+        self.assertNotIn("secret", str(host))
+        self.assertNotIn("triggerUnit", host)
+        env["TRIGGER_UNIT"] = acceptance.TIMER
+        self.assertEqual(service_context(env)["triggerTimeUs"], 100)
+        env.pop("INVOCATION_ID")
+        self.assertNotIn("triggerUnit", service_context(env))
+
+    def test_release_check_is_read_only_and_scoped(self):
+        row = dict(devices="1", min_free_hbm_mb=50000)
+        info = "| 1 910B3 | OK |\n| 0 0000:C1 | 0 0 / 0 3414 / 65536 |\nNo running processes found in NPU 1"
+        with (patch.object(preflight.subprocess, "check_output", side_effect=["", info]) as run,
+              patch.object(preflight.time, "sleep")):
+            self.assertEqual(preflight.release_state("a"*36, row)["cardModels"], {"1": "910B3"})
+            self.assertEqual(run.call_args_list[0].args[0], ["docker", "ps", "-aq", "--filter",
+                                                           "label=kvclient.daily.run=" + "a"*36])
+        for answers, reason in ((["running"] * 3, "container-still-present"),
+                                (["", ""] * 3, "cards-not-confirmed-idle")):
+            with (patch.object(preflight.subprocess, "check_output", side_effect=answers),
+                  patch.object(preflight.time, "sleep")):
+                self.assertEqual(preflight.release_state("a"*36, row)["status"], reason)
+
+    def acceptance_fixture(self):
+        self.enable(["TC-02"])
+        self.plan["repositories"]["wheel"]["version"] = self.wheel["version"]
+        hardware = dict(cardModels={str(i): "910B3" for i in range(8)},
+                        freeHBMmb={str(i): 60000 for i in range(8)})
+        self.resources.update(**hardware, tpSize=8, weightBytes=1024, engine="vllm_ascend",
+                              modelVariant="fp8", model="MiniMax-M2.7", connector="ucm")
+        self.env.update(INVOCATION_ID="a"*32, TRIGGER_UNIT=acceptance.TIMER,
+                        TRIGGER_TIMER_REALTIME_USEC=str(int(time.time()*1_000_000)))
+        after = dict(**hardware, containerRemoved=True, status="observed")
+        with (patch.object(delivery, "resolve", return_value=self.plan),
+              patch.object(preflight, "inspect", return_value=self.resources),
+              patch.object(preflight, "release_state", return_value=after),
+              patch.object(nightly.subprocess, "run", side_effect=self.fake)):
+            self.assertEqual(nightly.batch(self.path, self.folder, self.env), 0)
+        report = json.loads((self.folder / "summary.json").read_text())
+        report["host"].update(os="Linux", architecture="aarch64")
+        earlier = self.root / "batch.drill"
+        earlier.mkdir()
+        failure = dict(report, started=report["started"]-25, finished=report["started"]-15,
+                       host=dict(report["host"], invocationId="b"*32), status="incomplete",
+                       cases={"TC-02":dict(status="incomplete", phase="configuration")}, exitCode=2)
+        for batch, data in ((earlier, failure), (self.folder, report)):
+            data.update(batch=batch.name, deliveryFinished=data["finished"]+1,
+                        notification=dict(policy="always", state="confirmed"), serviceExitCode=data["exitCode"])
+            nightly.save(batch / "notification.json", dict(state="confirmed"))
+            nightly.save(batch / "summary.json", data)
+            (batch / "run-id").write_text(batch.name)
+            (batch / "mode").write_text("dsh")
+            (batch / "exit-code").write_text(str(data["exitCode"]))
+        return report, [self.folder.name, earlier.name]
+
+    def test_tc02_acceptance_requires_timer_receipts_and_next_real_run(self):
+        report, seen = self.acceptance_fixture()
+        with patch.object(acceptance, "journal_matches", return_value=True):
+            self.assertEqual(acceptance.check(self.root, self.path, seen)["status"], "passed")
+            for ids in ([], seen[:1], seen[1:]):
+                self.assertEqual(acceptance.check(self.root, self.path, ids)["status"], "incomplete")
+            for field in ("triggerUnit", "triggerTimeUs"):
+                host = dict(report["host"])
+                host.pop(field)
+                nightly.save(self.folder / "summary.json", dict(report, host=host))
+                self.assertFalse(acceptance.check(self.root, self.path, seen)["timerJournal"])
+            nightly.save(self.folder / "summary.json", report)
+            newer = self.root / "batch.new"
+            newer.mkdir()
+            nightly.save(newer/"summary.json", dict(mode="check"))
+            self.assertEqual(acceptance.check(self.root, self.path, seen)["status"], "passed")
+            nightly.save(newer/"summary.json", dict(mode="dsh", batch=newer.name, started=time.time()+5))
+            self.assertEqual(acceptance.check(self.root, self.path, seen)["status"], "incomplete")
+            self.assertEqual(acceptance.check(self.root, self.path, seen, self.folder.name)["status"], "passed")
+
+    def test_tc02_acceptance_rechecks_artifacts_and_host_evidence(self):
+        report, seen = self.acceptance_fixture()
+        with patch.object(acceptance.subprocess, "check_output", return_value="BATCH_REPORT=/other"):
+            self.assertFalse(acceptance.check(self.root, self.path, seen)["timerJournal"])
+        with patch.object(acceptance, "journal_matches", return_value=True):
+            for field, value in (("host", dict(report["host"], architecture="x86_64")),
+                                 ("mode", "script"), ("configurationSha256", "0"*64),
+                                 ("source", "0"*40), ("serviceExitCode", 2)):
+                nightly.save(self.folder / "summary.json", dict(report, **{field: value}))
+                self.assertEqual(acceptance.check(self.root, self.path, seen)["status"], "incomplete")
+            row = report["cases"]["TC-02"]
+            row["release"]["containerRemoved"] = False
+            nightly.save(self.folder / "summary.json", report)
+            self.assertFalse(acceptance.check(self.root, self.path, seen)["resourcesReleased"])
+            row["release"]["containerRemoved"] = True
+            nightly.save(self.folder / "summary.json", report)
+            nightly.save(self.folder / "notification.json", dict(state="unknown"))
+            self.assertFalse(acceptance.check(self.root, self.path, seen)["notificationReceipt"])
+            (Path(row["session"]) / row["runId"] / "decision-0.json").unlink()
+            item = acceptance.check(self.root, self.path, seen)
+            self.assertEqual(item["reason"], "evidence-recheck-failed")
+
+    def test_drill_is_fresh_and_cannot_claim_success_for_the_scheduled_run(self):
+        self.enable(["TC-02"])
+        self.env.update(INVOCATION_ID="c"*32, UCM_NOTIFY_WHEN="always")
+        self.env.pop("UCM_DSH_API_KEY")
+        before = time.time()
+        with (patch.object(delivery, "resolve", side_effect=AssertionError("no selection")),
+              patch.object(nightly.subprocess, "run", side_effect=AssertionError("no container"))):
+            self.assertEqual(nightly.batch(self.path, self.folder, self.env), 2)
+        batch = self.folder
+        report = json.loads((batch / "summary.json").read_text())
+        report["host"].update(os="Linux", architecture="aarch64")
+        report.update(notification=dict(state="confirmed", policy="always"), serviceExitCode=2,
+                      deliveryFinished=time.time())
+        nightly.save(batch / "summary.json", report)
+        nightly.save(batch / "notification.json", dict(state="confirmed"))
+        for name, value in (("mode", "dsh"), ("exit-code", "2"), ("run-id", batch.name)):
+            (batch / name).write_text(value)
+        with patch.object(acceptance, "journal_matches", return_value=True) as journal:
+            self.assertEqual(acceptance.check_drill(self.root, self.path, before)["drill"],
+                             "expected-failure-confirmed")
+            self.assertEqual(journal.call_args.args[2], acceptance.DRILL)
+            self.assertEqual(acceptance.check_drill(self.root, self.path, time.time())["drill"], "incomplete")
+            self.assertEqual(acceptance.check(self.root, self.path, [batch.name])["status"], "incomplete")
+            report["error"] = "Wrong failure"
+            nightly.save(batch / "summary.json", report)
+            self.assertEqual(acceptance.check_drill(self.root, self.path, before)["drill"], "incomplete")
+
+    def test_report_records_only_confirmed_acceptance_and_preserves_original(self):
+        report, received = self.acceptance_fixture()
+        path = self.folder / "tc02-acceptance.json"
+        original = (self.folder / "summary.json").read_bytes()
+        cmd = ["tc02_acceptance.py", "--config", str(self.path), "--archive", str(self.root), "--record"]
+        with (patch.object(acceptance, "journal_matches", return_value=True),
+              patch.object(sys, "stdout", new_callable=io.StringIO) as stream):
+            with patch.object(sys, "argv", cmd):
+                self.assertEqual(acceptance.main(), 2)
+            self.assertFalse(path.exists())
+            with patch.object(sys, "argv", cmd + ["--received", *received]):
+                self.assertEqual(acceptance.main(), 0)
+            self.assertNotIn("private-key", stream.getvalue())
+        self.assertEqual(json.loads(path.read_text())["runId"], report["cases"]["TC-02"]["runId"])
+        self.assertEqual((self.folder / "summary.json").read_bytes(), original)
+
+    def test_check_explains_stale_package_without_printing_credentials(self):
+        nightly.save(self.folder / "summary.json", dict(
+            repositories={"wheel": dict(version="0.1.0rc6")}, source="c"*40, status="incomplete",
+            cases={"TC-02": dict(status="incomplete", phase="release-build-required")}))
+        with patch.object(sys, "stdout", new_callable=io.StringIO) as stream:
+            nightly.describe_check(self.folder, self.env)
+        self.assertIn("0.1.0rc6", stream.getvalue())
+        self.assertNotIn("private-key", stream.getvalue())
 
     def test_tc02_daily_uses_only_one_host_wheel_and_never_promotes(self):
         cfg = self.enable(["TC-02"])

@@ -1,0 +1,15 @@
+# Pre-fetched Linux ARM64 inputs. Use scripts/build-daily-image.sh with UCM_DAILY_TOOLS_DIR.
+ARG ENGINE_IMAGE
+FROM ${ENGINE_IMAGE}
+SHELL ["/bin/bash", "-eo", "pipefail", "-c"]
+ENV UCM_PREPARED_TOOLS=/opt/ucm-daily-tools
+ADD node-v24.22.3-linux-arm64.tar.gz /opt/ucm-daily-tools/
+ADD dsh-0.2.2-rc.1-linux-arm64.tar.gz /opt/ucm-daily-tools/dsh/
+COPY wrapt-1.17.2-*.whl /opt/ucm-daily-tools/wheels/
+COPY scripts/daily/fixed-tools.sh /opt/ucm-daily-tools/check.sh
+RUN test "$(uname -m)" = aarch64 && \
+    python -c 'import sys; assert sys.version_info[:2] == (3, 12)' && \
+    printf '%s\n' 'export PATH=/opt/ucm-daily-tools/node-v24.22.3-linux-arm64/bin:/opt/ucm-daily-tools/dsh/node_modules/.bin:"$PATH"' \
+        'export DSH_HOME=/opt/ucm-daily-tools/dsh-home' > /opt/ucm-daily-tools/env.sh && \
+    source /opt/ucm-daily-tools/check.sh
+LABEL kvclient.daily.node="v24.22.3" kvclient.daily.dsh="0.2.2-rc.1"

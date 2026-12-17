@@ -5,6 +5,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tasks/daily"))
@@ -54,6 +55,38 @@ def cards(info, ids, minimum):
     return {i: stats[i] for i in ids}
 
 
+def card_models(info, ids):
+    models = dict(re.findall(r"^\|\s*(\d+)\s+([A-Za-z0-9_-]+)\s*\|\s*OK\b", info, re.M))
+    return {i: models.get(i, "unknown") for i in ids}
+
+
+def release_state(run, row):
+    """Observe the labelled --rm container and assigned cards after exit. Never stop another task."""
+    if not re.fullmatch(r"[a-f0-9-]{36}", run):
+        return {"status": "unverified"}
+    ids = row["devices"].split(",")
+    for delay in (0, 2, 3):
+        if delay:
+            time.sleep(delay)
+        try:
+            containers = subprocess.check_output(
+                ["docker", "ps", "-aq", "--filter", "label=kvclient.daily.run=" + run],
+                text=True, timeout=15, stderr=subprocess.DEVNULL)
+            if containers.strip():
+                state = "container-still-present"
+                continue
+            info = subprocess.check_output(["npu-smi", "info"], text=True, timeout=30,
+                                           stderr=subprocess.DEVNULL)
+            free = cards(info, ids, row["min_free_hbm_mb"])
+            return dict(status="observed", containerRemoved=True, freeHBMmb=free,
+                        cardModels=card_models(info, ids))
+        except (OSError, subprocess.SubprocessError):
+            state = "unverified"
+        except ValueError:
+            state = "cards-not-confirmed-idle"
+    return {"status": state}
+
+
 def master(path):
     cfg = json.loads(Path(path).read_text())
     if not isinstance(cfg, dict) or not isinstance(cfg.get("master_server_address"), str):
@@ -85,7 +118,8 @@ def inspect(row, name, env, archive, catalog=None):
         sock.bind(("127.0.0.1", row["port"]))
     if case["connector"] == "mooncake":
         master(row["mooncake"])
-    return dict(weightBytes=size, freeHBMmb=free, engine=case["engine"], image=image,
+    return dict(weightBytes=size, freeHBMmb=free, cardModels=card_models(info, ids),
+                engine=case["engine"], image=image,
                 model=case["model"], connector=case["connector"], tpSize=case["tensor_parallel_size"],
                 modelVariant=case["model_variant"], port=row["port"])
 

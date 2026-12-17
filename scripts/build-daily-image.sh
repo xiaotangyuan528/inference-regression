@@ -4,6 +4,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 : "${ENGINE_IMAGE:?Set ENGINE_IMAGE to a registry digest or the full ID of a local ARM64 engine image}"
 : "${OUTPUT_IMAGE:?Set OUTPUT_IMAGE to a new local image tag}"
+if docker image inspect "$OUTPUT_IMAGE" >/dev/null 2>&1; then
+  echo 'OUTPUT_IMAGE already exists. Reuse its verified ID or choose an unused local tag.' >&2
+  exit 2
+fi
 base=$ENGINE_IMAGE
 if [[ $ENGINE_IMAGE =~ ^sha256:[0-9a-f]{64}$ ]]; then
   [[ $(docker image inspect "$ENGINE_IMAGE" --format '{{.Id}} {{.Os}}/{{.Architecture}}') == "$ENGINE_IMAGE linux/arm64" ]] ||
@@ -19,8 +23,30 @@ elif [[ ! $ENGINE_IMAGE =~ ^[a-z0-9][a-z0-9./:_-]+@sha256:[0-9a-f]{64}$ ]]; then
   echo 'Pin ENGINE_IMAGE by registry digest or full local image ID' >&2
   exit 2
 fi
-tar -cf - docker/daily/Dockerfile scripts/restore-daily-tools.sh |
-  docker build -f docker/daily/Dockerfile --build-arg ENGINE_IMAGE="$base" --label "kvclient.daily.base=$ENGINE_IMAGE" -t "$OUTPUT_IMAGE" -
+build=(--build-arg ENGINE_IMAGE="$base" --label "kvclient.daily.base=$ENGINE_IMAGE" -t "$OUTPUT_IMAGE")
+if [[ -n ${UCM_DAILY_TOOLS_DIR:-} ]]; then
+  inputs=$(realpath -e "$UCM_DAILY_TOOLS_DIR")
+  node=node-v24.22.3-linux-arm64.tar.gz
+  dsh=dsh-0.2.2-rc.1-linux-arm64.tar.gz
+  wrapt=wrapt-1.17.2-cp312-cp312-manylinux_2_17_aarch64.manylinux2014_aarch64.whl
+  (
+    cd "$inputs"
+    for file in "$node" "$dsh" "$wrapt" dsh.sha256; do
+      [[ -s $file && -f $file && ! -L $file ]] || { echo "Missing regular file: $file" >&2; exit 2; }
+    done
+    digest=$(cat dsh.sha256)
+    [[ $digest =~ ^[a-f0-9]{64}$ ]] || { echo 'Invalid offline DSH digest' >&2; exit 2; }
+    printf '%s  %s\n' \
+      261af2af250dfd7e9f25cf151d1b2713a0adf8f10a9ad116c4947f68627affe8 "$node" \
+      5bb1d0dbf99411f3d871deb6faa9aabb9d4e744d67dcaaa05399af89d847a91d "$wrapt" \
+      "$digest" "$dsh" | sha256sum -c -
+  )
+  tar -cf - docker/daily/Dockerfile.offline scripts/daily/fixed-tools.sh -C "$inputs" "$node" "$dsh" "$wrapt" |
+    docker build -f docker/daily/Dockerfile.offline --network=none "${build[@]}" -
+else
+  tar -cf - docker/daily/Dockerfile scripts/restore-daily-tools.sh |
+    docker build -f docker/daily/Dockerfile "${build[@]}" -
+fi
 image=$(docker image inspect "$OUTPUT_IMAGE" --format '{{.Id}}')
 [[ $image =~ ^sha256:[0-9a-f]{64}$ ]] || { echo 'Missing complete daily image ID' >&2; exit 2; }
 if [[ $ENGINE_IMAGE == sha256:* ]]; then

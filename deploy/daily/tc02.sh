@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Host-side rollout and read-only acceptance. All inference stays in the production DSH unit.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/../.."
+action=${1:-check}
+if (( $# )); then shift; fi
+config=/etc/ucm-daily/nightly.json
+envfile=/etc/ucm-daily/daily.env
+root=/opt/inference-regression
+python=/usr/bin/python3
+[[ $(uname -s) == Linux && $(uname -m) == aarch64 && $EUID == 0 && $(pwd -P) == "$root" ]] ||
+  { echo "需要在 A2 宿主机以 root 从 $root 运行" >&2; exit 2; }
+"$python" -c 'import sys; sys.exit(0 if sys.version_info >= (3,10) else "需要 /usr/bin/python3 3.10 或更新版本")'
+if [[ $action == prepare ]]; then
+  if [[ ! -e $config && ! -L $config ]]; then
+    : "${UCM_MODEL:?Set UCM_MODEL to the MiniMax-M2.7 FP8 directory}"
+    if [[ -z ${UCM_DAILY_IMAGE:-} ]]; then
+      : "${ENGINE_IMAGE:?Supply a verified base image ID or a prepared UCM_DAILY_IMAGE}"
+      export OUTPUT_IMAGE=${OUTPUT_IMAGE:-"kvclient-daily-minimax:fp8-$(date +%Y%m%d%H%M%S)"}
+      bash scripts/build-daily-image.sh
+      UCM_DAILY_IMAGE=$(docker image inspect "$OUTPUT_IMAGE" --format '{{.Id}}')
+    fi
+    export UCM_DAILY_IMAGE UCM_MODEL
+    bash deploy/daily/setup.sh
+  else
+    echo "保留已有部署配置 $config"
+  fi
+  "$python" scripts/daily/tc02_site.py configure "$envfile"
+  action=check
+fi
+for file in "$config" "$envfile"; do
+  [[ -s $file && -f $file && ! -L $file ]] || { echo "缺少 $file" >&2; exit 2; }
+done
+[[ $(stat -c '%u:%a' "$envfile") == 0:600 ]] || { echo 'daily.env 必须归 root 所有且权限为 600' >&2; exit 2; }
+# Only systemd parses the site's EnvironmentFile. Never source credentials as shell code.
+unit=(systemd-run --wait --quiet --property="EnvironmentFile=$envfile" --property="WorkingDirectory=$root"
+      --property=UMask=0077)
+case "$action" in
+  check|manual|drill)
+    cmp -s deploy/daily/kvclient-daily.service /etc/systemd/system/kvclient-daily.service &&
+      cmp -s deploy/daily/kvclient-daily.timer /etc/systemd/system/kvclient-daily.timer ||
+      { echo "已安装的服务或定时器与仓库不一致" >&2; exit 2; }
+    "${unit[@]}" --pipe "$python" scripts/daily/tc02_site.py verify "$config"
+    case "$action" in
+      check)
+        exec "${unit[@]}" --pipe "$python" scripts/daily/nightly.py "$config" --check ;;
+      manual)
+        # A manual invocation checks the normal service but cannot prove scheduled activation.
+        exec systemctl start kvclient-daily.service ;;
+      drill)
+        if systemctl is-active --quiet kvclient-daily.service; then echo '正式任务正在运行' >&2; exit 2; fi
+        echo '本次异常演练会发送一条配置异常通知。不会修改正式凭据、制作候选包或启动推理。'
+        # Only this process lacks the DSH key. No edits to the real deployment or timer.
+        started=$("$python" -c 'import time; print(time.time())')
+        rc=0
+        "${unit[@]}" --unit=kvclient-daily-drill.service --collect /usr/bin/env -u UCM_DSH_API_KEY \
+          UCM_AUTO_BUILD=0 UCM_RC_PUBLISH=0 UCM_KEEP_DAYS= "$python" scripts/daily/nightly.py "$config" || rc=$?
+        [[ $rc == 2 ]] || { echo "演练进程退出码异常 $rc" >&2; exit 2; }
+        exec "${unit[@]}" --pipe "$python" scripts/daily/tc02_acceptance.py --check-drill "$started" ;;
+    esac ;;
+  report)
+    exec "${unit[@]}" --pipe "$python" scripts/daily/tc02_acceptance.py --record "$@" ;;
+  *) echo "Usage: bash deploy/daily/tc02.sh prepare|check|manual|drill|report" >&2; exit 64 ;;
+esac

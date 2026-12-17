@@ -20,7 +20,7 @@ MARKER = "<!-- kvclient-weekly-rc "
 FAILURES = (HTTPException, OSError, KeyError, IndexError, TypeError, ValueError, subprocess.SubprocessError)
 
 
-def _verify_case(folder, name, row, wheel):
+def verify_wheel_case(folder, name, row, wheel):
     """Re-read the trusted host's session index, assertions and actual package before approval."""
     if (row["status"] != "passed" or row["phase"] != "passed"
             or row["exitCode"] != 0 or row["processExit"] != 0):
@@ -133,7 +133,7 @@ def evaluate(folder, report, env):
         gate.update(version=wheel["version"], sha256=wheel["sha256"], source=wheel["source_sha"])
         for name in REQUIRED:
             gate["checking"] = name
-            run_id = _verify_case(folder, name, report["cases"][name], wheel)
+            run_id = verify_wheel_case(folder, name, report["cases"][name], wheel)
             if run_id in gate["verified"].values():
                 raise ValueError("Duplicate run ID")
             gate["verified"][name] = run_id

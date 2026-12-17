@@ -61,7 +61,7 @@ exit 125
         self.stub("docker", """
 case "$1" in
   build) tar -tf - >"$HOME/context" ;;
-  image) echo "$UCM_DAILY_IMAGE" ;;
+  image) [[ $# == 3 ]] && exit 1; echo "$UCM_DAILY_IMAGE" ;;
   run) printf '%s\n' "$@" >"$HOME/loopback" ;;
   *) exit 78 ;;
 esac
@@ -113,6 +113,7 @@ case "$1 $2" in
     elif [[ $3 == "$ENGINE_IMAGE" ]]; then
       printf '[{"RootFS":{"Layers":["base"]}},{"RootFS":{"Layers":["%s","daily"]}}]' "$FIRST_LAYER"
     elif [[ $3 == "$OUTPUT_IMAGE" ]]; then
+      [[ $# == 3 ]] && exit 1
       echo "$UCM_DAILY_IMAGE"
     else
       test -e "$HOME/tagged" || exit 1

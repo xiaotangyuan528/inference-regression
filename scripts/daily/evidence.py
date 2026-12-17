@@ -1,6 +1,20 @@
 """Cross-check successful DSH runs against the controller's durable evidence."""
 import json
+import platform
 from pathlib import Path
+import re
+
+
+def service_context(env):
+    """Keep only non-secret systemd activation fields. A service can also be started by hand."""
+    context = dict(os=platform.system(), architecture=platform.machine())
+    invocation = env.get("INVOCATION_ID", "")
+    if re.fullmatch("[0-9a-f]{32}", invocation):
+        context["invocationId"] = invocation
+        when = env.get("TRIGGER_TIMER_REALTIME_USEC", "")
+        if env.get("TRIGGER_UNIT") == "kvclient-daily.timer" and re.fullmatch("[1-9][0-9]{0,18}", when):
+            context.update(triggerUnit="kvclient-daily.timer", triggerTimeUs=int(when))
+    return context
 
 
 def document(path):
