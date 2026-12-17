@@ -1,0 +1,225 @@
+"""The standalone A2 bootstrap must never install an unchecked or different deployment."""
+from contextlib import redirect_stdout
+import hashlib
+import importlib.util
+import io
+import os
+from pathlib import Path
+import ssl
+import subprocess
+import tarfile
+import tempfile
+import unittest
+from unittest.mock import patch
+from urllib.error import URLError
+
+SOURCE = Path(__file__).resolve().parents[1] / "install.py"
+spec = importlib.util.spec_from_file_location("bootstrap", SOURCE)
+bootstrap = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(bootstrap)
+
+
+class FirstInstall(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.work = Path(tmp.name)
+        self.addCleanup(os.chdir, Path.cwd())
+        os.chdir(self.work)
+        self.entry = self.work / "release" / "install.py"
+        self.entry.parent.mkdir()
+        self.entry.write_bytes(SOURCE.read_bytes())
+        self.config = self.work / "site"
+        self.checkout = self.work / "checkout"
+        self.units = self.work / "units"
+        self.units.mkdir()
+        self.source = self.work / "example.tar"
+        self.patch(patch.multiple(bootstrap, ROOT=self.checkout, SITE=self.config, UNITS=self.units,
+                                  __file__=str(self.entry), CHUNK=2500))
+        self.output = io.StringIO()
+        self.patch(redirect_stdout(self.output))
+        self.network = self.patch(patch.object(bootstrap, "urlopen"))
+        self.patch(patch.object(bootstrap.time, "sleep"))
+        self.payload()
+
+    def patch(self, manager):
+        result = manager.__enter__()
+        self.addCleanup(manager.__exit__, None, None, None)
+        return result
+
+    def payload(self, *, filename="tools/test.bin", commit=None, corrupt=False, symlink=False):
+        files = {"framework-commit.txt": (commit or bootstrap.COMMIT).encode(),
+                 "install-tc02.sh": b"exit 0\n", filename: b"tool"}
+        files["SHA256SUMS"] = "".join(
+            f"{hashlib.sha256(v).hexdigest()}  {k}\n" for k, v in files.items()).encode()
+        if corrupt:
+            files[filename] += b"wrong"
+        with tarfile.open(self.source, "w") as tar:
+            for name, raw in files.items():
+                entry = tarfile.TarInfo("tc02-a2/" + name)
+                entry.size = len(raw)
+                if name == filename and symlink:
+                    entry.type = tarfile.SYMTYPE
+                    entry.linkname = "../other"
+                tar.addfile(entry, io.BytesIO(raw))
+        self.raw = self.source.read_bytes()
+        self.patch(patch.multiple(bootstrap, SIZE=len(self.raw), SHA256=hashlib.sha256(self.raw).hexdigest()))
+
+    def serve(self, request, context, timeout):
+        self.assertTrue(context.check_hostname)
+        self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+        self.assertEqual(request.full_url, bootstrap.URL)
+        self.assertIsNone(request.get_header("Authorization"))
+        first, last = map(int, request.get_header("Range").split("=")[1].split("-"))
+        stream = io.BytesIO(self.raw[first:last + 1])
+        stream.url, stream.status = request.full_url, 206
+        stream.headers = {"Content-Range": f"bytes {first}-{last}/{len(self.raw)}"}
+        return stream
+
+    def test_transfer_on_other_machine_then_install_offline(self):
+        self.network.side_effect = self.serve
+        with patch.object(bootstrap, "check_host", side_effect=AssertionError):
+            self.assertEqual(bootstrap.main(["--download-only"]), 0)
+        dest, = self.work.glob("tc02-a2.*")
+        self.assertEqual((dest / "install.py").read_bytes(), SOURCE.read_bytes())
+        self.assertEqual((dest / bootstrap.ARCHIVE).read_bytes(), self.raw)
+        self.assertEqual((dest / "tc02-a2.tar.sha256").read_text(), bootstrap.SHA256 + "  tc02-a2.tar\n")
+        self.network.reset_mock()
+        os.chdir(dest)
+        self.assertEqual(bootstrap.main(["--verify-only"]), 0)
+        with patch.object(bootstrap, "check_host"), patch.object(bootstrap, "prepare") as handoff:
+            handoff.return_value = 0
+            self.assertEqual(bootstrap.main([]), 0)
+            script, = handoff.call_args.args[0]
+            self.assertEqual(script.name, "install-tc02.sh")
+            self.assertFalse(script.exists())
+        self.network.assert_not_called()
+
+    def test_first_install_auto_downloads_and_preserves_preflight_failure(self):
+        self.network.side_effect = self.serve
+
+        def real_entry(args, env):
+            self.assertEqual(args[0], "bash")
+            self.assertEqual(Path(args[1]).read_bytes(), b"exit 0\n")
+            self.assertEqual(len(args), 2)
+            self.assertEqual(env["UCM_AUTO_BUILD"], "0")
+            self.assertEqual(env["UCM_RC_PUBLISH"], "0")
+            self.assertFalse(set(env) & {"UCM_DSH_API_KEY", "UCM_XIAOLUBAN_TOKEN", "GITHUB_TOKEN", "BASH_ENV"})
+            return subprocess.CompletedProcess(args, 2)
+
+        with (patch.object(bootstrap, "check_host"), patch.object(subprocess, "run", side_effect=real_entry),
+              patch.dict(os.environ, {"UCM_DSH_API_KEY": "dummy-private", "BASH_ENV": "dummy-private",
+                                      "UCM_XIAOLUBAN_TOKEN": "dummy-private", "GITHUB_TOKEN": "dummy-private"})):
+            self.assertEqual(bootstrap.main([]), 2)
+        self.assertNotIn("dummy-private", self.output.getvalue())
+        self.assertNotIn("安装和预检通过", self.output.getvalue())
+
+    def test_script_sibling_from_another_working_directory(self):
+        self.source.rename(self.entry.with_name(bootstrap.ARCHIVE))
+        self.assertEqual(bootstrap.main(["--verify-only"]), 0)
+        self.network.assert_not_called()
+
+    def test_verify_missing_archive_never_contacts_network(self):
+        with self.assertRaisesRegex(ValueError, "未找到"):
+            bootstrap.main(["--verify-only"])
+        self.network.assert_not_called()
+
+    def test_corrupt_local_package_is_never_replaced(self):
+        file = self.work / bootstrap.ARCHIVE
+        original = self.raw[:-1] + b"!"
+        file.write_bytes(original)
+        with (patch.object(bootstrap, "check_host"), patch.object(bootstrap, "prepare") as handoff,
+              self.assertRaisesRegex(ValueError, "SHA-256")):
+            bootstrap.main([])
+        handoff.assert_not_called()
+        self.network.assert_not_called()
+        self.assertEqual(file.read_bytes(), original)
+
+    def test_bad_members_rejected_before_handoff(self):
+        for kwargs in (dict(commit="a" * 40), dict(corrupt=True), dict(filename="../escape"),
+                       dict(filename="/outside"), dict(symlink=True)):
+            with self.subTest(**kwargs):
+                self.payload(**kwargs)
+                with self.assertRaises(ValueError):
+                    bootstrap.main(["--verify-only", "--archive", str(self.source)])
+        self.assertFalse((self.work / "escape").exists())
+
+    def test_range_retry_and_no_range_support(self):
+        first = True
+
+        def cut(request, **kw):
+            nonlocal first
+            if first:
+                first = False
+                raise TimeoutError
+            return self.serve(request, **kw)
+
+        self.network.side_effect = cut
+        with tempfile.TemporaryDirectory() as tmp:
+            target = bootstrap.obtain(Path(tmp), None, None)
+            self.assertEqual(target.read_bytes(), self.raw)
+        self.assertEqual(self.network.call_count, 6)
+        self.network.reset_mock()
+        stream = io.BytesIO(self.raw)
+        stream.url, stream.status = bootstrap.URL, 200
+        self.network.side_effect = None
+        self.network.return_value = stream
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(bootstrap.obtain(Path(tmp), None, None).read_bytes(), self.raw)
+        self.assertEqual(self.network.call_count, 1)
+
+    def test_bad_ranges_tls_and_download_size(self):
+        self.network.side_effect = URLError(ssl.SSLCertVerificationError())
+        with self.assertRaisesRegex(ValueError, "ca-bundle"):
+            bootstrap.main(["--download-only"])
+        self.assertEqual(self.network.call_count, 1)
+        self.network.side_effect = None
+        for url, status, content in (("http://example.invalid/", 200, self.raw),
+                                     (bootstrap.URL, 206, self.raw), (bootstrap.URL, 200, self.raw + b"!")):
+            stream = io.BytesIO(content)
+            stream.url, stream.status, stream.headers = url, status, {}
+            self.network.return_value = stream
+            with self.assertRaises(ValueError):
+                bootstrap.main(["--download-only"])
+        self.assertEqual(list(self.work.glob("tc02-a2.*")), [])
+
+    def test_wrong_host_cannot_install(self):
+        with patch.object(bootstrap.platform, "machine", return_value="x86_64"), self.assertRaises(ValueError):
+            bootstrap.main([])
+        self.network.assert_not_called()
+
+    def test_same_version_rechecks_site_without_download(self):
+        self.config.mkdir()
+        (self.config / "nightly.json").write_text("{}")
+        parser = self.checkout / ".daily-deps/pyyaml.zip"
+        parser.parent.mkdir(parents=True)
+        parser.write_bytes(b"pinned parser")
+        with (patch.object(bootstrap, "check_host"), patch.object(bootstrap, "prepare", return_value=0) as call,
+              patch.object(bootstrap, "PARSER_SHA256", bootstrap.digest(parser))):
+            self.assertEqual(bootstrap.main([]), 0)
+            call.assert_called_once_with([self.checkout / "deploy/daily/tc02.sh", "prepare"])
+        self.network.assert_not_called()
+
+    def test_existing_checkout_and_foreign_service_remain_untouched(self):
+        self.patch(patch.object(bootstrap.platform, "system", return_value="Linux"))
+        self.patch(patch.object(bootstrap.platform, "machine", return_value="aarch64"))
+        self.patch(patch.object(os, "geteuid", return_value=0, create=True))
+        self.patch(patch.object(bootstrap.shutil, "which", return_value="installed"))
+        self.patch(patch.object(subprocess, "run"))
+        self.patch(patch.object(Path, "is_dir", return_value=True))
+        self.checkout.mkdir()
+        with patch.object(subprocess, "check_output", return_value="different"), self.assertRaisesRegex(ValueError, "升级"):
+            bootstrap.main([])
+        with patch.object(subprocess, "check_output", side_effect=[bootstrap.COMMIT, " M edited"]), self.assertRaises(ValueError):
+            bootstrap.main([])
+        self.checkout.rmdir()
+        service = self.units / "kvclient-daily.service"
+        service.write_text("unrelated")
+        with self.assertRaisesRegex(ValueError, "未覆盖"):
+            bootstrap.main([])
+        self.assertEqual(service.read_text(), "unrelated")
+        self.network.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()
