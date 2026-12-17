@@ -14,34 +14,10 @@ receiver = os.environ.get("UCM_XIAOLUBAN_RECEIVER", "").strip()
 if not token or not receiver:
     raise SystemExit("未配置小鲁班 Token 或接收人")
 
-run_id = (session / "run-id").read_text().strip()
-mode = (session / "mode").read_text().strip()
-report = session / run_id / "result.json" if run_id else None
-result = {}
-if report and report.is_file():
-    with suppress(OSError, ValueError):
-        result = json.loads(report.read_text(encoding="utf-8"))
-
-summary_path = session / "daily-result.json"
-summary = json.loads(summary_path.read_text()) if summary_path.is_file() else result
-label = "任务完成" if sys.argv[2] == "0" else "任务异常"
-lines = [f"【KV Client 每日构建】{mode.upper()} {label}",
-         f"结果：{summary.get('status', '未生成报告')}，退出码：{sys.argv[2]}"]
-for name, state in result.get("steps", {}).items():
-    if state["state"] in {"failed", "incomplete"}:
-        lines.append(f"异常步骤：{name}，步骤退出码：{state.get('exitCode')}")
-if not result:
-    phase_file = session / "final-phase.txt"
-    if phase_file.is_file():
-        lines.append(f"异常阶段：{phase_file.read_text().strip()}")
-if run_id:
-    lines.append(f"运行 ID：{run_id}")
-lines.append(f"证据路径：{report if report and report.is_file() else session}")
-
 batch = session / "summary.json"
 if batch.is_file():
     data = json.loads(batch.read_text())
-    lines = [f"【KV Client 每日看护】DSH {data['status']} · {data['phase']}"]
+    lines = [f"【KV Client 每日看护】{data['status']} · {data['phase']}"]
     if data.get("source"):
         lines.append("KV Client 提交 " + data["source"][:12])
     for kind, repo in data.get("repositories", {}).items():
@@ -51,6 +27,31 @@ if batch.is_file():
     if data.get("rc"):
         lines.append(f"UCM RC {data['rc']['status']} {data['rc'].get('checking', '')}")
     lines.append(str(batch))
+else:
+    # A legacy single-session notification has no batch summary.
+    run_id = (session / "run-id").read_text().strip()
+    mode = (session / "mode").read_text().strip()
+    report = session / run_id / "result.json" if run_id else None
+    result = {}
+    if report and report.is_file():
+        with suppress(OSError, ValueError):
+            result = json.loads(report.read_text(encoding="utf-8"))
+
+    summary_path = session / "daily-result.json"
+    summary = json.loads(summary_path.read_text()) if summary_path.is_file() else result
+    label = "任务完成" if sys.argv[2] == "0" else "任务异常"
+    lines = [f"【KV Client 每日构建】{mode.upper()} {label}",
+             f"结果：{summary.get('status', '未生成报告')}，退出码：{sys.argv[2]}"]
+    for name, state in result.get("steps", {}).items():
+        if state["state"] in {"failed", "incomplete"}:
+            lines.append(f"异常步骤：{name}，步骤退出码：{state.get('exitCode')}")
+    if not result:
+        phase_file = session / "final-phase.txt"
+        if phase_file.is_file():
+            lines.append(f"异常阶段：{phase_file.read_text().strip()}")
+    if run_id:
+        lines.append(f"运行 ID：{run_id}")
+    lines.append(f"证据路径：{report if report and report.is_file() else session}")
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):

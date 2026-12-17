@@ -2,8 +2,6 @@
 from datetime import datetime
 from http.client import HTTPException
 import json
-from pathlib import Path
-import re
 import subprocess
 import urllib.request
 
@@ -11,55 +9,16 @@ import candidates
 import delivery
 from matrix import plans
 import releases
-from criteria import phases, valid_report
-from evidence import document, verify_decisions
+from case_evidence import verify_case
 
-API = "https://api.github.com/repos/xiaotangyuan528/unified-cache-management/releases/"
+API = ("https://api.github.com/repos/" + candidates.SOURCES["owner"] + "/"
+       + candidates.SOURCES["wheel"]["repository"] + "/releases/")
 MARKER = "<!-- kvclient-weekly-rc "
 FAILURES = (HTTPException, OSError, KeyError, IndexError, TypeError, ValueError, subprocess.SubprocessError)
 
 
-def verify_wheel_case(folder, name, row, wheel):
-    """Re-read the trusted host's session index, assertions and actual package before approval."""
-    if (row["status"] != "passed" or row["phase"] != "passed"
-            or row["exitCode"] != 0 or row["processExit"] != 0):
-        raise ValueError("Case did not pass")
-    session = Path(row["session"])
-    index = folder / name
-    identifier = row["runId"]
-    if (session.parent != folder.parent or session.is_symlink() or index.is_symlink()
-            or not re.fullmatch(r"daily-dsh\.[A-Za-z0-9]{8}", session.name)
-            or index.read_text().strip() != str(session)
-            or not re.fullmatch("[0-9a-f-]{36}", identifier)
-            or (session / "run-id").read_text().strip() != identifier
-            or (session / "mode").read_text().strip() != "dsh"
-            or (session / "exit-code").read_text().strip() != "0"):
-        raise ValueError("Invalid DSH session index")
-    detail = document(session / "daily-result.json")
-    profile = document(session / "case.json")
-    expected = document(folder / "plans" / name / "case.json")
-    if (expected["id"] != name or plans.digest(expected) != row.get("planSha256")
-            or expected["connector"] != "ucm"):
-        raise ValueError("Untrusted case definition")
-    image = row["resources"]["image"]
-    if (detail["runId"] != identifier or detail["mode"] != "dsh" or detail["exitCode"] != 0
-            or detail["status"] != "passed" or detail["phase"] != "passed"
-            or profile["id"] != name or profile["connector"] != "ucm"
-            or any(profile.get(key) != expected.get(key)
-                   for key in ("engine", "model", "layerwise", "transfer_mode", "workflow", "acceptance",
-                               "prompt", "verifier_sha256", "suite"))
-            or not re.fullmatch("sha256:[0-9a-f]{64}", image)
-            or (session / "image-id.txt").read_text().strip() != image):
-        raise ValueError("Case or pinned image mismatch")
-    run = session / identifier
-    if row["decisionCount"] != verify_decisions(run, expected["workflow"]):
-        raise ValueError("Changed DSH decision history")
-    output = run / "output"
-    for task in phases(expected):
-        if not valid_report(document(output / task / "test-report.json"), name, task, expected):
-            raise ValueError(f"Invalid {task} assertions")
-    releases.verify_local("wheel", wheel, output)
-    return identifier
+def verify_wheel_case(folder, name, row, wheel, *, mode="dsh"):
+    return verify_case(folder, name, row, wheel, kind="wheel", mode=mode)
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -126,11 +85,11 @@ def evaluate(folder, report, env, policy=None):
     due = weekday == policy["weekday"]
     gate = dict(status="blocked", required=policy["wheel_required"], due=due, friday=weekday == 5, verified={})
     try:
-        if (report["mode"] != "dsh" or report["phase"] != "rc-gate" or folder.name != report["batch"]
+        if (report["mode"] not in policy["eligible_modes"] or report["phase"] != "rc-gate" or folder.name != report["batch"]
                 or not set(policy["scope"]) <= set(report["enabledCases"])
                 or set(report["cases"]) != set(report["enabledCases"])
                 or not set(policy["scope"]) <= set(report["configured"])):
-            raise ValueError("Full DSH batch required")
+            raise ValueError("Full batch with an eligible orchestration mode required")
         wheel = report["candidates"].get("wheel")
         if not wheel or wheel["source_sha"] != report["source"]:
             raise ValueError("No Wheel for the selected source")
@@ -139,7 +98,7 @@ def evaluate(folder, report, env, policy=None):
         gate.update(version=wheel["version"], sha256=wheel["sha256"], source=wheel["source_sha"])
         for name in policy["wheel_required"]:
             gate["checking"] = name
-            run_id = verify_wheel_case(folder, name, report["cases"][name], wheel)
+            run_id = verify_wheel_case(folder, name, report["cases"][name], wheel, mode=report["mode"])
             if run_id in gate["verified"].values():
                 raise ValueError("Duplicate run ID")
             gate["verified"][name] = run_id

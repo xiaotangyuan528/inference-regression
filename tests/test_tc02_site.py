@@ -23,6 +23,34 @@ class Site(unittest.TestCase):
                         UCM_DSH_MODEL="example", UCM_DSH_UPSTREAM="https://example.invalid/v1/messages",
                         UCM_XIAOLUBAN_RECEIVER="user", UCM_XIAOLUBAN_TOKEN="example-token")
 
+    @unittest.skipUnless(os.name == "posix", "Linux file owner and modes")
+    def test_script_installer_only_prompts_for_notification_and_ca(self):
+        (self.folder / "nightly.json").write_text('{"version":2, "mode":"script"}')
+        env_file = self.folder / "daily.env"
+        env_file.write_bytes(site.TEMPLATE.read_bytes())
+        env_file.chmod(0o600)
+        with (patch.object(sys.stdin, "isatty", return_value=True),
+              patch("builtins.input", side_effect=["user", ""]) as prompts,
+              patch.object(site.getpass, "getpass", return_value="example-token") as secret):
+            site.configure(env_file)
+            site.configure(env_file)
+        self.assertEqual(prompts.call_count, 2)
+        secret.assert_called_once()
+        self.assertIn("小鲁班", secret.call_args.args[0])
+        self.assertIn("UCM_DSH_API_KEY=\n", env_file.read_text())
+        self.assertIn("UCM_XIAOLUBAN_TOKEN='example-token'", env_file.read_text())
+        self.assertEqual(site.plans.execution_mode(site.site_template()), "script")
+        with patch.dict(os.environ, UCM_INSTALL_MODE="dsh"):
+            self.assertEqual(site.plans.execution_mode(site.site_template()), "dsh")
+
+    def test_script_mode_keeps_notification_mandatory(self):
+        values = {k: v for k, v in self.env.items() if not k.startswith("UCM_DSH_")}
+        site.validate_site(values, "script")
+        with self.assertRaisesRegex(ValueError, "UCM_XIAOLUBAN_TOKEN"):
+            site.validate_site(dict(values, UCM_XIAOLUBAN_TOKEN=""), "script")
+        with self.assertRaisesRegex(ValueError, "UCM_DSH_API_KEY"):
+            site.validate_site(values, "dsh")
+
     def test_policy_and_endpoint(self):
         site.validate_site(self.env)
         for name, value in (("UCM_NOTIFY_WHEN", "failure"), ("UCM_XIAOLUBAN_RECEIVER", ""),
@@ -36,6 +64,7 @@ class Site(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "posix", "Linux file owner and modes")
     def test_setup_protects_credentials_and_preserves_existing_settings(self):
+        (self.folder / "nightly.json").write_text('{"version":2}')
         env_file = self.folder / "daily.env"
         env_file.write_bytes(site.TEMPLATE.read_bytes())
         env_file.chmod(0o600)

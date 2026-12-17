@@ -32,7 +32,9 @@ if [[ -n ${UCM_SESSION_INDEX:-} ]]; then
      $(basename "$(dirname "$UCM_SESSION_INDEX")") == batch.* &&
      $(basename "$UCM_SESSION_INDEX") == "$UCM_DAILY_CASE" ]]
   (set -C; printf '%s\n' "$session" > "$UCM_SESSION_INDEX")
-  [[ $mode == dsh ]] || { echo 'Daily batches require DSH' >&2; exit 2; }
+  # The host coordinator passes the resolved site mode. Never switch a DSH batch on failure.
+  [[ $mode == "${UCM_BATCH_MODE:-dsh}" ]] || { echo 'Daily batch mode mismatch' >&2; exit 2; }
+  [[ ${UCM_DAILY_INSECURE_DOWNLOADS:-0} == 0 ]] || { echo 'Verified HTTPS required' >&2; exit 2; }
 fi
 phase=lock
 # Use physical-card locks so a multi-card job cannot overlap a single-card job.
@@ -46,12 +48,14 @@ if [[ -n ${UCM_DAILY_CASE:-} ]]; then
   : "${UCM_DAILY_IMAGE:?Set the validated image for this case}"
   : "${UCM_MODEL:?Set the local model directory for this case}"
 fi
-if [[ $mode == dsh && ! ${UCM_DAILY_IMAGE:-} =~ ^sha256:[a-f0-9]{64}$ ]]; then
-  echo 'DSH requires the complete ID of a prepared daily image' >&2
+fixed=0
+if [[ $mode == dsh || -n ${UCM_SESSION_INDEX:-} ]]; then fixed=1; fi
+if [[ $fixed == 1 && ! ${UCM_DAILY_IMAGE:-} =~ ^sha256:[a-f0-9]{64}$ ]]; then
+  echo 'Daily workflow requires the complete ID of a prepared daily image' >&2
   exit 2
 fi
 image=$(timeout 30s docker image inspect "${UCM_DAILY_IMAGE:-quay.io/ascend/vllm-ascend:v0.23.0}" --format '{{.Id}}')
-if [[ $mode == dsh && $image != "$UCM_DAILY_IMAGE" ]]; then
+if [[ $fixed == 1 && $image != "$UCM_DAILY_IMAGE" ]]; then
   echo 'Docker image ID changed' >&2
   exit 2
 fi
@@ -80,7 +84,7 @@ if [[ -n ${UCM_CASE_PLAN:-} ]]; then
       { echo 'Invalid case plan' >&2; exit 2; }
   args+=(-v "$(dirname "$plan"):/opt/daily-case:ro" -e UCM_CASE_PLAN=/opt/daily-case/case.json)
 fi
-if [[ $mode == script ]]; then
+if [[ $fixed == 0 ]]; then
   tools=${HARNESS_TOOLS_ROOT:-$root/.dsh-tools}
   mkdir -p "$tools"
   tools=$(cd "$tools" && pwd)
@@ -118,7 +122,7 @@ if [[ $mode == dsh ]]; then
   args+=(-e "UCM_DSH_EVIDENCE_ROOT=$session/gateway" -e UCM_DSH_API_KEY -e UCM_DSH_UPSTREAM -e UCM_DSH_MODEL)
 fi
 rc=0
-# Bound tool bootstrap and the Docker client as well as the inner DSH workflow.
+# Bound tool bootstrap and the Docker client as well as the inner workflow.
 watchdog=()
 if [[ -n ${UCM_SESSION_INDEX:-} && ${UCM_DAILY_TIMEOUT:-} =~ ^[1-9][0-9]{0,5}$ ]]; then
   watchdog=(timeout --kill-after=45s "$((UCM_DAILY_TIMEOUT + 600))s")
@@ -133,15 +137,15 @@ fi
     if [[ -r /usr/local/Ascend/nnal/atb/set_env.sh ]]; then source /usr/local/Ascend/nnal/atb/set_env.sh --cxx_abi=1; fi
     set -u
   fi
-  if [[ $1 == dsh ]]; then
-    source scripts/daily/fixed-tools.sh
+  if [[ $1 == dsh || ${UCM_DAILY_FIXED_IMAGE:-0} == 1 ]]; then
+    source scripts/daily/fixed-tools.sh "$1"
   elif [[ -n ${UCM_PREPARED_TOOLS:-} ]]; then
     source "$UCM_PREPARED_TOOLS/env.sh"
     test "$(node --version)" = v24.22.3
   elif [[ -r "$HARNESS_TOOLS_ROOT/env.sh" ]]; then
     source "$HARNESS_TOOLS_ROOT/env.sh"
   fi
-  if [[ $1 == script ]] && ! command -v node >/dev/null; then
+  if [[ $1 == script && ${UCM_DAILY_FIXED_IMAGE:-0} == 0 ]] && ! command -v node >/dev/null; then
     bash scripts/restore-daily-tools.sh --node-only
     source "$HARNESS_TOOLS_ROOT/env.sh"
   fi

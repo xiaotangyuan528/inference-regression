@@ -41,17 +41,17 @@ exit 125
         exe.write_text("#!/bin/bash\nset -eu\n" + body)
         exe.chmod(0o700)
 
-    def invoke(self, expected):
+    def invoke(self, expected, mode="dsh"):
         self.env["UCM_STAGED_CANDIDATE"] = str(self.index.parent / "inputs.host" / "wheel")
         (Path(self.env["UCM_STAGED_CANDIDATE"]) / "dist").mkdir(parents=True, exist_ok=True)
-        job = subprocess.run(["bash", str(ROOT / "scripts/run-a2-docker-daily.sh"), "dsh"],
+        job = subprocess.run(["bash", str(ROOT / "scripts/run-a2-docker-daily.sh"), mode],
                              capture_output=True, text=True, env=self.env, timeout=15)
         self.assertEqual(job.returncode, expected, job.stdout + job.stderr)
         session = Path(self.index.read_text().strip())
         self.assertEqual(session.parent, self.archive)
         record = json.loads((session / "daily-result.json").read_text())
         self.assertEqual(record["status"], "incomplete")
-        self.assertEqual(record["mode"], "dsh")
+        self.assertEqual(record["mode"], mode)
         self.assertEqual(record["exitCode"], expected)
         self.assertEqual(record["runId"], (session / "run-id").read_text().strip())
         self.assertFalse((session / "notification.json").exists())
@@ -144,11 +144,26 @@ esac
         self.stub("docker", 'if [[ $1 == image ]]; then echo "sha256:' + "b"*64 + '"; else exit 72; fi')
         self.invoke(2)
 
+    def test_script_batch_uses_pinned_image_without_agent_or_host_bootstrap(self):
+        self.env["UCM_BATCH_MODE"] = "script"
+        self.assertEqual(self.invoke(125, "script")["phase"], "docker-start")
+        args = (self.root / "args").read_text().splitlines()
+        self.assertEqual(args[-1], "script")
+        self.assertIn("UCM_DAILY_FIXED_IMAGE=1", args)
+        self.assertIn(str(self.staged) + ":/opt/ucm-daily-input:ro", args)
+        self.assertFalse(any(arg.startswith(("UCM_DSH_", "HARNESS_TOOLS_ROOT=")) for arg in args))
+        self.assertFalse((self.root / ".dsh-tools").exists())
+
+    def test_script_batch_refuses_floating_image(self):
+        self.env.update(UCM_BATCH_MODE="script", UCM_DAILY_IMAGE="engine:latest")
+        self.invoke(2, "script")
+        self.assertFalse((self.root / "args").exists())
+
     def test_no_script_fallback_in_batch(self):
         run = subprocess.run(["bash", str(ROOT / "scripts/run-a2-docker-daily.sh"), "script"],
                              env=self.env, capture_output=True, timeout=15)
         self.assertEqual(run.returncode, 2)
-        self.assertIn(b"require DSH", run.stderr)
+        self.assertIn(b"batch mode mismatch", run.stderr)
         self.assertFalse((self.root / "args").exists())
 
     def test_engine_cleanup_checks_exact_run_id_even_without_gnu_grep(self):

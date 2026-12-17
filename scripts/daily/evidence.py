@@ -1,4 +1,4 @@
-"""Cross-check successful DSH runs against the controller's durable evidence."""
+"""Cross-check successful workflow runs against the controller's durable evidence."""
 import json
 import platform
 from pathlib import Path
@@ -24,16 +24,24 @@ def document(path):
     return obj
 
 
-def verify_decisions(run, workflow=None):
+def valid_session_name(name, mode):
+    prefix = {"dsh": "daily-dsh", "script": "daily"}.get(mode)
+    return prefix is not None and bool(re.fullmatch(prefix + r"\.[A-Za-z0-9]{8}", name))
+
+
+def verify_decisions(run, workflow=None, *, mode="dsh"):
+    """Validate shared evidence, then the selected controller's own action format."""
+    if mode not in ("dsh", "script"):
+        raise ValueError("Unknown workflow mode")
     expected = workflow or json.loads((Path(__file__).resolve().parents[2] / "workflows/daily-wheel.json").read_text())
     steps = [s["id"] for s in expected]
     manifest = document(run / "manifest.json")
     result = document(run / "result.json")
-    if (manifest["mode"] != "dsh" or manifest["runId"] != run.name or result["runId"] != run.name
+    if (manifest["mode"] != mode or manifest["runId"] != run.name or result["runId"] != run.name
             or result["status"] != "passed" or result["exitCode"] != 0 or result["violations"]
             or result["interrupted"] or result["orchestratorError"] or result["cleanup"]["status"] != "clean"
             or set(result["steps"]) != set(steps)):
-        raise ValueError("Inconsistent DSH result")
+        raise ValueError(f"Inconsistent {mode} result")
     if not isinstance(manifest["workflow"], list) or len(manifest["workflow"]) != len(steps):
         raise ValueError("Unexpected workflow length")
     for spec, entry in zip(expected, manifest["workflow"], strict=True):
@@ -45,6 +53,14 @@ def verify_decisions(run, workflow=None):
             raise ValueError(f"Inconsistent task evidence for {step}")
 
     count = len(list(run.glob("decision-*.json")))
+    if mode == "script":
+        # The deterministic controller writes JSON actions only. It cannot tail logs or skip a step.
+        actions = [{"action": "run", "step": step} for step in steps] + [{"action": "finish"}]
+        if (manifest["config"].get("adapter") != "process" or count != len(actions)
+                or any(run.glob("decision-*.log"))
+                or any(document(run / f"decision-{i}.json") != action for i, action in enumerate(actions))):
+            raise ValueError("Invalid script workflow history")
+        return count
     if not len(steps) < count <= manifest["config"]["dsh"]["maxDecisions"]:
         raise ValueError("Missing or excessive DSH decisions")
     executed = []
@@ -63,6 +79,12 @@ def verify_decisions(run, workflow=None):
         elif action != "tail" or decision["step"] not in executed:
             raise ValueError("Out-of-order DSH decision")
     return count
+
+
+def workflow_evidence(run, workflow, mode):
+    """Keep the original DSH counter for consumers of historical runs."""
+    count = verify_decisions(run, workflow, mode=mode)
+    return {"decisionCount" if mode == "dsh" else "actionCount": count}
 
 
 def decision_failure(session, run, reason):

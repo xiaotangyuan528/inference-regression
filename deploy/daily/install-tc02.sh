@@ -48,7 +48,7 @@ if [[ ! -e $site ]]; then
   export UCM_DAILY_TOOLS_DIR="$kit/tools"
   printf '本地镜像 %s\n' "${values[1]}"
   if [[ $action == check ]]; then
-    echo 'HOST_INPUTS=ready 仅完成安装前检查。尚未配置 DSH、通知和固定镜像，未安装服务。'
+    echo 'HOST_INPUTS=ready 仅完成安装前检查。尚未配置通知和固定镜像，未安装服务。'
     exit 0
   fi
   rm -rf -- "$tmp"

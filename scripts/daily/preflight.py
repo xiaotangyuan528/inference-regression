@@ -180,6 +180,9 @@ def hardware(row, archive):
     try:
         info = subprocess.check_output(["npu-smi", "info"], text=True, timeout=30, stderr=subprocess.DEVNULL)
         free = cards(info, ids, row["min_free_hbm_mb"])
+        expected = row.get("card_model")
+        if expected and any(model != expected for model in card_models(info, ids).values()):
+            issues.append(f"分配卡型号与 {expected} 不一致，请检查 {site} 的 {keys}.card_model 和 {keys}.devices")
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
         reason = str(exc) if isinstance(exc, ValueError) else "无法执行 npu-smi info"
         issues.append(f"{reason}。检查卡是否空闲、驱动是否正常及 {site} 的 "

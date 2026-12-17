@@ -221,8 +221,22 @@ class CaseSuites(unittest.TestCase):
             tc02_site.verify(self.config)
             self.add()
             self.enable("TC-02", "TC-06")
-            with self.assertRaises(ValueError):
-                tc02_site.verify(self.config)
+            tc02_site.verify(self.config)
+            self.assertIn("TC-02, TC-06", output.getvalue())
+
+    def test_mode_is_global_validated_and_in_the_deployment_fingerprint(self):
+        default = self.load()
+        self.assertEqual(default["mode"], "dsh")
+        script = self.load(mode="script")
+        self.assertEqual(script["cases"], default["cases"])
+        self.assertNotEqual(plans.configuration_digest(script, b""), plans.configuration_digest(default, b""))
+        for value in ("auto", "SCRIPT", None, False, [], "script "):
+            with self.assertRaisesRegex(ValueError, "mode"):
+                self.load(mode=value)
+        self.assertEqual(self.load(resources={"card_model": "another-card"})["defaults"]["card_model"], "another-card")
+        self.assertEqual(self.load(build_poll_seconds=45)["build_poll_seconds"], 45)
+        with self.assertRaisesRegex(ValueError, "build_poll_seconds"):
+            self.load(build_poll_seconds=0)
 
     def test_unsafe_and_duplicate_yaml_cannot_silently_reconfigure(self):
         for text in ("version: 2\nversion: 2\n", "inv: !!python/object/apply:print ['unexpected']",

@@ -2,7 +2,7 @@
 """Standalone, standard-library bootstrap for the immutable TC-02 A2 deployment kit.
 
 Run this file on the host, not inside the inference container. The kit owns
-image preparation, credential prompts, systemd installation and DSH preflight.
+image preparation, credential prompts, systemd installation and site preflight.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -21,13 +21,13 @@ import time
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
-TAG = "tc02-a2-20261217.3"
+TAG = "tc02-a2-20261217.4"
 # The release builder pins the standalone copy after it has the final Git bundle and tar digest.
-COMMIT = "ed63b0678893167498275790e04b056858b6bc78"
+COMMIT = ""
 ARCHIVE = "tc02-a2.tar"
 URL = f"https://github.com/xiaotangyuan528/inference-regression/releases/download/{TAG}/{ARCHIVE}"
-SIZE = 236472320
-SHA256 = "09222bd28609894fe4e1d32b82a6819ddf0b146b73eadb3db283cae8086b7d3f"
+SIZE = 0
+SHA256 = ""
 PARSER_SHA256 = "a39839e08cdc76f859303c6eed20e83b44c83cf5b81e7b6cef71d91abf31a416"
 CHUNK = 4 * 1024 * 1024
 ROOT = Path("/opt/inference-regression")
@@ -209,12 +209,13 @@ def prepare(command, **inputs):
     if checking:
         log("仅检查当前环境，不安装、不启用服务、不启动推理。")
     else:
-        log("先检查主机输入，再准备固定 Docker 镜像和 DSH 配置。密钥只在本机输入。")
+        log("先检查主机输入，再准备固定 Docker 镜像和站点配置。密钥只在本机输入。")
     if not (SITE / "nightly.json").exists():
         log("默认在 /data/models 下检查 MiniMax-M2.7 FP8。其他目录可通过 --model 指定。")
     env = os.environ.copy()
     for key in ("BASH_ENV", "ENV", "PYTHONPATH", "PYTHONHOME", "GITHUB_TOKEN", "GH_TOKEN",
-                "UCM_BUILD_TOKEN_FILE", "UCM_DSH_API_KEY", "UCM_XIAOLUBAN_TOKEN", "UCM_INSTALL_WORK_ROOT"):
+                "UCM_BUILD_TOKEN_FILE", "UCM_DSH_API_KEY", "UCM_XIAOLUBAN_TOKEN", "UCM_INSTALL_WORK_ROOT",
+                "UCM_DSH_MODEL", "UCM_DSH_UPSTREAM", "UCM_INSTALL_MODE", "UCM_DAILY_DRILL"):
         env.pop(key, None)
     env.update(UCM_AUTO_BUILD="0", UCM_RC_PUBLISH="0", **inputs)
     rc = subprocess.run(["bash", *command], env=env).returncode
@@ -231,11 +232,12 @@ def prepare(command, **inputs):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="首次部署 TC-02 固定 Docker 环境并预检 DSH 配置")
+    parser = argparse.ArgumentParser(description="首次部署 TC-02 固定 Docker 环境并预检站点配置")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--download-only", action="store_true", help="仅取包和校验，生成可转移目录")
     mode.add_argument("--verify-only", action="store_true", help="仅校验本地部署包，不联网")
     mode.add_argument("--check", action="store_true", help="仅检查首次安装输入或已有站点，不安装或启用服务")
+    parser.add_argument("--mode", choices=("script", "dsh"), help="首次安装的编排模式，A2 默认 script")
     parser.add_argument("--work-root", help="首次部署的工作目录，默认 /data/zsx，报告写入其下的 reports/ucm-daily")
     parser.add_argument("--model", help="首次部署时指定 MiniMax-M2.7 FP8 完整目录，默认在 /data/models 下查找")
     parser.add_argument("--image", help="首次部署时指定本机 vLLM-Ascend 基础镜像名称或 ID")
@@ -246,13 +248,13 @@ def main(argv=None):
     if args.verify_only and source is None:
         raise ValueError("未找到本地包，请将 tc02-a2.tar 与脚本放在一起或指定 --archive")
     deploying = not (args.download_only or args.verify_only)
-    custom = any(value is not None for value in (args.model, args.image, args.work_root))
+    custom = any(value is not None for value in (args.mode, args.model, args.image, args.work_root))
     if not deploying and custom:
-        raise ValueError("--model、--image 和 --work-root 仅用于安装或 --check")
+        raise ValueError("--mode、--model、--image 和 --work-root 仅用于安装或 --check")
     if deploying:
         check_host(check_only=args.check)
         if custom and (SITE / "nightly.json").exists():
-            raise ValueError(f'已有站点请修改 {SITE}/nightly.json 的 models["MiniMax-M2.7"] 或 images.minimax，'
+            raise ValueError(f'已有站点请修改 {SITE}/nightly.json 的 mode、models["MiniMax-M2.7"] 或 images.minimax，'
                              f'工作目录请修改 {SITE}/daily.env 的 UCM_DOCKER_WORK_ROOT 和 UCM_DAILY_ARCHIVE。'
                              '再运行 python3 install.py --check')
         if args.work_root is not None and ("'" in args.work_root or not Path(args.work_root).is_absolute()):
@@ -283,7 +285,7 @@ def main(argv=None):
             if args.check:
                 command.append("check")
             options = {k: v for k, v in (("UCM_MODEL", args.model), ("ENGINE_IMAGE", args.image),
-                                         ("UCM_INSTALL_WORK_ROOT", args.work_root))
+                                         ("UCM_INSTALL_WORK_ROOT", args.work_root), ("UCM_INSTALL_MODE", args.mode))
                        if v is not None}
             return prepare(command, **options)
     return 0

@@ -163,6 +163,7 @@ class Nightly(unittest.TestCase):
             tc02_site.init_tc02(path, image, str(self.root))
             probe.assert_called_once()
         site = json.loads(path.read_text())
+        self.assertEqual(site["mode"], "script")
         self.assertNotIn("cases", site)
         self.assertNotIn("enabled_cases", site)
         config = nightly.plans.load(path)
@@ -188,25 +189,32 @@ class Nightly(unittest.TestCase):
         self.assertIn("UCM_DSH_API_KEY", summary["error"])
 
     @staticmethod
-    def decisions(folder, workflow=None):
+    def decisions(folder, workflow=None, *, mode="dsh"):
         workflow = workflow or json.loads((ROOT / "workflows/daily-wheel.json").read_text())
-        nightly.save(folder / "manifest.json", dict(mode="dsh", runId=folder.name,
-                     config={"dsh": {"maxDecisions": 16}}, workflow=workflow))
+        nightly.save(folder / "manifest.json", dict(mode=mode, runId=folder.name,
+                     config={"adapter": "process", "dsh": {"maxDecisions": 16}}, workflow=workflow))
         steps = {}
         for i, spec in enumerate(workflow):
             name = spec["id"]
             steps[name] = dict(state="succeeded", exitCode=0)
             nightly.save(folder / (name + ".json"), steps[name])
             nightly.save(folder / f"decision-{i}.json", dict(action="run", step=name))
-        nightly.save(folder / f"decision-{len(workflow)}.json", dict(action="tail", step="readback"))
-        nightly.save(folder / f"decision-{len(workflow)+1}.json", dict(action="finish"))
-        for path in folder.glob("decision-*.json"):
-            path.with_suffix(".log").write_bytes(path.read_bytes())
+        if mode == "dsh":
+            nightly.save(folder / f"decision-{len(workflow)}.json", dict(action="tail", step="readback"))
+            nightly.save(folder / f"decision-{len(workflow)+1}.json", dict(action="finish"))
+            for path in folder.glob("decision-*.json"):
+                path.with_suffix(".log").write_bytes(path.read_bytes())
+        else:
+            nightly.save(folder / f"decision-{len(workflow)}.json", dict(action="finish"))
         nightly.save(folder / "result.json", dict(runId=folder.name, steps=steps, cleanup={"status": "clean"},
                      interrupted=False, violations=[], orchestratorError=None, exitCode=0, status="passed"))
 
     def fake(self, cmd, env):
-        self.assertEqual(cmd[-1], "dsh")
+        mode = getattr(self, "expected_mode", "dsh")
+        self.assertEqual(cmd[-1], mode)
+        self.assertEqual(env["UCM_BATCH_MODE"], mode)
+        if mode == "script":
+            self.assertFalse(any(key.startswith("UCM_DSH_") for key in env))
         name = env["UCM_DAILY_CASE"]
         case = nightly.plans.read(Path(env["UCM_CASE_PLAN"]))
         self.assertEqual(case["id"], name)
@@ -215,13 +223,13 @@ class Nightly(unittest.TestCase):
         self.assertNotIn("UCM_BUILD_TOKEN_FILE", env)
         self.assertNotIn("UCM_RC_TOKEN_FILE", env)
         run = "a" * 35 + name[-1]
-        session = self.root / ("daily-dsh.0000000" + name[-1])
+        session = self.root / (("daily-dsh." if mode == "dsh" else "daily.") + "0000000" + name[-1])
         (session / run / "output").mkdir(parents=True)
-        self.decisions(session / run, case["workflow"])
+        self.decisions(session / run, case["workflow"], mode=mode)
         Path(env["UCM_SESSION_INDEX"]).write_text(str(session))
         (session / "run-id").write_text(run)
         (session / "exit-code").write_text("0")
-        (session / "mode").write_text("dsh")
+        (session / "mode").write_text(mode)
         (session / "image-id.txt").write_text(env["UCM_DAILY_IMAGE"])
         (session / "physical-npus.txt").write_text(env["UCM_TEST_NPU"])
         (session / "framework-commit.txt").write_text("d"*40)
@@ -244,7 +252,7 @@ class Nightly(unittest.TestCase):
                                        variant=env["UCM_DAILY_MODEL_VARIANT"], profile=case)
         profile["model_path"] = "/models/daily"
         nightly.save(session / "case.json", profile)
-        nightly.save(session / "daily-result.json", dict(runId=run, mode="dsh", exitCode=0,
+        nightly.save(session / "daily-result.json", dict(runId=run, mode=mode, exitCode=0,
                                                          status="passed", phase="passed"))
         return Mock(returncode=0)
 
@@ -260,6 +268,64 @@ class Nightly(unittest.TestCase):
         text = (self.folder / "summary.json").read_text()
         self.assertNotIn("private-key", text)
         return rc, json.loads(text)
+
+    def script_mode(self):
+        self.expected_mode = "script"
+        self.env = {k: v for k, v in self.env.items() if not k.startswith("UCM_DSH_")}
+        nightly.save(self.path, dict(nightly.document(self.path), mode="script"))
+
+    def test_script_all_cases_skip_gateway_and_never_publish(self):
+        self.script_mode()
+        self.env.update(UCM_DSH_API_KEY="private-key", UCM_DSH_UPSTREAM="bad", UCM_RC_PUBLISH="1")
+        with patch.object(promotion, "evaluate", side_effect=AssertionError("no RC")):
+            code, report = self.simulate()
+        self.assertEqual((code, report["mode"], report["status"]), (0, "script", "passed"))
+        self.assertEqual(report["rc"]["status"], "not-applicable")
+        self.assertTrue(all(item["actionCount"] == 7 and "decisionCount" not in item
+                            for item in report["cases"].values()))
+        self.assertEqual(promotion.evaluate(self.folder, dict(report, phase="rc-gate"), self.env)["status"], "blocked")
+
+    def test_script_verifies_business_and_controller_evidence_independently(self):
+        self.script_mode()
+        report, seen = self.acceptance_fixture()
+        row = report["cases"]["TC-02"]
+        run = Path(row["session"]) / row["runId"]
+        for folder in (self.folder, self.root / "batch.drill"):
+            (folder / "mode").unlink()  # notification receipts never depend on the controller
+        with patch.object(acceptance, "journal_matches", return_value=True):
+            self.assertEqual(acceptance.check(self.root, self.path, seen)["status"], "passed")
+            for path, invalid in ((run / "decision-0.json", {"action": "finish"}),
+                                  (run / "output/write/test-report.json", {}),
+                                  (run / "manifest.json", dict(nightly.document(run / "manifest.json"), mode="dsh"))):
+                original = path.read_bytes()
+                nightly.save(path, invalid)
+                self.assertEqual(acceptance.check(self.root, self.path, seen)["status"], "incomplete")
+                path.write_bytes(original)
+            nightly.save(self.path, dict(nightly.document(self.path), mode="dsh"))
+            self.assertEqual(acceptance.check(self.root, self.path, seen)["status"], "incomplete")
+
+    def test_script_drill_stops_before_any_side_effect(self):
+        self.script_mode()
+        with (patch.object(delivery, "resolve") as lookup, patch.object(preflight, "inspect") as inspect,
+              patch.object(nightly.subprocess, "run") as cli):
+            self.assertEqual(nightly.batch(self.path, self.folder, dict(self.env, UCM_DAILY_DRILL="1")), 2)
+            report = nightly.document(self.folder / "summary.json")
+            self.assertEqual((report["mode"], report["drill"], report["phase"]), ("script", "preflight", "configuration"))
+            lookup.assert_not_called()
+            inspect.assert_not_called()
+            cli.assert_not_called()
+
+    def test_script_check_probes_only_the_enabled_notifier(self):
+        self.script_mode()
+        self.enable(["TC-02"])
+        self.env.update(UCM_NOTIFY_WHEN="always", UCM_XIAOLUBAN_RECEIVER="user", UCM_XIAOLUBAN_TOKEN="token")
+        with (patch.object(delivery, "resolve", return_value=self.plan),
+              patch.object(preflight, "inspect", return_value=self.resources),
+              patch.object(nightly.host_paths, "getproxies", return_value={}),
+              patch.object(nightly.host_paths, "connect") as probe):
+            self.assertEqual(nightly.batch(self.path, self.folder, self.env, True, probe_connections=True), 0)
+            probe.assert_called_once_with(nightly.host_paths.XIAOLUBAN, None)
+        self.assertEqual(nightly.document(self.folder / "summary.json")["executionMode"], "script")
 
     def test_preflight_only(self):
         for field in ("UCM_BUILD_TOKEN_FILE", "UCM_RC_TOKEN_FILE"):
@@ -574,7 +640,7 @@ class Nightly(unittest.TestCase):
             nightly.save(batch / "notification.json", dict(state="confirmed"))
             nightly.save(batch / "summary.json", data)
             (batch / "run-id").write_text(batch.name)
-            (batch / "mode").write_text("dsh")
+            (batch / "mode").write_text(data["mode"])
             (batch / "exit-code").write_text(str(data["exitCode"]))
         return report, [self.folder.name, earlier.name]
 
@@ -622,8 +688,7 @@ class Nightly(unittest.TestCase):
 
     def test_drill_is_fresh_and_cannot_claim_success_for_the_scheduled_run(self):
         self.enable(["TC-02"])
-        self.env.update(INVOCATION_ID="c"*32, UCM_NOTIFY_WHEN="always")
-        self.env.pop("UCM_DSH_API_KEY")
+        self.env.update(INVOCATION_ID="c"*32, UCM_NOTIFY_WHEN="always", UCM_DAILY_DRILL="1")
         before = time.time()
         with (patch.object(delivery, "resolve", side_effect=AssertionError("no selection")),
               patch.object(nightly.subprocess, "run", side_effect=AssertionError("no container"))):
@@ -888,12 +953,13 @@ class Nightly(unittest.TestCase):
             with self.subTest(state=state):
                 name = "TC-01" if expected == 2 else "TC-02"
                 index = self.folder / name
-                session = self.root / ("daily-dsh." + name)
+                session = self.root / ("daily-dsh.0000000" + name[-1])
                 session.mkdir()
                 index.write_text(str(session))
                 run = "b"*36
                 (session / "run-id").write_text(run)
                 (session / "exit-code").write_text("1")
+                (session / "mode").write_text("dsh")
                 nightly.save(session / "daily-result.json", dict(runId=run, mode="dsh", exitCode=1,
                                                                 status=state, phase="install"))
                 with patch.object(preflight, "inspect", return_value=self.resources), patch.object(

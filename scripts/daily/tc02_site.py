@@ -18,12 +18,31 @@ import preflight
 TEMPLATE = Path(__file__).resolve().parents[2] / "deploy/daily/daily.env.example"
 
 
-def validate_site(env):
-    issues = nightly.environment_issues(env)
+def site_template():
+    site = plans.read(plans.ROOT / "examples/nightly.json")
+    if "UCM_INSTALL_MODE" in os.environ:
+        site["mode"] = os.environ["UCM_INSTALL_MODE"]
+    return site
+
+
+def bootstrap_case(site):
+    """The interactive first install receives one model path and one local image."""
+    cfg = plans.site_config(site)
+    selected = nightly.matrix.enabled_cases(cfg)
+    if len(selected) != 1:
+        raise ValueError("首次单镜像安装要求套件仅启用一组。多组部署请在 nightly.json 分别配置 images 和 models")
+    name, = selected
+    if name in cfg["errors"]:
+        raise ValueError(f"{name} 用例配置无效，{cfg['errors'][name]}")
+    return name, cfg, cfg["cases"][name]
+
+
+def validate_site(env, mode="dsh"):
+    issues = nightly.environment_issues(env, mode=mode)
     if env.get("UCM_NOTIFY_WHEN") != "always":
         issues.append(f"A2 验收需要在 {ENV_FILE} 设置 UCM_NOTIFY_WHEN=always")
     if env.get("UCM_RC_PUBLISH", "0") != "0":
-        issues.append(f"TC-02 单组验收需要在 {ENV_FILE} 设置 UCM_RC_PUBLISH=0")
+        issues.append(f"部署验收需要在 {ENV_FILE} 设置 UCM_RC_PUBLISH=0")
     if issues:
         raise Problems(issues)
 
@@ -58,8 +77,7 @@ def output_defaults():
 
 def inputs(path):
     """Check a fresh site's host inputs in a temporary checkout before installing any files."""
-    cfg = plans.site_config({"version": 2, "environment": "a2"})
-    case = cfg["cases"]["TC-02"]
+    name, cfg, case = bootstrap_case(site_template())
     model = os.getenv("UCM_MODEL") or str(default_model(Path(case["model"])))
     alias = case["image"]
     prepared = os.getenv("UCM_DAILY_IMAGE")
@@ -79,12 +97,13 @@ def inputs(path):
         issues.extend(exc.issues)
         issues.append("首次部署可用 --work-root 指定工作目录，报告将写入该目录下的 reports/ucm-daily")
     try:
-        info = preflight.inspect(row, "TC-02", {}, Path(defaults["UCM_DAILY_ARCHIVE"]), catalog)
+        info = preflight.inspect(row, name, {"UCM_DAILY_MC_SHA": cfg["mooncake_sha"]},
+                                 Path(defaults["UCM_DAILY_ARCHIVE"]), catalog)
     except Problems as exc:
         issues.extend(exc.issues)
     if issues:
         raise Problems(issues)
-    print(f"TC-02 主机输入检查通过，模型 {model}，权重 {info['weightBytes'] / 2**30:.2f} GiB，"
+    print(f"{name} 主机输入检查通过，编排 {cfg['mode']}，模型 {model}，权重 {info['weightBytes'] / 2**30:.2f} GiB，"
           f"物理卡 {row['devices']}，端口 {row['port']}，报告目录 {defaults['UCM_DAILY_ARCHIVE']}", file=sys.stderr)
     # The installer reads these two lines as data, never as a shell program.
     print(model)
@@ -95,20 +114,22 @@ def configure(target):
     if (target.is_symlink() or not target.is_file() or target.stat().st_uid != os.geteuid()
             or stat.S_IMODE(target.stat().st_mode) != 0o600):
         raise ValueError("请检查 daily.env 的文件类型、属主和权限")
+    mode = plans.execution_mode(plans.load(target.with_name("nightly.json")))
+    print(f"本站编排模式 {mode}。切换请修改 {target.with_name('nightly.json')} 的 mode。")
     raw = TEMPLATE.read_bytes()
     if target.read_bytes() != raw:
         print("保留已有 daily.env。仅检查配置，不输出凭据。")
         return
     if not sys.stdin.isatty():
         raise ValueError("请在本机终端首次配置 daily.env")
-    values = {
-        "UCM_DSH_UPSTREAM": input("DSH 网关地址，含 /v1/messages  ").strip(),
-        "UCM_DSH_MODEL": input("DSH 模型名  ").strip(),
-        "UCM_DSH_API_KEY": getpass.getpass("DSH API Key  ").strip(),
-        "UCM_XIAOLUBAN_RECEIVER": input("小鲁班接收人工号  ").strip(),
-        "UCM_XIAOLUBAN_TOKEN": getpass.getpass("小鲁班发送 Token  ").strip(),
-        "UCM_NOTIFY_WHEN": "always",
-    }
+    values = {}
+    if mode == "dsh":
+        values["UCM_DSH_UPSTREAM"] = input("DSH 网关地址，含 /v1/messages  ").strip()
+        values["UCM_DSH_MODEL"] = input("DSH 模型名  ").strip()
+        values["UCM_DSH_API_KEY"] = getpass.getpass("DSH API Key  ").strip()
+    values["UCM_XIAOLUBAN_RECEIVER"] = input("小鲁班接收人工号  ").strip()
+    values["UCM_XIAOLUBAN_TOKEN"] = getpass.getpass("小鲁班发送 Token  ").strip()
+    values["UCM_NOTIFY_WHEN"] = "always"
     ca = input("可信 CA 文件绝对路径，使用系统证书直接回车  ").strip()
     if ca:
         values["UCM_CA_BUNDLE"] = ca
@@ -116,7 +137,7 @@ def configure(target):
         values.update(output_defaults())
     if any(not v.isprintable() or "'" in v for v in values.values()):
         raise ValueError("请在 daily.env 手动配置含特殊字符的值")
-    validate_site(values)
+    validate_site(values, mode)
     # systemd EnvironmentFile treats single-quoted values literally.
     lines = [line for line in raw.decode("utf-8").splitlines() if line.partition("=")[0] not in values]
     lines += [f"{k}='{v}'" for k, v in values.items()]
@@ -133,19 +154,21 @@ def configure(target):
 
 
 def init_tc02(target, image, model):
-    """Bind the first deployment to a tested image and local FP8 weights, without changing an existing one."""
+    """Bind the first deployment to the enabled case without changing an existing site."""
     if target.exists():
         raise ValueError(f"Existing {target} left untouched. Review enabled_cases and image pins.")
     if not Path(model).is_absolute():
         raise ValueError("Use an absolute host model path")
-    case = plans.definition("TC-02")
-    site = {"version": 2, "environment": "a2", "images": {case["image"]: image},
-            "models": {case["model"]: model}}
+    site = site_template()
+    name, _, original = bootstrap_case(site)
+    site["images"][original["image"]] = image
+    site["models"][original["profile"]["model"]] = model
     cfg = plans.site_config(site)
-    row = cfg["cases"]["TC-02"]
-    preflight.resolve("TC-02", model, cfg["defaults"]["devices"], variant=row["variant"], profile=row["profile"])
+    row = cfg["cases"][name]
+    preflight.resolve(name, model, row.get("devices", cfg["defaults"]["devices"]),
+                      variant=row["variant"], profile=row["profile"])
     preflight.check_weights(model)
-    images.prepare_case(cfg, "TC-02", images.Catalog())
+    images.prepare_case(cfg, name, images.Catalog())
     with target.open("x", encoding="utf-8") as stream:
         json.dump(site, stream, indent=2)
         stream.write("\n")
@@ -156,23 +179,23 @@ def verify(path, action="manual"):
         cfg = plans.load(path)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise ValueError(f"请检查 {path}，{exc}") from None
-    if cfg.get("enabled_cases") != ["TC-02"]:
-        raise ValueError(f"本次验收需仅启用 TC-02。请核对 {path} 的 suites、test_root 及套件 suite.yaml 的 enabled_cases")
-    if "TC-02" in cfg.get("errors", {}):
-        raise ValueError(f"请检查 {path}，{cfg['errors']['TC-02']}")
-    if cfg["cases"].get("TC-02", {}).get("variant") != "fp8":
-        raise ValueError(f"请核对 {path} 选中的 TC-02 及 case.yaml 的 variant，需要 fp8")
+    selected = nightly.matrix.enabled_cases(cfg)
+    mode = plans.execution_mode(cfg)
+    print(f"已启用 {', '.join(selected)}，编排模式 {mode}，配置来自 {path} 的 mode。")
     if action == "check":
         # Let nightly --check collect ordinary environment and resource problems together.
         if os.getenv("UCM_NOTIFY_WHEN") != "always" or os.getenv("UCM_RC_PUBLISH", "0") != "0":
-            validate_site(os.environ)
+            validate_site(os.environ, mode)
         return
-    try:
-        nightly.expand_case(cfg, "TC-02")
-    except (ValueError, KeyError, TypeError) as exc:
-        raise ValueError(f"请检查 {path}，{exc}") from None
-    validate_site(os.environ)
-    print("TC-02 配置齐全。模型和通知服务的可用性以实际任务为准。")
+    for name in selected:
+        try:
+            if name in cfg.get("errors", {}):
+                raise ValueError(cfg["errors"][name])
+            nightly.expand_case(cfg, name)
+        except (ValueError, KeyError, TypeError) as exc:
+            raise ValueError(f"请检查 {path} 的 {name}，{exc}") from None
+    validate_site(os.environ, mode)
+    print("站点配置齐全。模型和通知服务的可用性以实际任务为准。")
 
 
 if __name__ == "__main__":

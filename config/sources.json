@@ -1,0 +1,20 @@
+{
+  "upstream": {
+    "repository": "ModelEngine-Group/unified-cache-management",
+    "branch": "develop"
+  },
+  "owner": "xiaotangyuan528",
+  "initial_version": "0.1.0rc1",
+  "wheel": {
+    "repository": "unified-cache-management",
+    "branch": "codex/kvclient-pinned",
+    "workflow": "kvclient-ascend-candidate",
+    "tag_prefix": "kvclient-ascend"
+  },
+  "mooncake": {
+    "repository": "Mooncake",
+    "branch": "codex/kvclient-plugin",
+    "workflow": "kvclient-plugin",
+    "tag_prefix": "kvclient-mooncake"
+  }
+}

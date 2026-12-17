@@ -27,6 +27,7 @@ class Notifications(unittest.TestCase):
         (self.folder / "summary.json").write_text(json.dumps(self.report))
 
     def test_batch_summary_and_business_receipt(self):
+        (self.folder / "mode").unlink()
         for reply in (b'{"success":true}', b'{"success":false}', b"ok"):
             with self.subTest(reply=reply), patch("urllib.request.build_opener") as opener, patch.dict(
                     os.environ, UCM_XIAOLUBAN_TOKEN="fixture-token", UCM_XIAOLUBAN_RECEIVER="fixture"), patch.object(
@@ -43,6 +44,7 @@ class Notifications(unittest.TestCase):
                 body = json.loads(request.data)
                 self.assertIn("TC-03 incomplete", body["content"])
                 self.assertIn("fixture-run", body["content"])
+                self.assertNotIn("DSH", body["content"])
                 self.assertNotIn("fixture-token", body["content"])
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "The receipt uses flock")

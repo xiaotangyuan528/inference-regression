@@ -1,0 +1,56 @@
+"""Audit a completed case against the frozen plan, independent of notification and release policy."""
+from pathlib import Path
+import re
+
+from matrix import plans
+import releases
+from criteria import phases, valid_report
+from evidence import document, valid_session_name, workflow_evidence
+
+
+def verify_run(run, name, profile, mode):
+    history = workflow_evidence(run, profile["workflow"], mode)
+    for phase in phases(profile):
+        if not valid_report(document(run / "output" / phase / "test-report.json"), name, phase, profile):
+            raise ValueError(f"Invalid {phase} assertions")
+    return history
+
+
+def verify_case(folder, name, row, candidate, *, kind, mode):
+    """Re-read the trusted host's session index, assertions and actual package before approval."""
+    if (row["status"] != "passed" or row["phase"] != "passed"
+            or row["exitCode"] != 0 or row["processExit"] != 0):
+        raise ValueError("Case did not pass")
+    session = Path(row["session"])
+    index = folder / name
+    identifier = row["runId"]
+    if (session.parent != folder.parent or session.is_symlink() or index.is_symlink()
+            or not valid_session_name(session.name, mode)
+            or index.read_text().strip() != str(session)
+            or not re.fullmatch("[0-9a-f-]{36}", identifier)
+            or (session / "run-id").read_text().strip() != identifier
+            or (session / "mode").read_text().strip() != mode
+            or (session / "exit-code").read_text().strip() != "0"):
+        raise ValueError(f"Invalid {mode} session index")
+    detail = document(session / "daily-result.json")
+    profile = document(session / "case.json")
+    expected = document(folder / "plans" / name / "case.json")
+    if (expected["id"] != name or plans.digest(expected) != row.get("planSha256")
+            or plans.ARTIFACT[expected["connector"]] != kind):
+        raise ValueError("Untrusted case definition")
+    image = row["resources"]["image"]
+    if (detail["runId"] != identifier or detail["mode"] != mode or detail["exitCode"] != 0
+            or detail["status"] != "passed" or detail["phase"] != "passed"
+            or profile["id"] != name or profile["connector"] != expected["connector"]
+            or any(profile.get(key) != expected.get(key)
+                   for key in ("engine", "model", "layerwise", "transfer_mode", "workflow", "acceptance",
+                               "prompt", "verifier_sha256", "suite"))
+            or not re.fullmatch("sha256:[0-9a-f]{64}", image)
+            or (session / "image-id.txt").read_text().strip() != image):
+        raise ValueError("Case or pinned image mismatch")
+    run = session / identifier
+    history = verify_run(run, name, expected, mode)
+    if any(row.get(key) != value for key, value in history.items()):
+        raise ValueError("Changed workflow history")
+    releases.verify_local(kind, candidate, run / "output")
+    return identifier

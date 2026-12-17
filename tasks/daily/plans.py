@@ -96,7 +96,10 @@ def beneath(root, *parts):
 
 def rules():
     policy = read(POLICY)
-    keys(policy, {"scope", "wheel_required", "weekday"}, "release policy")
+    keys(policy, {"scope", "wheel_required", "weekday", "eligible_modes"}, "release policy")
+    modes = names(policy["eligible_modes"], label="release modes")
+    for mode in modes:
+        execution_mode({"mode": mode})
     scope = names(policy["scope"], CASE_ID)
     required = names(policy["wheel_required"], CASE_ID)
     if (not set(required) <= set(scope) or type(policy["weekday"]) is not int
@@ -106,7 +109,7 @@ def rules():
 
 
 def workflow(steps):
-    """Only registered actions can enter the DSH graph. Handlers never come from YAML."""
+    """Only registered actions can enter a workflow. Handlers never come from YAML."""
     order = ["start", "health", "write", "restart", "health_after_restart", "readback", "verify"]
     if (not isinstance(steps, list) or steps != [s for s in order if s in steps]
             or not set(REQUIRED_STEPS) <= set(steps)):
@@ -230,7 +233,7 @@ def discover(root, suites, defaults=None):
         if not manifest.is_file():
             raise ValueError(f"缺少 {manifest}。核对 test_root、suites 和套件的 suite.yaml")
         data = read(manifest)
-        keys(data, {"enabled_cases", "defaults"}, "suite")
+        keys(data, {"mode", "enabled_cases", "defaults"}, "suite")
         if defaults is not None:
             defaults[suite] = data.get("defaults", {})
         selected = names(data["enabled_cases"], CASE_ID, "enabled_cases")
@@ -246,10 +249,18 @@ def discover(root, suites, defaults=None):
     return catalog, active
 
 
+def execution_mode(config):
+    """Use one strategy for the entire batch. Never infer it from a missing credential."""
+    mode = config.get("mode", "dsh")
+    if mode not in ("dsh", "script"):
+        raise ValueError("请检查每日配置的 mode，只允许 script 或 dsh")
+    return mode
+
+
 def site_config(overrides):
     """Bind machine resources separately from the suite. Never accept an action or command here."""
-    keys(overrides, {"version", "test_root", "suites", "environment", "build_wait_seconds",
-                     "mooncake_sha", "defaults", "resources", "model_root", "models", "images",
+    keys(overrides, {"version", "mode", "test_root", "suites", "environment", "build_wait_seconds",
+                     "mooncake_sha", "build_poll_seconds", "defaults", "resources", "model_root", "models", "images",
                      "mooncake"}, "nightly or site configuration")
     base = read(DEFAULT)
     cfg = {**base, **overrides}
@@ -261,7 +272,10 @@ def site_config(overrides):
     env = read(env_path)
     keys(env, {"model_root", "models", "mooncake", "resources", "images"}, "environment")
     resources = {**env["resources"], **cfg.get("resources", {})}
-    keys(resources, {"devices", "min_disk_gib", "min_free_hbm_mb", "shm_size"}, "resources")
+    keys(resources, {"devices", "min_disk_gib", "min_free_hbm_mb", "shm_size", "card_model"}, "resources")
+    if "card_model" in resources and (not isinstance(resources["card_model"], str)
+                                      or not NAME.fullmatch(resources["card_model"])):
+        raise ValueError("resources.card_model 需填写 npu-smi info 中的卡型号")
     timings = {**base["defaults"], **cfg.get("defaults", {})}
     keys(timings, TIMINGS, "daily defaults")
     path = Path(cfg["test_root"])
@@ -274,12 +288,16 @@ def site_config(overrides):
     models = {**env["models"], **cfg.get("models", {})}
     if type(cfg["build_wait_seconds"]) is not int or cfg["build_wait_seconds"] <= 0:
         raise ValueError("Expected a positive build wait in seconds")
+    if type(cfg["build_poll_seconds"]) is not int or not 1 <= cfg["build_poll_seconds"] <= 600:
+        raise ValueError("build_poll_seconds 需为 1 至 600 的整数")
     images = {**read(ROOT / "environments/images.yaml"), **env.get("images", {}), **cfg.get("images", {})}
     suite_defaults = {}
     catalog, active = discover(root, cfg["suites"], suite_defaults)
-    result = dict(version=2, environment=cfg["environment"], test_root=str(root), suites=cfg["suites"],
+    result = dict(version=2, mode=execution_mode(cfg), environment=cfg["environment"],
+                  test_root=str(root), suites=cfg["suites"],
                   defaults={**resources, **timings}, images=images, mooncake_sha=cfg["mooncake_sha"],
-                  build_wait_seconds=cfg["build_wait_seconds"], enabled_cases=active,
+                  build_wait_seconds=cfg["build_wait_seconds"], build_poll_seconds=cfg["build_poll_seconds"],
+                  enabled_cases=active,
                   cases={}, catalog=catalog, errors={})
     for name, suite in catalog.items():
         try:
@@ -311,13 +329,14 @@ def load(path=DEFAULT, raw=None):
     data = read(path, raw)
     if "version" not in data and "cases" in data:
         # Legacy sites keep their original selection, model paths and pins.
-        keys(data, {"enabled_cases", "cases", "images", "defaults", "mooncake_sha",
+        keys(data, {"mode", "enabled_cases", "cases", "images", "defaults", "mooncake_sha",
                     "build_wait_seconds"}, "legacy daily configuration")
         if not isinstance(data["cases"], dict) or not data["cases"]:
             raise ValueError("Unknown or empty case list")
         for row in data["cases"].values():
             if isinstance(row, dict) and "profile" in row:
                 raise ValueError("Profiles must come from the suite")
+        execution_mode(data)
         return data
     if data.get("version") != 2:
         raise ValueError("Expected a v2 site configuration or a legacy cases mapping")
@@ -329,12 +348,13 @@ def configuration_digest(cfg, raw, policy=None):
         return hashlib.sha256(raw).hexdigest()
     # Ignore unrelated disabled drafts, but include the exact selected scenario, data and rules.
     selected = cfg["enabled_cases"]
-    return digest(dict(environment=cfg["environment"], enabled_cases=selected, defaults=cfg["defaults"],
+    return digest(dict(mode=execution_mode(cfg), environment=cfg["environment"], enabled_cases=selected,
+                       defaults=cfg["defaults"],
                        cases={name: cfg["cases"].get(name) for name in selected},
                        images={row["image"]: cfg["images"].get(row["image"])
                                for name, row in cfg["cases"].items() if name in selected},
                        mooncake_sha=cfg["mooncake_sha"], build_wait_seconds=cfg["build_wait_seconds"],
-                       policy=policy or rules()))
+                       build_poll_seconds=cfg["build_poll_seconds"], policy=policy or rules()))
 
 
 def fingerprint(path):

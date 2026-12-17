@@ -2,3 +2,5 @@
 scope: [TC-01, TC-02, TC-03, TC-04, TC-05]
 wheel_required: [TC-01, TC-02, TC-05]
 weekday: 5
+# A local rollout cannot relax the release policy.
+eligible_modes: [dsh]

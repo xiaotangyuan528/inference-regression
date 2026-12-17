@@ -1,4 +1,4 @@
-"""Submit isolated DSH runs sequentially to the existing A2 Docker entry."""
+"""Submit isolated daily runs sequentially to the existing A2 Docker entry."""
 import json
 import os
 import re
@@ -44,7 +44,10 @@ def kinds(cfg):
     return {artifact(name, cfg["cases"][name]) for name in enabled_cases(cfg)}
 
 
-def submit(config, environ, runner=None):
+def submit(config, environ, runner=None, *, mode="dsh"):
+    plans.execution_mode({"mode": mode})
+    if mode == "script":
+        environ = {key: value for key, value in environ.items() if not key.startswith("UCM_DSH_")}
     if not config or not all(plans.CASE_ID.fullmatch(name) for name in config):
         raise ValueError("Expected a nonempty mapping of case IDs")
     moon = {name for name in config if artifact(name, config[name]) == "mooncake"}
@@ -80,7 +83,7 @@ def submit(config, environ, runner=None):
     results = {}
     for name, env in jobs:
         print(f"Running {name}", flush=True)
-        command = ["bash", str(ENTRY), "dsh"]
+        command = ["bash", str(ENTRY), mode]
         results[name] = runner(name, command, env) if runner else subprocess.run(command, env=env).returncode
     print(json.dumps(results))
     # Preserve the workflow status priority across all selected cases.

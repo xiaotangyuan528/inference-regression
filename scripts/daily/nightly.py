@@ -1,4 +1,4 @@
-"""Linux Docker batch controller. DSH controls every individual workflow."""
+"""Linux Docker batch controller. Each batch uses its configured workflow controller."""
 import argparse
 import hashlib
 from http.client import HTTPException
@@ -18,13 +18,15 @@ import images
 import matrix
 import promotion
 import releases
-from evidence import decision_failure, document, service_context, verify_decisions
+from evidence import decision_failure, document, service_context, valid_session_name, verify_decisions
+from case_evidence import verify_run
 import preflight
 import host_paths
 from case_config import resolve as resolve_case
-from criteria import phases, required_checks, valid_report
+from criteria import phases, required_checks
 import plans
 
+DRILL_REASON = "Daily preflight failure drill"
 ERRORS = (HTTPException, OverflowError, ValueError, TypeError, OSError, KeyError, IndexError, subprocess.SubprocessError)
 
 
@@ -53,7 +55,7 @@ def expand_case(cfg, name, *, diagnose=False):
     spec = cfg["cases"][name]
     if not isinstance(spec, dict):
         raise ValueError("Expected a case mapping")
-    row = {**cfg["defaults"], **spec}
+    row = {**cfg["defaults"], **spec, "mode": plans.execution_mode(cfg)}
     if cfg.get("version") != 2:
         row["profile"] = plans.definition(name)
     alias = row["image_alias"] = row["image"]
@@ -91,13 +93,14 @@ def blocked(phase, message):
     return dict(status="incomplete", phase=phase, error=message, exitCode=2)
 
 
-def collect(session, name, rc, lock, profile=None):
+def collect(session, name, rc, lock, profile=None, *, mode="dsh"):
     record = document(session / "daily-result.json")
     run = (session / "run-id").read_text().strip()
     if (not re.fullmatch("[a-f0-9-]{36}", run) or record["runId"] != run
-            or record["mode"] != "dsh" or record["exitCode"] != rc
+            or record["mode"] != mode or record["exitCode"] != rc
+            or (session / "mode").read_text().strip() != mode
             or int((session / "exit-code").read_text()) != rc):
-        raise ValueError("Invalid DSH session report")
+        raise ValueError(f"Invalid {mode} session report")
     if rc != 0 and (record["status"] not in {"failed", "incomplete", "workflow_error"}
                     or (record["status"] == "failed" and rc != 1)
                     or (record["status"] == "workflow_error" and rc != 3)):
@@ -112,10 +115,7 @@ def collect(session, name, rc, lock, profile=None):
                 or hashlib.sha256(manifest).hexdigest() != lock
                 or document(session / "case.json")["id"] != name):
             raise ValueError("Candidate or case does not match batch")
-        verified["decisionCount"] = verify_decisions(session / run, profile["workflow"])
-        for phase in phases(profile):
-            if not valid_report(document(output / phase / "test-report.json"), name, phase, profile):
-                raise ValueError(f"Invalid {phase} assertions")
+        verified = verify_run(session / run, name, profile, mode)
     return dict(runId=run, status=record["status"], phase=record["phase"], **verified,
                 report=str(session / "daily-result.json"))
 
@@ -155,7 +155,8 @@ def execute(name, row, cmd, env, folder, entry, check, catalog=None):
     index = folder / name
     env.pop("UCM_XIAOLUBAN_TOKEN", None)
     env.pop("UCM_XIAOLUBAN_RECEIVER", None)
-    env.update(UCM_SESSION_INDEX=str(index), UCM_NOTIFY_WHEN="off")
+    mode = plans.execution_mode(row)
+    env.update(UCM_SESSION_INDEX=str(index), UCM_NOTIFY_WHEN="off", UCM_BATCH_MODE=mode)
     actual = subprocess.run(cmd, env=env).returncode
     entry["processExit"] = actual
     if actual < 0 or actual in (130, 143):
@@ -163,11 +164,11 @@ def execute(name, row, cmd, env, folder, entry, check, catalog=None):
         entry.update(status="incomplete", error="Docker wrapper interrupted")
         return 2
     session = Path(index.read_text().strip()).resolve(strict=True)
-    if session.parent != folder.parent or not session.name.startswith("daily-dsh."):
+    if session.parent != folder.parent or not valid_session_name(session.name, mode):
         raise ValueError("Unexpected session path")
     entry["session"] = str(session)
     entry["phase"] = "report-validation"
-    evidence = collect(session, name, actual, row["manifest_lock"], row.get("profile"))
+    evidence = collect(session, name, actual, row["manifest_lock"], row.get("profile"), mode=mode)
     if not actual:
         entry["frameworkCommit"] = verify_runtime(session, name, row)
         releases.verify_local(matrix.artifact(name, row), row["candidate"], session / evidence["runId"] / "output")
@@ -180,7 +181,8 @@ def execute(name, row, cmd, env, folder, entry, check, catalog=None):
             result = document(detail)
             if result.get("orchestratorError"):
                 entry["phase"] = "orchestration"
-                entry["error"] = decision_failure(session, detail.parent, result["orchestratorError"])
+                entry["error"] = (decision_failure(session, detail.parent, result["orchestratorError"])
+                                  if mode == "dsh" else "Script workflow execution failed")
             else:
                 steps = result.get("steps")
                 if isinstance(steps, dict) and isinstance(steps.get(entry["phase"]), dict):
@@ -223,13 +225,14 @@ def validate_dsh(env):
         raise ValueError("Use an HTTP(S) DSH endpoint ending in /v1/messages without credentials")
 
 
-def environment_issues(env, *, check_credentials=True):
+def environment_issues(env, *, check_credentials=True, mode="dsh"):
     issues = []
     file = host_paths.ENV_FILE
-    for field in ("UCM_DSH_API_KEY", "UCM_DSH_MODEL", "UCM_DSH_UPSTREAM"):
-        if not env.get(field, "").strip():
-            issues.append(f"请在 {file} 填写 {field}")
-    if env.get("UCM_DSH_UPSTREAM", "").strip():
+    if mode == "dsh":
+        for field in ("UCM_DSH_API_KEY", "UCM_DSH_MODEL", "UCM_DSH_UPSTREAM"):
+            if not env.get(field, "").strip():
+                issues.append(f"请在 {file} 填写 {field}")
+    if mode == "dsh" and env.get("UCM_DSH_UPSTREAM", "").strip():
         try:
             validate_dsh(dict(env, UCM_DSH_API_KEY="present", UCM_DSH_MODEL="present"))
         except ValueError:
@@ -270,7 +273,7 @@ def print_issues(report):
 
 def batch(config, folder, env, check=False, *, probe_connections=False):
     env = dict(env)
-    result = {"batch": folder.name, "mode": "check" if check else "dsh",
+    result = {"batch": folder.name, "mode": "check" if check else "unknown",
               "status": "incomplete", "phase": "configuration", "started": time.time(), "cases": {}}
     if not check:
         result["host"] = service_context(env)
@@ -281,6 +284,12 @@ def batch(config, folder, env, check=False, *, probe_connections=False):
     try:
         raw = config.read_bytes()
         cfg = plans.load(config, raw)
+        mode = plans.execution_mode(cfg)
+        if check:
+            result["executionMode"] = mode
+        else:
+            result["mode"] = mode
+        print(f"DAILY_MODE={mode}", flush=True)
         policy = plans.rules()
         result["configurationSha256"] = plans.configuration_digest(cfg, raw, policy)
         enabled = matrix.enabled_cases(cfg)
@@ -306,12 +315,15 @@ def batch(config, folder, env, check=False, *, probe_connections=False):
         if (env.get("UCM_DAILY_INSECURE_DOWNLOADS", "0") != "0"
                 or env.get("GIT_SSL_NO_VERIFY") or env.get("HARNESS_ALLOW_INSECURE_TLS") == "1"):
             raise ValueError("Verified HTTPS required")
-        # A real DSH failure must retain the original orchestration diagnostic for the drill.
-        problems = environment_issues(env, check_credentials=check)
+        if not check and env.get("UCM_DAILY_DRILL") == "1":
+            result["drill"] = "preflight"
+            raise ValueError(DRILL_REASON)
+        problems = environment_issues(env, check_credentials=check, mode=mode)
         if problems:
             result["issues"] = problems
             if not check:
-                validate_dsh(env)
+                if mode == "dsh":
+                    validate_dsh(env)
                 raise ValueError(f"请检查 {host_paths.ENV_FILE}，共有 {len(problems)} 项配置异常")
         for key in ("UCM_DAILY_WHEEL_BASE", "UCM_DAILY_MOONCAKE_BASE", "UCM_RELEASE_LOCK",
                     "UCM_STAGED_CANDIDATE"):
@@ -334,7 +346,7 @@ def batch(config, folder, env, check=False, *, probe_connections=False):
                 entry["issues"] = getattr(exc, "issues", [entry["error"]])
         if check and probe_connections and not problems and available:
             try:
-                host_paths.check_connections(env)
+                host_paths.check_connections(env, mode=mode)
             except host_paths.Problems as exc:
                 problems = result["issues"] = exc.issues
         if problems:
@@ -349,7 +361,7 @@ def batch(config, folder, env, check=False, *, probe_connections=False):
             result.update(delivery.resolve(
                 kinds, env["UCM_DAILY_MC_SHA"], auto=auto, archive=folder.parent,
                 credential=env.get("UCM_BUILD_TOKEN_FILE"),
-                seconds=cfg.get("build_wait_seconds", 3000)))
+                seconds=cfg.get("build_wait_seconds", 3000), interval=cfg.get("build_poll_seconds", 30)))
             env["UCM_DAILY_SDK_SHA"] = result["source"]
             if not check:
                 track_selection(folder, result)
@@ -404,7 +416,7 @@ def batch(config, folder, env, check=False, *, probe_connections=False):
             return rc
 
         child_env = {k: v for k, v in env.items() if k not in ("UCM_BUILD_TOKEN_FILE", "UCM_RC_TOKEN_FILE")}
-        code = matrix.submit(ready, child_env, runner=run) if ready else 2
+        code = matrix.submit(ready, child_env, runner=run, mode=mode) if ready else 2
         if code != 3 and (set(result["cases"]) != set(enabled) or set(ready) != set(enabled)):
             code = 2
         result["status"] = {0: "ready" if check else "passed", 1: "failed",
@@ -413,7 +425,10 @@ def batch(config, folder, env, check=False, *, probe_connections=False):
         if not check:
             result["phase"] = "rc-gate"
             save(target, result)
-            if result["missingReleaseCases"]:
+            if mode not in policy["eligible_modes"]:
+                result["rc"] = dict(status="not-applicable", reason="mode-policy",
+                                    required=policy["wheel_required"])
+            elif result["missingReleaseCases"]:
                 result["rc"] = dict(status="not-applicable", reason="partial-scope",
                                     required=policy["wheel_required"])
             else:
@@ -446,7 +461,6 @@ def notify(folder, code, env):
     if when not in ("failure", "always") or (when == "failure" and code == 0):
         return "disabled" if when == "off" else "not-required"
     (folder / "run-id").write_text(folder.name)
-    (folder / "mode").write_text("dsh")
     (folder / "exit-code").write_text(str(code))
     env = {k: v for k, v in env.items() if not k.startswith("UCM_") or k.startswith("UCM_XIAOLUBAN_")}
     with (folder / "notification.log").open("w") as log:
@@ -500,7 +514,7 @@ def preview(config):
     raw = config.read_bytes()
     cfg = plans.load(config, raw)
     selected = matrix.enabled_cases(cfg)
-    overview = dict(mode="dsh", enabledCases=list(selected), cases={},
+    overview = dict(mode=plans.execution_mode(cfg), enabledCases=list(selected), cases={},
                     configurationSha256=plans.configuration_digest(cfg, raw),
                     missingReleaseCases=sorted(set(plans.rules()["scope"]) - set(selected)))
     errors = {}
@@ -513,6 +527,7 @@ def preview(config):
             overview["cases"][name] = dict(
                 enabled=name in selected, image=row["image"], model=row["model"],
                 devices=row.get("devices", cfg["defaults"]["devices"]),
+                cardModel=cfg["defaults"].get("card_model"),
                 variant=row.get("variant", "default"), scenario=profile["scenario"],
                 dataset=profile["dataset"], backend=profile["backend"],
                 connector=profile["connector"], engine=profile["engine"], layerwise=profile["layerwise"],

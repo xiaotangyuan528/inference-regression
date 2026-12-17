@@ -2,6 +2,7 @@ model_root: /data/models
 models: {}
 mooncake: /etc/ucm-daily/mooncake.json
 resources:
+  card_model: 910B3
   devices: "0,1,2,3,4,5,6,7"
   shm_size: 32g
   min_free_hbm_mb: 50000

@@ -30,7 +30,7 @@ def problem(exc):
 
 def bump(latest):
     if latest is None:
-        return "0.1.0rc1"
+        return candidates.SOURCES["initial_version"]
     series, number = latest.rsplit("rc", 1)
     return f"{series}rc{int(number) + 1}"
 

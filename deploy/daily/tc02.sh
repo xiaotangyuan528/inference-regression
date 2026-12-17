@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Host-side rollout and read-only acceptance. All inference stays in the production DSH unit.
+# Host-side rollout and read-only acceptance. All inference stays in the production daily unit.
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/../.."
@@ -14,10 +14,10 @@ python=/usr/bin/python3
 "$python" -c 'import sys; sys.exit(0 if sys.version_info >= (3,10) else "需要 /usr/bin/python3 3.10 或更新版本")'
 if [[ $action == prepare ]]; then
   if [[ ! -e $config && ! -L $config ]]; then
-    : "${UCM_MODEL:?Set UCM_MODEL to the MiniMax-M2.7 FP8 directory}"
+    : "${UCM_MODEL:?Set UCM_MODEL to the enabled model directory}"
     if [[ -z ${UCM_DAILY_IMAGE:-} ]]; then
       : "${ENGINE_IMAGE:?Supply a verified base image ID or a prepared UCM_DAILY_IMAGE}"
-      export OUTPUT_IMAGE=${OUTPUT_IMAGE:-"kvclient-daily-minimax:fp8-$(date +%Y%m%d%H%M%S)"}
+      export OUTPUT_IMAGE=${OUTPUT_IMAGE:-"kvclient-daily:prepared-$(date +%Y%m%d%H%M%S)"}
       bash scripts/build-daily-image.sh
       UCM_DAILY_IMAGE=$(docker image inspect "$OUTPUT_IMAGE" --format '{{.Id}}')
     fi
@@ -52,11 +52,11 @@ case "$action" in
       drill)
         if systemctl is-active --quiet kvclient-daily.service; then echo '正式任务正在运行' >&2; exit 2; fi
         echo '本次异常演练会发送一条配置异常通知。不会修改正式凭据、制作候选包或启动推理。'
-        # Only this process lacks the DSH key. No edits to the real deployment or timer.
+        # Stop this invocation before any downloads, container launches or resource cleanup in either mode.
         started=$("$python" -c 'import time; print(time.time())')
         rc=0
-        "${unit[@]}" --unit=kvclient-daily-drill.service --collect /usr/bin/env -u UCM_DSH_API_KEY \
-          UCM_AUTO_BUILD=0 UCM_RC_PUBLISH=0 UCM_KEEP_DAYS= "$python" scripts/daily/nightly.py "$config" || rc=$?
+        "${unit[@]}" --unit=kvclient-daily-drill.service --collect /usr/bin/env \
+          UCM_DAILY_DRILL=1 UCM_AUTO_BUILD=0 UCM_RC_PUBLISH=0 UCM_KEEP_DAYS= "$python" scripts/daily/nightly.py "$config" || rc=$?
         [[ $rc == 2 ]] || { echo "演练进程退出码异常 $rc" >&2; exit 2; }
         exec "${unit[@]}" --pipe "$python" scripts/daily/tc02_acceptance.py --check-drill "$started" ;;
     esac ;;

@@ -9,19 +9,23 @@
 | 1. 定时启动 | 宿主机 | `kvclient-daily.timer` 按主机时间每天 01:00 触发同名 service。`nightly.py` 获取批次锁，读取 `enabled_cases`。 |
 | 2. 选包与下载 | 宿主机 | 读取一次上游 develop 提交。TC-02 只需 UCM＋KV Client Wheel。匹配就下载，缺包时按开关触发出包或报告未完成。核对清单、源码、库文件及 SHA-256。 |
 | 3. 准备容器 | 宿主机 | 预检镜像、设备、端口和模型。每组使用固定镜像 ID 新建容器，模型、代码和本批候选只读挂载，写入独立报告目录。 |
-| 4. 安装与推理 | Docker＋DSH | DSH 逐步选择 `download → install → start → write → restart → readback`。框架检查依赖。`download` 从本批只读目录复制并复核文件。安装使用本地 Wheel 和镜像内的依赖。 |
-| 5. 验收与归档 | 宿主机 | 检查两次回答、KV Client 逐层写入、引擎重启、外部命中、逐层加载完成及本轮 FAKE 对象实际读取。复核镜像 ID、候选包摘要、DSH 决策、用例报告和清理状态。 |
+| 4. 安装与推理 | 固定 Docker | 按站点 mode 执行 `download → install → start → write → restart → readback`。框架检查依赖。`download` 从本批只读目录复制并复核文件。安装使用本地 Wheel 和镜像内的依赖。 |
+| 5. 验收与归档 | 宿主机 | 检查两次回答、KV Client 逐层写入、引擎重启、外部命中、逐层加载完成及本轮 FAKE 对象实际读取。复核镜像 ID、候选包摘要、编排证据、用例报告和清理状态。 |
 | 6. 结果通知 | 宿主机 | 批次结束后发送一份汇总，记录通知接口回执。A2 验收期间成功和失败均通知。对照 WeLink 的批次和运行 ID 核对实际送达。 |
 
-Linux ARM64 宿主机需要 Python 3.10+、Git、Docker、systemd、Ascend 驱动和 npu-smi。使用独立 Git 克隆，部署到 `/opt/inference-regression`。宿主机访问 GitHub、镜像仓库和小鲁班，容器访问 DSH 模型服务。正式运行不依赖宿主机的 Node、DSH 或 Python 包缓存。凭据放在受控的宿主机配置中。
+新装 A2 从 [站点模板](../examples/nightly.json) 写入 `mode: script`。已有站点未配置该字段时沿用 [全局默认值](../config/nightly.yaml) 的 dsh。手动与定时任务均读取 `/etc/ucm-daily/nightly.json`。只改顶层 mode 即可切换编排策略，禁止因网关故障自动切换。脚本模式不探测 DSH 地址。两种模式共享候选包、容器、任务、业务断言和通知。
+
+[仓库与候选来源](../config/sources.json) 统一管理上游、Fork、出包分支、工作流和标签。调整触发时刻使用 `systemctl edit kvclient-daily.timer`，在 `[Timer]` 下先写空的 `OnCalendar=` 清除原时刻，再设置新的 `OnCalendar=`。重载并重启计时器后核对触发时间。
+
+Linux ARM64 宿主机需要 Python 3.10+、Git、Docker、systemd、Ascend 驱动和 npu-smi。使用独立 Git 克隆，部署到 `/opt/inference-regression`。宿主机访问 GitHub、镜像仓库和小鲁班，仅 dsh 模式下容器需访问 DSH 模型服务。正式运行不依赖宿主机的 Node、DSH 或 Python 包缓存。凭据放在受控的宿主机配置中。
 
 ### A2 验收操作
 
-**首次部署优先使用 [install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261217.3/install.py)。** 在 A2 宿主机以 root 运行 `python3 install.py`，按提示提供本地镜像和站点信息。默认在 `/data/models` 下核对 MiniMax-M2.7，改地址见[主机检查与修改位置](tc02-download.md#主机检查与修改位置)。仅转移文件可先在下载机执行 `python3 install.py --download-only`。详见[首次部署](tc02-download.md#1-首次部署)。安装成功后直接进入下方异常演练和定时运行，无需再解包或运行其他安装器。
+**首次部署优先使用 [install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261217.4/install.py)。** 在 A2 宿主机以 root 运行 `python3 install.py`，按提示提供本地镜像和站点信息。默认在 `/data/models` 下核对 MiniMax-M2.7，改地址见[主机检查与修改位置](tc02-download.md#主机检查与修改位置)。仅转移文件可先在下载机执行 `python3 install.py --download-only`。详见[首次部署](tc02-download.md#1-首次部署)。安装成功后直接进入下方异常演练和定时运行，无需再解包或运行其他安装器。
 
-如需手动部署，从 [TC-02 下载页](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261217.3) 获取安装包和校验文件，或使用[一行下载命令](tc02-download.md)。绿区只使用 HTTPS 读取官方 develop 提交、候选标签及 Release 文件。Git 只在本地读取包内的 Git bundle。保持 `UCM_AUTO_BUILD=0` 和 `UCM_RC_PUBLISH=0`，不要在绿区配置 GitHub 写入凭据。
+如需手动部署，从 [TC-02 下载页](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261217.4) 获取安装包和校验文件，或使用[一行下载命令](tc02-download.md)。绿区只使用 HTTPS 读取官方 develop 提交、候选标签及 Release 文件。Git 只在本地读取包内的 Git bundle。保持 `UCM_AUTO_BUILD=0` 和 `UCM_RC_PUBLISH=0`，不要在绿区配置 GitHub 写入凭据。
 
-在 A2 宿主机上准备一份经过核对的推理基础镜像、MiniMax-M2.7 FP8 权重、8 张已分配的空闲 910B3 和可用的 DSH 模型网关。只在首次部署时配置这些信息。宿主机需要能校验 GitHub HTTPS 证书并访问小鲁班。
+在 A2 宿主机上准备一份经过核对的推理基础镜像、MiniMax-M2.7 FP8 权重、8 张已分配的空闲 910B3 。只有 dsh 模式需要可用的模型网关。只在首次部署时配置这些信息。宿主机需要能校验 GitHub HTTPS 证书并访问小鲁班。
 
 **手动安装备选方式**。使用离线移交包时，先在独立目录核对外层文件摘要，再执行下面的命令。输入已验证的基础镜像、权重目录和本机凭据。只在 A2 终端输入凭据。接收人填自己的工号。
 
@@ -33,7 +37,7 @@ sha256sum -c tc02-a2.tar.sha256 && tar -xf tc02-a2.tar && bash tc02-a2/install-t
 
 已按下文部署的主机可在 `/opt/inference-regression` 直接执行 `bash deploy/daily/tc02.sh check`。首次预检若显示 `release-build-required`，现有包和上游提交不一致。需要先通过 Fork 工作流生成对应的新候选，或在获得授权后按第 2 节配置自动出包。不要改用旧包。即使工具离线安装，每批仍需从 GitHub 选包并校验。
 
-**异常演练和定时运行**。确认站点配置、候选供应与资源可用后，先用以下命令演练。它单独启动一次受控进程，仅为该进程移除 DSH Key，关闭写仓与发布。预期在配置阶段阻断并发送一条真实异常通知。观察到 `expected-failure-confirmed` 只表示演练符合预期。不会修改正式环境文件。需要手动调试正常路径时先执行 `bash deploy/daily/tc02.sh manual`，再做异常演练，以便紧随演练的下一批由定时器触发。
+**异常演练和定时运行**。确认站点配置、候选供应与资源可用后，先用以下命令演练。它单独启动一次受控进程，仅为该进程注入预检异常，关闭写仓与发布。预期在配置阶段阻断并发送一条真实异常通知。观察到 `expected-failure-confirmed` 只表示演练符合预期。不会修改正式环境文件。需要手动调试正常路径时先执行 `bash deploy/daily/tc02.sh manual`，再做异常演练，以便紧随演练的下一批由定时器触发。
 
 ```bash
 cd /opt/inference-regression
@@ -53,7 +57,7 @@ bash deploy/daily/tc02.sh report --received batch.异常批次 batch.成功批�
 | 报告字段 | 核对内容 |
 |---|---|
 | `timerJournal` | 批次记录的触发单元、时间与同一次服务调用的 journal 记录相符。手动执行、预检以及仅凭启动时间推测的记录均不计入。 |
-| `evidenceVerified` | 检查实际 Wheel 文件、源码和摘要，复核镜像与模型配置、任务顺序和 DSH 结束决策、两份业务断言报告。 |
+| `evidenceVerified` | 检查实际 Wheel 文件、源码和摘要，复核镜像与模型配置、任务顺序和编排结束记录、两份业务断言报告。 |
 | `resourcesReleased` | 容器退出后按运行 ID 只读检查带标签的容器与 8 张已分配的卡。未能确认空闲时保留待核对状态，不终止其他进程。 |
 | `notificationReceipt`、`weLinkConfirmedByOperator` | 分别检查本轮小鲁班回执和人工核实的收件批次。 |
 | `recovery` | 上一批异常与本轮共用同一站点配置，失败阶段有记录、异常通知收到，下一次正式定时运行成功。 |
@@ -144,7 +148,7 @@ bash deploy/daily/setup.sh
 | 文件 | 需要填写 |
 |---|---|
 | nightly.json | 新版只指定 `version: 2` 和站点差异，如 `images.minimax` 的完整成品镜像 ID、`models.MiniMax-M2.7` 的实际绝对路径、`resources.devices` 的物理卡列表。TC-02 默认使用八卡 FP8。其他量化版本要独立验证。 |
-| daily.env | 填写 UCM_DSH_API_KEY、UCM_DSH_MODEL 和支持 Anthropic 流式协议的 /v1/messages 地址 UCM_DSH_UPSTREAM。配置小鲁班接收人和 Token，首次验收保留 UCM_NOTIFY_WHEN=always。按需填写可信 CA、代理。凭据文件权限 600，使用 systemd EnvironmentFile 语法 |
+| daily.env | 仅 dsh 模式需填写 UCM_DSH_API_KEY、UCM_DSH_MODEL 和支持 Anthropic 流式协议的 /v1/messages 地址 UCM_DSH_UPSTREAM。配置小鲁班接收人和 Token，首次验收保留 UCM_NOTIFY_WHEN=always。按需填写可信 CA、代理。凭据文件权限 600，使用 systemd EnvironmentFile 语法 |
 | mooncake.json | 只启用 TC-02 时无需配置。启用 Mooncake 用例时按引擎和传输网络核对实际地址、协议及正数本地缓冲区。模板用于本机 Master。框架强制将 global_segment_size 设为 0，以便验证 FAKE 回读 |
 
 ### GitHub 写入开关
@@ -168,7 +172,7 @@ bash deploy/daily/setup.sh
 systemctl enable --now kvclient-master.service
 ```
 
-通过 systemd 读取实际生效的站点配置。先检查已启用用例的本地输入、设备、磁盘、端口、固定镜像及依赖。连接 Mooncake 的用例单独检查 Master。具备本地条件后，预检只建立 DSH 和已启用通知入口的网络连接，再读取 Git 标签和候选清单。预检不发送推理、认证或通知请求，不出包、不发布。没有匹配候选包时记录 `release-build-required`。
+通过 systemd 读取实际生效的站点配置。先检查已启用用例的本地输入、设备、磁盘、端口、固定镜像及依赖。连接 Mooncake 的用例单独检查 Master。具备本地条件后，预检只探测所选模式需要的网关和已启用的通知入口，再读取 Git 标签和候选清单。预检不发送推理、认证或通知请求，不出包、不发布。没有匹配候选包时记录 `release-build-required`。
 
 正式定时任务同样在选包前检查本地资源。某一用例不满足条件时，在 `summary.json` 的 `cases.<编号>.issues` 记录逐项修复建议，其他就绪用例继续独立执行。只有就绪用例需要的候选才进入选包和下载。每组启动前复查权重和资源，避免等待期间发生变化。真实服务调用、业务断言和通知回执由实际运行验证。
 
@@ -193,7 +197,7 @@ systemctl list-timers kvclient-daily.timer
 ## 4. 选包与异常处理
 
 - 每批只读取一次官方 develop。任意新提交均按新版本处理，运行中合入的变更留到下一批。Mooncake 接口固定为每日配置的 `mooncake_sha`，升级时同步更新 Store 镜像。每仓按版本号比较最新标签。源码匹配时复用，否则在自动构建模式下独立递增该仓 rc 序号，首次从 0.1.0rc1 开始。构建账户只更新 [UCM Fork](https://github.com/xiaotangyuan528/unified-cache-management/tree/codex/kvclient-pinned) 和 [Mooncake Fork](https://github.com/xiaotangyuan528/Mooncake/tree/codex/kvclient-plugin) 的专用分支及其标签。
-- 同时需要两仓时并行提交。每仓等待自己这一版的清单，`build_wait_seconds` 默认 3000 秒，每 30 秒轮询。主机在等待期内重启后重跑，会继续等已记录的同一标签。触发失败、等待超时或摘要错配仅阻断相关组。出包关闭时缺包直接报告未完成。共同前提如官方源码不可读、DSH 配置缺失会阻断整批。
+- 同时需要两仓时并行提交。每仓等待自己这一版的清单，`build_wait_seconds` 默认 3000 秒，轮询间隔由 `build_poll_seconds` 指定，默认 30 秒。主机在等待期内重启后重跑，会继续等已记录的同一标签。触发失败、等待超时或摘要错配仅阻断相关组。出包关闭时缺包直接报告未完成。共同前提如官方源码不可读、DSH 配置缺失会阻断整批。
 - 宿主机选包后锁定清单 SHA-256，下载到批次临时目录。各容器从只读挂载复制后再次校验。批次退出时清理临时目录，保留每组实际使用的文件和报告。正式运行要求可信 HTTPS。该机制识别批次内制品变更，不能替代发布方签名。
 - 清单和包读取超时、连接中断、响应短于声明长度或临时 HTTP 错误最多尝试三次。出包时清单 404 表示尚未就绪。选包锁定之后，下载出现 404、证书错误、版本或校验值不符会阻断该组。宿主机给容器启动和工具准备预留 600 秒，超时只尝试停止标签与本轮运行 ID 一致的容器。
 - 批量入口只发一份汇总。部署模板配置 always，省略该项时仅失败通知。UCM_NOTIFY_WHEN 支持 always、failure、off。通知回执见批次 notification.json，送达未知不自动重发。缺凭据在汇总中提示。异常时看阶段、用例报告和 decision 日志。
@@ -205,7 +209,7 @@ systemctl list-timers kvclient-daily.timer
 ### 何时算正式跑通
 
 1. 调度器记录显示定时器触发了本轮服务，`journalctl -u kvclient-daily.service` 能定位同一批次的 `BATCH_REPORT`。单次手动启动用于联调，定时验收需有定时器实际触发记录。
-2. `summary.json` 中 `mode=dsh`、`enabledCases=["TC-02"]`、本组 `status=passed`。核对镜像 ID、源码提交、Wheel SHA-256、各步决策、写入和重启回读报告。TC-02 通过不代表其他四组通过。
+2. `summary.json` 中 `mode` 与本站配置一致、`enabledCases=["TC-02"]`、本组 `status=passed`。核对镜像 ID、源码提交、Wheel SHA-256、各步决策、写入和重启回读报告。TC-02 通过不代表其他四组通过。
 3. `notification.state=confirmed` 表示小鲁班接口确认。另核对 WeLink 对应运行 ID。接口未确认时保留原 `caseStatus`、`status` 和 `exitCode`，若之前成功，`serviceExitCode` 为 2。通知异常不会把业务断言改判为失败。未知状态先核对再补发。
 4. 检查容器退出和设备释放。通过受控异常确认可定位失败阶段、收到异常通知和下一次调度恢复。上面四项都确认后，再处理飞书切换。
 

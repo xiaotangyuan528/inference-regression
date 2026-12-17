@@ -81,13 +81,14 @@ def connect(endpoint, ca=None):
                 pass
 
 
-def check_connections(env):
+def check_connections(env, *, mode="dsh"):
     """The DSH gateway connects directly. urllib may use the site's proxy for the notifier."""
     issues = []
-    try:
-        connect(env["UCM_DSH_UPSTREAM"], env.get("UCM_CA_BUNDLE"))
-    except (OSError, ValueError, OverflowError):
-        issues.append(f"DSH 服务连接或证书检查失败。请检查 {ENV_FILE} 的 UCM_DSH_UPSTREAM、UCM_CA_BUNDLE 和路由")
+    if mode == "dsh":
+        try:
+            connect(env["UCM_DSH_UPSTREAM"], env.get("UCM_CA_BUNDLE"))
+        except (OSError, ValueError, OverflowError):
+            issues.append(f"DSH 服务连接或证书检查失败。请检查 {ENV_FILE} 的 UCM_DSH_UPSTREAM、UCM_CA_BUNDLE 和路由")
     if env.get("UCM_NOTIFY_WHEN", "failure") != "off":
         proxy = getproxies().get("http")
         via_proxy = proxy and not proxy_bypass(urlsplit(XIAOLUBAN).hostname)
@@ -99,7 +100,7 @@ def check_connections(env):
                           f"{urlsplit(XIAOLUBAN).hostname} 的网络及 {ENV_FILE} 的 http_proxy 和 no_proxy")
     if issues:
         raise Problems(issues)
-    print("连接检查通过。已检查 DSH 和已启用的通知网络入口，未发送业务请求。")
+    print(f"连接检查通过。已检查 {mode} 模式所需的网络入口，未发送业务请求。")
 
 
 def check_space(archive, minimum):

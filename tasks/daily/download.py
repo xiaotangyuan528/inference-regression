@@ -15,6 +15,8 @@ from urllib.parse import urlsplit
 from urllib.request import urlopen
 from zipfile import BadZipFile, ZipFile
 
+from artifact_sources import candidate_tag
+
 LIBRARIES = {"libasustore.so", "libkv_client.so", "libkv_transport.so"}
 
 
@@ -82,10 +84,10 @@ def validate(raw, base, plugin=False, expected_source=None, expected_mc=None):
                 or (expected_mc and manifest["mooncake_sha"] != expected_mc)
                 or manifest.get("platform") != "linux_aarch64"):
             raise ValueError("Mooncake interface commit or platform mismatch")
-        tag = "kvclient-mooncake-" + version
+        tag = candidate_tag("mooncake", version)
         expected = f"kvclient-mooncake-{version}-linux-aarch64.tar.gz"
     else:
-        tag = "kvclient-ascend-" + version
+        tag = candidate_tag("wheel", version)
         expected = f"uc_manager_kvclient_fake-{version}-cp312-cp312-linux_aarch64.whl"
     if (manifest.get("platform", "linux_aarch64") != "linux_aarch64"
             or manifest.get("runtime") != "ascend" or manifest.get("backend") != "FAKE"

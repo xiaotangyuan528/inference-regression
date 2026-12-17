@@ -3,8 +3,11 @@ version: 2
 test_root: testcases
 suites: [kvclient]
 environment: a2
+# Existing sites without an override keep DSH. The A2 installer writes mode: script locally.
+mode: dsh
 mooncake_sha: 80cfb69d8e04fc5a1c0c3ddcda628b95fbc1fb1c
 build_wait_seconds: 3000
+build_poll_seconds: 30
 defaults:
   port: 18081
   ready_seconds: 2700

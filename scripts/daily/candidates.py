@@ -12,11 +12,15 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tasks/daily"))
 from download import fetch
 
-SDK = "https://github.com/ModelEngine-Group/unified-cache-management.git"
-OWNER = "https://github.com/xiaotangyuan528/"
+from artifact_sources import BRANCH, SOURCES, UPSTREAM
+import plans
+
+SDK = UPSTREAM
+OWNER = "https://github.com/" + SOURCES["owner"] + "/"
 TARGETS = {
-    "wheel": ("unified-cache-management", "codex/kvclient-pinned", "kvclient-ascend-candidate", "kvclient-ascend"),
-    "plugin": ("Mooncake", "codex/kvclient-plugin", "kvclient-plugin", "kvclient-mooncake"),
+    ("plugin" if name == "mooncake" else name): tuple(SOURCES[name][key] for key in
+                                                   ("repository", "branch", "workflow", "tag_prefix"))
+    for name in ("wheel", "mooncake")
 }
 
 
@@ -59,10 +63,10 @@ def public_refs(repo, endpoint):
 
 
 def develop():
-    data = public_refs(SDK, "ref/heads/develop")
-    if (not isinstance(data, dict) or data.get("ref") != "refs/heads/develop"
+    data = public_refs(SDK, "ref/heads/" + BRANCH)
+    if (not isinstance(data, dict) or data.get("ref") != "refs/heads/" + BRANCH
             or not isinstance(data.get("object"), dict) or data["object"].get("type") != "commit"):
-        raise ValueError("Unexpected upstream develop reference")
+        raise ValueError("Unexpected upstream branch reference")
     return pin(data["object"].get("sha") or "")
 
 
@@ -118,7 +122,7 @@ def main():
     parser.add_argument("--wheel")
     parser.add_argument("--plugin")
     parser.add_argument("--sdk-sha")
-    parser.add_argument("--mc-sha", default="80cfb69d8e04fc5a1c0c3ddcda628b95fbc1fb1c")
+    parser.add_argument("--mc-sha", default=plans.read(plans.DEFAULT)["mooncake_sha"])
     parser.add_argument("--publish", action="store_true", help="Push tags and start GitHub Actions")
     args = parser.parse_args()
     if not (args.wheel or args.plugin):
