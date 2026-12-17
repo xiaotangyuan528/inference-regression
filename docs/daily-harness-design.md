@@ -10,6 +10,10 @@
 
 ### TC-02 固定 Docker 流水线验收准备（2026-12-17）
 
+- **两种下载方式**。浏览器移交使用同版的 `tc02-a2.tar` 和 `tc02-a2.tar.sha256`。在支持 HTTPS 下载的主机上还可执行 `bash download-tc02.sh --download-only`。本地 Bash 在系统代理和正常 TLS 校验下完成下载与校验。若站点要求代理，需为定时服务单独配置，终端网络设置不会自动传给 systemd。
+
+- **仓库交付已核验**。部署包标签 [tc02-a2-20261217.1](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261217.1) 对应框架提交 [3fe69fe](https://github.com/xiaotangyuan528/inference-regression/commit/3fe69fef49ab1b9114f60f6164546d58554a7920)。四个附件均已通过公开 HTTPS 链接匿名下载并核对。`tc02-a2.tar` 共 236154880 字节，SHA-256 为 `5f7d79c0d396de21cc042421a059b1a1a6c25861f7359714984bfe19287fc748`。Linux 解包核对 8 个文件通过。重新从包内 bundle 克隆后执行 `git fsck` 通过。禁止远程 Git 操作和触发构建后，使用还原的代码成功匹配、下载并校验当时的候选 `0.1.0rc6`。这些结果只覆盖交付和取包。
+
 - **当前状态**。本机未连接 A2。尚无固定成品镜像 ID、真实定时批次和 WeLink 收件证据。已确认的物理机结果仍限于 MiniMax-M2.7 FP8 基础推理。先验收这一组，其他四组与飞书都保持原计划。
 - **下载部署**。通过[仓库 Release](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261217.1) 交付固定版本的框架、离线工具、校验文件和[操作说明](tc02-download.md)。[打包程序](../scripts/daily/package_tc02.py)仅收录已提交的框架和按 SHA-256 固定的工具。安装器只从本地 Git bundle 还原代码。绿区保持 GitHub 写入关闭，通过 HTTPS 读取上游提交、候选标签和包，无需远程 Git 操作。
 - **候选包**。Fork 的[候选构建](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/49990602388)已生成 [0.1.0rc6](https://github.com/xiaotangyuan528/unified-cache-management/releases/tag/kvclient-ascend-0.1.0rc6)。已匿名下载，核对源码 `5e724b99cc4bdfeafbc208b05eea5b5c44465150`、清单和 Wheel SHA-256 `0499e00e37b7dc2a3c0f7df83348b8f015b2d7f68d47006714a895a8dbf1eaa7`。[同次推送的公共检查](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/49990602259)仍有 Black 格式和 C++ 测试编译失败。该包供验收使用。每批重新核对上游提交，缺少新候选时由蓝区出包。
