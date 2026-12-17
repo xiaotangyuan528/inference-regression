@@ -226,7 +226,10 @@ def discover(root, suites, defaults=None):
     catalog, active = {}, []
     for suite in names(suites, label="suites"):
         folder = beneath(root, suite)
-        data = read(beneath(folder, "suite.yaml"))
+        manifest = beneath(folder, "suite.yaml")
+        if not manifest.is_file():
+            raise ValueError(f"缺少 {manifest}。核对 test_root、suites 和套件的 suite.yaml")
+        data = read(manifest)
         keys(data, {"enabled_cases", "defaults"}, "suite")
         if defaults is not None:
             defaults[suite] = data.get("defaults", {})
@@ -237,7 +240,8 @@ def discover(root, suites, defaults=None):
                 raise ValueError(f"Duplicate case ID across suites: {name}")
             catalog[name] = suite
         if not set(selected) <= set(found):
-            raise ValueError(f"Unknown enabled case in {suite}")
+            missing = ", ".join(sorted(set(selected) - set(found)))
+            raise ValueError(f"{manifest} 的 enabled_cases 包含缺少 case.yaml 的用例 {missing}")
         active.extend(selected)
     return catalog, active
 
@@ -251,7 +255,10 @@ def site_config(overrides):
     cfg = {**base, **overrides}
     if type(cfg["version"]) is not int or cfg["version"] != 2 or not NAME.fullmatch(cfg["environment"]):
         raise ValueError("Expected daily version 2 and a named environment")
-    env = read(beneath(ROOT, "environments", cfg["environment"] + ".yaml"))
+    env_path = beneath(ROOT, "environments", cfg["environment"] + ".yaml")
+    if not env_path.is_file():
+        raise ValueError(f"缺少 {env_path}。请核对 environment 字段")
+    env = read(env_path)
     keys(env, {"model_root", "models", "mooncake", "resources", "images"}, "environment")
     resources = {**env["resources"], **cfg.get("resources", {})}
     keys(resources, {"devices", "min_disk_gib", "min_free_hbm_mb", "shm_size"}, "resources")
@@ -263,7 +270,7 @@ def site_config(overrides):
     root = (ROOT / path).resolve()
     model_root = PurePosixPath(cfg.get("model_root", env["model_root"]))
     if not model_root.is_absolute():
-        raise ValueError("Expected an absolute model root")
+        raise ValueError("请在 model_root 填写模型根目录的绝对路径")
     models = {**env["models"], **cfg.get("models", {})}
     if type(cfg["build_wait_seconds"]) is not int or cfg["build_wait_seconds"] <= 0:
         raise ValueError("Expected a positive build wait in seconds")
@@ -280,17 +287,17 @@ def site_config(overrides):
             model = profile["model"]
             model_path = models.get(model, str(model_root / model))
             if not isinstance(model_path, str) or not PurePosixPath(model_path).is_absolute():
-                raise ValueError("Expected an absolute model path")
+                raise ValueError(f'请在 models["{model}"] 填写模型完整目录的绝对路径')
             row = dict(image=profile["image"], model=model_path,
                        variant=profile.get("variant", "default"), profile=profile, **profile.get("runtime", {}))
             count = profile.get("npu_count", profile.get("tensor_parallel_size"))
             if count:
                 pool = resources["devices"]
                 if not isinstance(pool, str) or not re.fullmatch(r"[0-9]+(,[0-9]+)*", pool):
-                    raise ValueError("Expected a list of assigned physical devices")
+                    raise ValueError("resources.devices 需要用逗号分隔的物理卡编号")
                 cards = pool.split(",")
                 if len(set(cards)) != len(cards) or count > len(cards):
-                    raise ValueError("Invalid allocation or too few assigned devices")
+                    raise ValueError(f"请检查 resources.devices，需要 {count} 张不同的已分配物理卡")
                 row["devices"] = ",".join(cards[:count])
             if profile["connector"] == "mooncake":
                 row["mooncake"] = cfg.get("mooncake", env["mooncake"])

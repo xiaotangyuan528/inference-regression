@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 HERE = Path(__file__).resolve().parents[1] / "scripts/daily"
+sys.path.insert(0, str(HERE))
 
 
 class Notifications(unittest.TestCase):

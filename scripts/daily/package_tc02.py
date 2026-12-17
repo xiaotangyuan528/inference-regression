@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import io
+import re
 from importlib.metadata import distribution
 from zipfile import ZipFile, ZipInfo
 from pathlib import Path
@@ -58,6 +59,16 @@ def parser_zip():
     return out.getvalue()
 
 
+def installer(source, commit, size, digest):
+    """The tar cannot contain its own digest. Bind it in the separate Release asset."""
+    text = source.decode("utf-8")
+    for key, value in (("COMMIT", f'"{commit}"'), ("SIZE", str(size)), ("SHA256", f'"{digest}"')):
+        text, count = re.subn("^" + key + " = .*?$", f"{key} = {value}", text, flags=re.MULTILINE)
+        if count != 1:
+            raise ValueError(f"Installer has no unique {key} pin")
+    return text.encode("utf-8")
+
+
 def build(offline, output):
     if git("branch", "--show-current").decode().strip() != BRANCH or git("status", "--porcelain"):
         raise ValueError("Use a clean " + BRANCH + " checkout")
@@ -96,6 +107,8 @@ def build(offline, output):
     digest = sha(archive)
     (output / "tc02-a2.tar.sha256").write_bytes((digest + "  tc02-a2.tar\n").encode())
     (output / "tc02-a2.md").write_bytes(files["README.md"])
+    entry = installer(git("show", commit + ":install.py"), commit, archive.stat().st_size, digest)
+    (output / "install.py").write_bytes(entry)
     (output / "download-tc02.sh").write_bytes(git("show", commit + ":deploy/daily/download-tc02.sh"))
     print(f"COMMIT={commit}\nSHA256={digest}\nRELEASE_FILES={output}")
 

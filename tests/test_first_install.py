@@ -183,6 +183,54 @@ class FirstInstall(unittest.TestCase):
                 bootstrap.main(["--download-only"])
         self.assertEqual(list(self.work.glob("tc02-a2.*")), [])
 
+    def test_inputs_check_is_non_interactive_and_does_not_install(self):
+        self.source.rename(self.work / bootstrap.ARCHIVE)
+        with (patch.object(bootstrap, "check_host") as host,
+              patch.object(bootstrap, "prepare", return_value=0) as entry):
+            self.assertEqual(bootstrap.main(["--check", "--model", str(self.work), "--image", "local:v1"]), 0)
+        host.assert_called_once_with(check_only=True)
+        self.assertEqual(entry.call_args.args[0][-1], "check")
+        self.assertEqual(entry.call_args.kwargs, dict(UCM_MODEL=str(self.work), ENGINE_IMAGE="local:v1"))
+        self.assertFalse(self.checkout.exists())
+        self.assertFalse(self.config.exists())
+        self.network.assert_not_called()
+
+    def test_already_installed_cannot_be_reconfigured_by_a_flag(self):
+        self.config.mkdir()
+        (self.config / "nightly.json").write_text("existing")
+        with (patch.object(bootstrap, "check_host"), patch.object(bootstrap, "prepare") as prepare,
+              self.assertRaisesRegex(ValueError, "nightly.json.*MiniMax-M2.7.*images.minimax")):
+            bootstrap.main(["--model", str(self.work)])
+        self.assertEqual((self.config / "nightly.json").read_text(), "existing")
+        self.network.assert_not_called()
+        prepare.assert_not_called()
+
+    def test_installed_check_reuses_the_pinned_site_without_network_or_prompt(self):
+        self.config.mkdir()
+        (self.config / "nightly.json").write_text("{}")
+        parser = self.checkout / ".daily-deps/pyyaml.zip"
+        parser.parent.mkdir(parents=True)
+        parser.write_bytes(b"pinned parser")
+        with (patch.object(bootstrap, "check_host"), patch.object(bootstrap, "prepare", return_value=0) as call,
+              patch.object(bootstrap, "PARSER_SHA256", bootstrap.digest(parser))):
+            self.assertEqual(bootstrap.main(["--check"]), 0)
+        call.assert_called_once_with([self.checkout / "deploy/daily/tc02.sh", "check"])
+        self.network.assert_not_called()
+
+    def test_builder_pins_the_distributed_installer_and_not_the_template(self):
+        path = SOURCE.parent / "scripts/daily/package_tc02.py"
+        module = importlib.util.spec_from_file_location("pack", path)
+        pack = importlib.util.module_from_spec(module)
+        module.loader.exec_module(pack)
+        template = SOURCE.read_bytes()
+        compiled = pack.installer(template, "a"*40, len(self.raw), "b"*64)
+        self.assertIn(b'COMMIT = "' + b"a"*40 + b'"', compiled)
+        self.assertIn(b'SHA256 = "' + b"b"*64 + b'"', compiled)
+        self.assertIn(f"SIZE = {len(self.raw)}".encode(), compiled)
+        self.assertEqual(template, SOURCE.read_bytes())
+        with self.assertRaises(ValueError):
+            pack.installer(template + b'SHA256 = "duplicate"\n', "a"*40, 123, "b"*64)
+
     def test_wrong_host_cannot_install(self):
         with patch.object(bootstrap.platform, "machine", return_value="x86_64"), self.assertRaises(ValueError):
             bootstrap.main([])

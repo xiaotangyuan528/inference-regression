@@ -7,19 +7,20 @@
 | 项目 | 汇报内容 |
 |---|---|
 | **目标** | 1. 每日使用最新源码对应的候选包验证 KV Client 核心功能，失败时可定位到版本、请求和步骤。<br>2. 在已有执行能力内，新增、停用或删除用例只改测试目录。不同环境复用同一套调度、执行、验收和归档机制。 |
-| **进展** | 1. 首批 5 组均已独立配置，当前只启用 **TC-02**。固定 Docker 内由 DSH 逐步选择任务，框架复核结果。<br>2. 198 项离线测试通过。在临时副本中只改测试目录就能增加用例、调整顺序、插入健康检查和自定义断言。<br>3. A2 既往单卡脚本验证和 MiniMax 独立推理预检已有结果，TC-02 的正式定时全流程仍待实机验收。 |
+| **进展** | 1. 首批 5 组均已独立配置，当前只启用 **TC-02**。固定 Docker 内由 DSH 逐步选择任务，框架复核结果。<br>2. 231 项离线测试通过。在临时副本中只改测试目录就能增加用例、调整顺序、插入健康检查和自定义断言。<br>3. A2 既往单卡脚本验证和 MiniMax 独立推理预检已有结果，TC-02 的正式定时全流程仍待实机验收。 |
 | **下一步计划** | 1. 在 A2 固定镜像下验证 TC-02 从定时触发、选包到重启回读、报告归档和实际收件。<br>2. 其余 4 组分别验证，通过一组再启用一组。保留独立的 RC 放行要求，完成全流程验收后再接入蓝区飞书通知。 |
 
 ## 02 每日构建守护总体架构
 
-一个批次可以运行多组用例。宿主机负责锁定版本、选包、检查已分配资源和汇总结果。每组新建独立容器和报告目录，复用固定镜像。**用例定义测什么和通过条件，DSH 选择下一步，运行核心检查并执行动作，环境配置提供机器资源。**
+一个批次可以运行多组用例。宿主机先检查已启用组的模型和资源，再为就绪组锁定版本、选包并汇总结果。每组新建独立容器和报告目录，复用固定镜像。**用例定义测什么和通过条件，DSH 选择下一步，运行核心检查并执行动作，环境配置提供机器资源。**
 
 ```mermaid
 flowchart TB
     A["定时服务或手工触发"] --> B["宿主机读取每日配置"]
     C["测试目录<br/>清单、用例、数据与判据"] --> B
     E["环境与站点<br/>镜像、模型与设备"] --> B
-    B --> F["固定源码和候选包<br/>按清单顺序准备每组计划"]
+    B --> P["保存用例计划<br/>检查模型、镜像和宿主机资源"]
+    P -->|就绪组| F["固定源码和候选包<br/>按清单顺序复查资源"]
     subgraph D["每组独立的 Docker 容器"]
         direction TB
         G["运行核心<br/>校验依赖、动作和结果"]
@@ -32,6 +33,7 @@ flowchart TB
     end
     F --> D
     D -->|本组结束| J["宿主机复核并归档"]
+    P -->|缺项组记录原因和配置位置| J
     J --> K["批次结果与通知"]
     J --> L["独立核对 RC 条件"]
 ```
@@ -65,9 +67,10 @@ sequenceDiagram
     participant D as DSH
     participant T as 任务与用例
     H->>H: 加批次锁，解析清单并保存计划
-    H->>H: 固定上游提交，下载并校验候选
+    H->>H: 逐组检查输入，缺项组记录配置位置并停止
+    H->>H: 为就绪组固定上游提交，下载并校验候选
     loop 按清单逐组处理
-        H->>C: 预检后启动固定镜像，挂载本组输入
+        H->>C: 复查资源后启动固定镜像，挂载本组输入
         loop 逐步决策直到结束或阻断
             C->>D: Workflow、状态、前序结果和日志
             D-->>C: 请求执行一个任务或结束
@@ -83,7 +86,7 @@ sequenceDiagram
     H->>H: 汇总批次，核对发布条件并通知
 ```
 
-1. **选包。** [候选处理](../scripts/daily/delivery.py)按已启用组确定需要的制品。UCM 使用带 KV Client 的 Wheel，Mooncake 使用独立插件。每种候选在本批只下载一次，核对上游提交、清单与 SHA-256。绿区只读下载，缺少匹配包时记录未完成，保留其他可运行组。
+1. **检查输入并选包。** [资源检查](../scripts/daily/preflight.py)按启用清单检查模型、镜像、卡、驱动、端口和报告盘，故障组记录所需配置文件和字段。[候选处理](../scripts/daily/delivery.py)按就绪组确定需要的制品。UCM 使用带 KV Client 的 Wheel，Mooncake 使用独立插件。每种候选在本批只下载一次，核对上游提交、清单与 SHA-256。绿区只读下载，缺少匹配包时记录未完成，保留其他可运行组。
 2. **逐组执行。** [矩阵执行器](../scripts/daily/matrix.py)调用 `scripts/run-a2-docker-daily.sh dsh`，容器执行 [run-daily.sh](../scripts/run-daily.sh)。[DSH 入口](../examples/existing-vllm/run-dsh.mjs)驱动运行核心逐次请求动作。TC-02 的依赖顺序为 `download → install → start → write → restart → readback`。其中 `download` 从只读目录取包并再次校验。六步成功后还需完成结束决策。
 3. **异常隔离。** 名称重复、清单为空或全局配置错误会阻断批次。单条用例配置错误、单仓缺包、单组启动失败只影响相关组。DSH 连接或决策异常记未完成，保留日志，禁止自动切换成脚本继续。
 4. **复核。** 宿主机[核对证据](../scripts/daily/evidence.py)，包括 `case.json`、`workflow.json`、实际镜像 ID、包摘要、`decision-*.json`、步骤执行结果和业务报告。`batch.*/summary.json` 记录启用项、未启用项、缺少的发布必选组和每组报告位置。业务结果、通知回执和实际收件分别核对。
@@ -149,6 +152,12 @@ python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 - [install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261217.2/install.py) 是可单独下载的 Python 入口，[源码与测试](https://github.com/xiaotangyuan528/inference-regression/commit/2dea9f84d560908b4fb937b82c7fccf0e9acc918)独立于部署包。A2 首次运行 `python3 install.py`，自动取得并校验上面的固定包，调用原有安装器完成镜像、站点、系统服务和预检。跨区可先执行 `--download-only`，在 A2 复用同一命令。操作见[首次部署](tc02-download.md#1-首次部署)。
 - 入口保持原有执行边界。安装不会启用定时器或发送通知。正式执行仍由 `kvclient-daily.service → nightly.py → matrix.py → run-a2-docker-daily.sh dsh` 进入固定镜像，由 DSH 逐步决策。安装提示 `CHECK_RESULT=ready` 只表示预检通过。
 - 该分支新增 [11 项安装回归](../tests/test_first_install.py)。合计 176 项 Python、17 项 Node.js、16 项 Docker 测试通过。DSH 离线验证 TC-02 运行 ID 为 `fd7dbdeb-1630-4241-96eb-65a5a3a990cb`，临时扩展组为 `28822e8f-2038-4a83-98cd-f987421cc295`。隔离 Linux 环境用真实 Git bundle 和交互终端演练首次安装及同版复检，配置未变，未重复构建。安装演练中的 ARM64 设备、Docker 构建、systemd 和候选服务均为模拟，A2 正式验收进度未改变。
+
+### 2026-12-17 · 模型迁移与安装前检查
+
+- 首次安装在临时目录加载已校验的框架，默认从 `/data/models` 下定位 MiniMax-M2.7 FP8。显式配置始终优先。模型移动后只需修改站点的 `models["MiniMax-M2.7"]`。操作见[主机检查与修改位置](tc02-download.md#主机检查与修改位置)。
+- 已部署站点和定时任务使用[同一套本机检查](../scripts/daily/host_paths.py)。只检查已启用用例实际需要的资源。先检查再选包，每组运行前复检。诊断结果写入 `summary.json`，缺项组不进入 DSH 业务流程。独立预检还检查网络入口，不发送模型或通知请求。
+- [主机检查回归](../tests/test_site_preflight.py)覆盖旧地址、平铺目录、分片和分词器缺失、配置冲突、异常隔离及凭据保护。隔离 Linux 环境通过 198 项 Python、17 项 Node.js、16 项 Docker 测试。DSH 离线回环记录为 TC-02 `1e94fdc7-c98c-45c9-89da-5cdbeddc4054` 和临时扩展组 `50110951-455e-47df-aa3d-bb4b69767989`。真实 Docker 与 DSH 客户端的模拟批次通过，NPU、候选、模型和外部服务均为测试替身。A2 的实际目录、模型加载和定时执行尚未现场验收。
 
 ## 05 下一步计划
 

@@ -196,7 +196,9 @@ class CaseSuites(unittest.TestCase):
         plan = dict(source="a"*40, candidates={"wheel": {"lock": "f"*64, "base": "test"}})
         with patch.object(nightly.delivery, "resolve", return_value=plan), patch.object(
                 nightly.preflight, "inspect", return_value={}) as inspect:
-            rc = nightly.batch(self.config, self.work, {}, check=True)
+            env = dict(UCM_NOTIFY_WHEN="off", UCM_DSH_API_KEY="fixture", UCM_DSH_MODEL="test",
+                       UCM_DSH_UPSTREAM="https://example.invalid/v1/messages")
+            rc = nightly.batch(self.config, self.work, env, check=True)
         self.assertEqual(rc, 2)
         inspect.assert_called_once()
         result = plans.read(self.work / "summary.json")

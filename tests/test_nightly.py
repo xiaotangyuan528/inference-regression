@@ -249,6 +249,9 @@ class Nightly(unittest.TestCase):
         return Mock(returncode=0)
 
     def simulate(self, check=False, effects=None):
+        if effects and not check:
+            # Local preflight runs before selecting releases and again just before each real case.
+            effects = [*effects, *(r for r in effects if isinstance(r, dict))]
         with patch.object(delivery, "resolve", return_value=self.plan), patch.object(
                 preflight, "inspect", side_effect=effects, return_value=self.resources), patch.object(
                 nightly.subprocess, "run", side_effect=self.fake) as run:
@@ -259,6 +262,11 @@ class Nightly(unittest.TestCase):
         return rc, json.loads(text)
 
     def test_preflight_only(self):
+        for field in ("UCM_BUILD_TOKEN_FILE", "UCM_RC_TOKEN_FILE"):
+            path = self.root / field
+            path.write_text("test-only")
+            path.chmod(0o600)
+            self.env[field] = str(path)
         self.env.update(UCM_AUTO_BUILD="1", UCM_RC_PUBLISH="1")
         with (patch.object(delivery, "resolve", return_value=self.plan) as plan,
               patch.object(preflight, "inspect", return_value=self.resources),
@@ -401,9 +409,11 @@ class Nightly(unittest.TestCase):
         self.assertEqual(report["rc"]["status"], "blocked")
 
     def test_source_lookup_failure_starts_nothing(self):
-        with (patch.object(delivery, "resolve", side_effect=ValueError("no source")),
+        with (patch.object(preflight, "inspect", return_value=self.resources),
+              patch.object(delivery, "resolve", side_effect=ValueError("no source")) as select,
               patch.object(nightly.subprocess, "run") as jobs):
             self.assertEqual(nightly.batch(self.path, self.folder, self.env), 2)
+            select.assert_called_once()
             jobs.assert_not_called()
         report = json.loads((self.folder / "summary.json").read_text())
         self.assertEqual(len(report["cases"]), 5)

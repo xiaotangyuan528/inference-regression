@@ -91,7 +91,10 @@ class Catalog:
             raise value
         return value
 
-    def prepare(self, image, source, case, interface):
+    def prepare(self, image, source, case, interface, *, local_only=False):
+        # With other local input failures, inspect only the existing ID. Do not pull or launch a probe.
+        if local_only:
+            source = None
         metadata = self.once(("image", image, source), image_metadata, image, source)
         labels = metadata["Config"].get("Labels") or {}
         if (not isinstance(labels, dict) or labels.get("kvclient.daily.node") != "v24.22.3"
@@ -103,7 +106,8 @@ class Catalog:
         else:
             interface = None
         key = ("deps", image, case["engine"], case["connector"], interface)
-        self.once(key, dependencies, image, case, interface)
+        if not local_only:
+            self.once(key, dependencies, image, case, interface)
         return image
 
 

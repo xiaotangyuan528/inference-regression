@@ -30,7 +30,7 @@ if [[ $action == prepare ]]; then
   action=check
 fi
 for file in "$config" "$envfile"; do
-  [[ -s $file && -f $file && ! -L $file ]] || { echo "缺少 $file" >&2; exit 2; }
+  [[ -s $file && -f $file && ! -L $file ]] || { echo "缺少可读的普通文件 $file。首次部署请执行 python3 install.py，已有部署请恢复本站配置" >&2; exit 2; }
 done
 [[ $(stat -c '%u:%a' "$envfile") == 0:600 ]] || { echo 'daily.env 必须归 root 所有且权限为 600' >&2; exit 2; }
 # Only systemd parses the site's EnvironmentFile. Never source credentials as shell code.
@@ -38,10 +38,11 @@ unit=(systemd-run --wait --quiet --property="EnvironmentFile=$envfile" --propert
       --property=UMask=0077)
 case "$action" in
   check|manual|drill)
-    cmp -s deploy/daily/kvclient-daily.service /etc/systemd/system/kvclient-daily.service &&
-      cmp -s deploy/daily/kvclient-daily.timer /etc/systemd/system/kvclient-daily.timer ||
-      { echo "已安装的服务或定时器与仓库不一致" >&2; exit 2; }
-    "${unit[@]}" --pipe "$python" scripts/daily/tc02_site.py verify "$config"
+    for name in kvclient-daily.service kvclient-daily.timer; do
+      cmp -s "deploy/daily/$name" "/etc/systemd/system/$name" ||
+        { echo "请核对 /etc/systemd/system/$name，需与 $root/deploy/daily/$name 一致" >&2; exit 2; }
+    done
+    "${unit[@]}" --pipe "$python" scripts/daily/tc02_site.py verify "$config" "$action"
     case "$action" in
       check)
         exec "${unit[@]}" --pipe "$python" scripts/daily/nightly.py "$config" --check ;;

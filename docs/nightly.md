@@ -17,9 +17,9 @@ Linux ARM64 宿主机需要 Python 3.10+、Git、Docker、systemd、Ascend 驱�
 
 ### A2 验收操作
 
-**首次部署优先使用 [install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261217.2/install.py)。** 在 A2 宿主机以 root 运行 `python3 install.py`，按提示提供本地镜像、模型和站点信息。仅转移文件可先在下载机执行 `python3 install.py --download-only`。详见[首次部署](tc02-download.md#1-首次部署)。安装成功后直接进入下方异常演练和定时运行，无需再解包或运行其他安装器。
+**首次部署优先使用 [install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261217.3/install.py)。** 在 A2 宿主机以 root 运行 `python3 install.py`，按提示提供本地镜像和站点信息。默认在 `/data/models` 下核对 MiniMax-M2.7，改地址见[主机检查与修改位置](tc02-download.md#主机检查与修改位置)。仅转移文件可先在下载机执行 `python3 install.py --download-only`。详见[首次部署](tc02-download.md#1-首次部署)。安装成功后直接进入下方异常演练和定时运行，无需再解包或运行其他安装器。
 
-如需手动部署，从 [TC-02 下载页](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261217.2) 获取安装包和校验文件，或使用[一行下载命令](tc02-download.md)。绿区只使用 HTTPS 读取官方 develop 提交、候选标签及 Release 文件。Git 只在本地读取包内的 Git bundle。保持 `UCM_AUTO_BUILD=0` 和 `UCM_RC_PUBLISH=0`，不要在绿区配置 GitHub 写入凭据。
+如需手动部署，从 [TC-02 下载页](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261217.3) 获取安装包和校验文件，或使用[一行下载命令](tc02-download.md)。绿区只使用 HTTPS 读取官方 develop 提交、候选标签及 Release 文件。Git 只在本地读取包内的 Git bundle。保持 `UCM_AUTO_BUILD=0` 和 `UCM_RC_PUBLISH=0`，不要在绿区配置 GitHub 写入凭据。
 
 在 A2 宿主机上准备一份经过核对的推理基础镜像、MiniMax-M2.7 FP8 权重、8 张已分配的空闲 910B3 和可用的 DSH 模型网关。只在首次部署时配置这些信息。宿主机需要能校验 GitHub HTTPS 证书并访问小鲁班。
 
@@ -168,7 +168,9 @@ bash deploy/daily/setup.sh
 systemctl enable --now kvclient-master.service
 ```
 
-通过 systemd 读取相同配置执行预检。预检读取 Git 标签及发布清单，启动无网络的短时容器检查 Python 依赖，检查 Master TCP、模型、磁盘、端口和设备。即使开启写入开关，`--check` 也不出包、不发布、不推理、不调用 DSH、不发消息。缺少新版本时会记录 `release-build-required`，仍会检查资源。此时确认资源检查无误后，在开启自动构建的正式入口完成第一次出包。`ready` 仅代表预检通过。
+通过 systemd 读取实际生效的站点配置。先检查已启用用例的本地输入、设备、磁盘、端口、固定镜像及依赖。连接 Mooncake 的用例单独检查 Master。具备本地条件后，预检只建立 DSH 和已启用通知入口的网络连接，再读取 Git 标签和候选清单。预检不发送推理、认证或通知请求，不出包、不发布。没有匹配候选包时记录 `release-build-required`。
+
+正式定时任务同样在选包前检查本地资源。某一用例不满足条件时，在 `summary.json` 的 `cases.<编号>.issues` 记录逐项修复建议，其他就绪用例继续独立执行。只有就绪用例需要的候选才进入选包和下载。每组启动前复查权重和资源，避免等待期间发生变化。真实服务调用、业务断言和通知回执由实际运行验证。
 
 ```bash
 systemd-run --wait --pipe --property=EnvironmentFile=/etc/ucm-daily/daily.env /usr/bin/python3 /opt/inference-regression/scripts/daily/nightly.py /etc/ucm-daily/nightly.json --check

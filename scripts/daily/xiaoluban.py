@@ -6,6 +6,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from host_paths import XIAOLUBAN
+
 session = Path(sys.argv[1])
 token = os.environ.get("UCM_XIAOLUBAN_TOKEN", "").strip()
 receiver = os.environ.get("UCM_XIAOLUBAN_RECEIVER", "").strip()
@@ -55,7 +57,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 request = urllib.request.Request(
-    "http://xiaoluban.rnd.huawei.com:80/",
+    XIAOLUBAN,
     data=json.dumps({"content": "\n".join(lines), "receiver": receiver, "auth": token},
                     ensure_ascii=False).encode("utf-8"),
     headers={"Content-Type": "application/json; charset=utf-8"},

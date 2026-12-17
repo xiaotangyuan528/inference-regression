@@ -5,6 +5,9 @@ umask 077
 cd "$(dirname "$0")"
 kit=$(pwd -P)
 root=/opt/inference-regression
+site=/etc/ucm-daily/nightly.json
+action=${1:-prepare}
+[[ $action == prepare || $action == check ]] || exit 64
 [[ $(uname -s) == Linux && $(uname -m) == aarch64 && $EUID == 0 ]] ||
   { echo '请在 Linux ARM64 的 A2 宿主机上以 root 运行。' >&2; exit 2; }
 sha256sum -c SHA256SUMS
@@ -14,31 +17,47 @@ done
 /usr/bin/python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3,10) else "需要 /usr/bin/python3 3.10 或更新版本")'
 test -d /run/systemd/system || { echo '需要宿主机 systemd' >&2; exit 2; }
 expected=$(cat framework-commit.txt)
-[[ $expected =~ ^[0-9a-f]{40}$ && ! -L $root ]] || exit 2
-if [[ ! -e $root ]]; then
-  git clone --no-local --single-branch --branch codex/kvclient-case-suites "$kit/framework.bundle" "$root"
-fi
-if [[ $(git -C "$root" rev-parse HEAD) != "$expected" || -n $(git -C "$root" status --porcelain) ]]; then
+[[ $expected =~ ^[0-9a-f]{40}$ && ! -L $root && ! -L $site ]] || exit 2
+checkout() {
+  git clone --quiet --no-local --single-branch --branch codex/kvclient-case-suites "$kit/framework.bundle" "$1"
+  [[ $(git -C "$1" rev-parse HEAD) == "$expected" ]]
+}
+parser() {
+  [[ ! -L "$1/.daily-deps" ]]
+  install -d -m 700 "$1/.daily-deps"
+  install -m 600 "$kit/pyyaml.zip" "$1/.daily-deps/pyyaml.zip"
+}
+if [[ -e $root ]] && [[ $(git -C "$root" rev-parse HEAD) != "$expected" || -n $(git -C "$root" status --porcelain) ]]; then
   echo "保留 $root 的现有工作。请在核对并备份后部署 $expected。" >&2
   exit 2
 fi
-[[ ! -L "$root/.daily-deps" ]] || exit 2
-install -d -m 700 "$root/.daily-deps"
-install -m 600 "$kit/pyyaml.zip" "$root/.daily-deps/pyyaml.zip"
-printf '验收代码 %s\n' "$expected"
-if [[ ! -e /etc/ucm-daily/nightly.json ]]; then
-  if [[ -z ${UCM_MODEL:-} ]]; then
-    read -r -p 'MiniMax-M2.7 FP8 权重完整目录  ' UCM_MODEL
-  fi
-  export UCM_MODEL
-  [[ $UCM_MODEL == /* && -s $UCM_MODEL/config.json ]] || { echo '请检查模型目录' >&2; exit 2; }
-  if [[ -z ${UCM_DAILY_IMAGE:-} && -z ${ENGINE_IMAGE:-} ]]; then
-    read -r -p '已跑通 FP8 推理的本地基础镜像 ID 或名称  ' base
-    [[ -n $base && $base != -* ]] || exit 2
-    ENGINE_IMAGE=$(docker image inspect "$base" --format '{{.Id}}')
+if [[ ! -e $site ]]; then
+  tmp=$(mktemp -d)
+  trap 'rm -rf -- "$tmp"' EXIT
+  checkout "$tmp/checkout"
+  parser "$tmp/checkout"
+  if [[ -z ${UCM_DAILY_IMAGE:-} && -z ${ENGINE_IMAGE:-} && -t 0 && $action == prepare ]]; then
+    read -r -p '已跑通 FP8 推理的本地基础镜像 ID 或名称  ' ENGINE_IMAGE
     export ENGINE_IMAGE
   fi
+  inputs=$(/usr/bin/python3 "$tmp/checkout/scripts/daily/tc02_site.py" inputs "$site")
+  mapfile -t values <<< "$inputs"
+  [[ ${#values[@]} == 2 && ${values[0]} == /* && ${values[1]} =~ ^sha256:[0-9a-f]{64}$ ]] || exit 2
+  export UCM_MODEL="${values[0]}"
+  if [[ -z ${UCM_DAILY_IMAGE:-} ]]; then export ENGINE_IMAGE="${values[1]}"; fi
   export UCM_DAILY_TOOLS_DIR="$kit/tools"
-  printf '模型目录 %s\n当前输入镜像 %s\n' "$UCM_MODEL" "${UCM_DAILY_IMAGE:-$ENGINE_IMAGE}"
+  printf '本地镜像 %s\n' "${values[1]}"
+  if [[ $action == check ]]; then
+    echo 'HOST_INPUTS=ready 仅完成安装前检查。尚未配置 DSH、通知和固定镜像，未安装服务。'
+    exit 0
+  fi
+  rm -rf -- "$tmp"
+  trap - EXIT
+elif [[ $action == check ]]; then
+  [[ -f $root/deploy/daily/tc02.sh ]] || { echo "缺少 $root，请先核对已有 $site 和安装目录" >&2; exit 2; }
+  exec bash "$root/deploy/daily/tc02.sh" check
 fi
+if [[ ! -e $root ]]; then checkout "$root"; fi
+parser "$root"
+printf '验收代码 %s\n' "$expected"
 exec bash "$root/deploy/daily/tc02.sh" prepare

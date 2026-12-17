@@ -13,12 +13,14 @@ import time
 from urllib.parse import urlsplit
 
 import delivery
+from candidates import read_token
 import images
 import matrix
 import promotion
 import releases
 from evidence import decision_failure, document, service_context, verify_decisions
 import preflight
+import host_paths
 from case_config import resolve as resolve_case
 from criteria import phases, required_checks, valid_report
 import plans
@@ -47,28 +49,39 @@ def describe(exc):
     return str(exc)[:512]
 
 
-def expand_case(cfg, name):
+def expand_case(cfg, name, *, diagnose=False):
     spec = cfg["cases"][name]
     if not isinstance(spec, dict):
         raise ValueError("Expected a case mapping")
     row = {**cfg["defaults"], **spec}
     if cfg.get("version") != 2:
         row["profile"] = plans.definition(name)
-    row["image"], row["image_source"] = images.image_spec(cfg["images"][row["image"]])
-    if not re.fullmatch("sha256:[0-9a-f]{64}", row["image"]):
-        raise ValueError(f"{name}: pin a full local image ID")
+    alias = row["image_alias"] = row["image"]
+    row["legacy"] = cfg.get("version") != 2
+    try:
+        row["image"], row["image_source"] = images.image_spec(cfg["images"][alias])
+        if not re.fullmatch("sha256:[0-9a-f]{64}", row["image"]):
+            raise ValueError
+    except (KeyError, ValueError, TypeError):
+        reason = f"images.{alias} 需要固定成品镜像完整 ID（sha256: 加 64 位十六进制）"
+        if not diagnose:
+            raise ValueError(reason) from None
+        # Let a diagnostic run report missing model files and hardware in the same pass.
+        row["image_error"] = reason
     for key in ("ready_seconds", "timeout_seconds", "min_free_hbm_mb", "min_disk_gib", "port"):
         if type(row[key]) is not int or row[key] <= 0:
-            raise ValueError(f"{name}: invalid {key}")
+            field = "resources" if not row["legacy"] and key.startswith("min_") else "defaults"
+            raise ValueError(f"{name} 请核对 {field}.{key}，需填写正整数")
     if (row["port"] > 65535 or row["ready_seconds"] >= 3600
             or row["timeout_seconds"] <= 2 * row["ready_seconds"]
             or not re.fullmatch("[1-9][0-9]*[gGmM]", row["shm_size"])):
-        raise ValueError(f"{name}: invalid port, shm or timeout budget")
+        raise ValueError(f"{name} 请核对 defaults.port、defaults.ready_seconds、defaults.timeout_seconds 和 "
+                         + ("defaults" if row["legacy"] else "resources") + ".shm_size")
     if (not Path(row["model"]).is_absolute() or not isinstance(row["devices"], str)
             or not re.fullmatch("[0-9]+(,[0-9]+)*", row["devices"])):
-        raise ValueError(f"{name}: missing model or NPU allocation")
+        raise ValueError(f"{name} 请核对模型绝对路径及物理卡编号（resources.devices）")
     if matrix.artifact(name, row) == "mooncake" and not Path(row["mooncake"]).is_absolute():
-        raise ValueError("Expected absolute Mooncake config path")
+        raise ValueError("请在 mooncake 指定 Mooncake 配置文件的绝对路径")
     if not isinstance(row.get("variant", "default"), str):
         raise ValueError("Invalid model variant")
     return row
@@ -132,7 +145,9 @@ def execute(name, row, cmd, env, folder, entry, check, catalog=None):
         if plans.digest(plans.read(frozen)) != entry["planSha256"]:
             raise ValueError("Case plan changed between selection and execution")
         env["UCM_CASE_PLAN"] = str(frozen)
-    entry["resources"] = preflight.inspect(row, name, env, folder, catalog)
+    if not check or "resources" not in entry:
+        # A remote build/download or an earlier case can take long enough for host resources to change.
+        entry["resources"] = preflight.inspect(row, name, env, folder, catalog)
     if check:
         entry["status"] = "ready"
         return 0
@@ -208,7 +223,52 @@ def validate_dsh(env):
         raise ValueError("Use an HTTP(S) DSH endpoint ending in /v1/messages without credentials")
 
 
-def batch(config, folder, env, check=False):
+def environment_issues(env, *, check_credentials=True):
+    issues = []
+    file = host_paths.ENV_FILE
+    for field in ("UCM_DSH_API_KEY", "UCM_DSH_MODEL", "UCM_DSH_UPSTREAM"):
+        if not env.get(field, "").strip():
+            issues.append(f"请在 {file} 填写 {field}")
+    if env.get("UCM_DSH_UPSTREAM", "").strip():
+        try:
+            validate_dsh(dict(env, UCM_DSH_API_KEY="present", UCM_DSH_MODEL="present"))
+        except ValueError:
+            issues.append(f"请修改 {file} 的 UCM_DSH_UPSTREAM，填写以 /v1/messages 结尾且不含凭据的 HTTP(S) 地址")
+    policy = env.get("UCM_NOTIFY_WHEN", "failure")
+    if policy not in ("off", "always", "failure"):
+        issues.append(f"请修改 {file} 的 UCM_NOTIFY_WHEN，可填 always、failure 或 off")
+    elif policy != "off":
+        for field in ("UCM_XIAOLUBAN_TOKEN", "UCM_XIAOLUBAN_RECEIVER"):
+            if not env.get(field, "").strip():
+                issues.append(f"请在 {file} 填写 {field}")
+    try:
+        host_paths.check_ca(env)
+    except host_paths.Problems as exc:
+        issues.extend(exc.issues)
+    for switch, key in (("UCM_AUTO_BUILD", "UCM_BUILD_TOKEN_FILE"), ("UCM_RC_PUBLISH", "UCM_RC_TOKEN_FILE")):
+        if env.get(switch, "0") not in ("0", "1"):
+            issues.append(f"请修改 {file} 的 {switch}，仅支持 0 或 1")
+        elif check_credentials and env.get(switch) == "1":
+            try:
+                read_token(env.get(key))
+            except (ValueError, OSError):
+                issues.append(f"请在 {file} 的 {key} 指定可读、非空、权限 0600 的凭据文件，或关闭 {switch}")
+    if env.get("UCM_KEEP_DAYS") and not re.fullmatch("[1-9][0-9]{0,5}", env["UCM_KEEP_DAYS"]):
+        issues.append(f"请在 {file} 的 UCM_KEEP_DAYS 填写正整数或删除该项")
+    return issues
+
+
+def print_issues(report):
+    for issue in report.get("issues", []):
+        print(f"  - {issue}", file=sys.stderr)
+    for name, entry in report["cases"].items():
+        for issue in entry.get("issues", []):
+            print(f"  - {name} {issue}", file=sys.stderr)
+        if entry["phase"] == "configuration" and "error" in entry and not report.get("error"):
+            print(f"  - {entry['error']}", file=sys.stderr)
+
+
+def batch(config, folder, env, check=False, *, probe_connections=False):
     env = dict(env)
     result = {"batch": folder.name, "mode": "check" if check else "dsh",
               "status": "incomplete", "phase": "configuration", "started": time.time(), "cases": {}}
@@ -229,32 +289,30 @@ def batch(config, folder, env, check=False):
         result["missingReleaseCases"] = sorted(set(policy["scope"]) - set(enabled))
         result["artifacts"] = {}
         result["configured"] = sorted(set(enabled) & cfg["cases"].keys())
-        for flag in ("UCM_AUTO_BUILD", "UCM_RC_PUBLISH"):
-            if env.get(flag, "0") not in ("0", "1"):
-                raise ValueError(f"Invalid {flag}")
         rows = {}
         for name in enabled:
             if name not in cfg["cases"]:
                 reason = cfg.get("errors", {}).get(name, "Missing mandatory daily case")
-                result["cases"][name] = blocked("configuration", reason)
+                result["cases"][name] = blocked("configuration", f"{config} · {name} · {reason}")
                 continue
             try:
-                row = expand_case(cfg, name)
+                row = expand_case(cfg, name, diagnose=check)
+                row["site"] = str(config)
                 plans.stage(folder / "plans" / name, cfg, name, row["profile"])
                 result["artifacts"][name] = matrix.artifact(name, row)
                 rows[name] = row
             except ERRORS as exc:
-                result["cases"][name] = blocked("configuration", describe(exc))
+                result["cases"][name] = blocked("configuration", f"{config} · {name} · {describe(exc)}")
         if (env.get("UCM_DAILY_INSECURE_DOWNLOADS", "0") != "0"
                 or env.get("GIT_SSL_NO_VERIFY") or env.get("HARNESS_ALLOW_INSECURE_TLS") == "1"):
             raise ValueError("Verified HTTPS required")
-        if not check:
-            if env.get("UCM_NOTIFY_WHEN", "failure") not in ("off", "always", "failure"):
-                raise ValueError("Invalid notification policy")
-            if env.get("UCM_NOTIFY_WHEN") != "off" and not all(
-                    env.get(k) for k in ("UCM_XIAOLUBAN_TOKEN", "UCM_XIAOLUBAN_RECEIVER")):
-                result["notificationWarning"] = "Missing notification credentials"
-            validate_dsh(env)
+        # A real DSH failure must retain the original orchestration diagnostic for the drill.
+        problems = environment_issues(env, check_credentials=check)
+        if problems:
+            result["issues"] = problems
+            if not check:
+                validate_dsh(env)
+                raise ValueError(f"请检查 {host_paths.ENV_FILE}，共有 {len(problems)} 项配置异常")
         for key in ("UCM_DAILY_WHEEL_BASE", "UCM_DAILY_MOONCAKE_BASE", "UCM_RELEASE_LOCK",
                     "UCM_STAGED_CANDIDATE"):
             env.pop(key, None)
@@ -263,10 +321,30 @@ def batch(config, folder, env, check=False):
             from retention import expire
             result["phase"] = "retention"
             expire(folder.parent, int(env["UCM_KEEP_DAYS"]))
+        result["phase"] = "preflight"
+        save(target, result)
+        catalog = images.Catalog()
+        available = {}
+        for name, row in rows.items():
+            try:
+                available[name] = preflight.inspect(row, name, env, folder, catalog)
+            except ERRORS as exc:
+                entry = result["cases"][name] = blocked("preflight", describe(exc))
+                entry["resourceError"] = entry["error"]
+                entry["issues"] = getattr(exc, "issues", [entry["error"]])
+        if check and probe_connections and not problems and available:
+            try:
+                host_paths.check_connections(env)
+            except host_paths.Problems as exc:
+                problems = result["issues"] = exc.issues
+        if problems:
+            for name, resources in available.items():
+                result["cases"][name] = dict(blocked("configuration", "站点配置未通过"), resources=resources)
+            raise ValueError(f"请检查 {host_paths.ENV_FILE}，共有 {len(problems)} 项配置异常")
         result["phase"] = "release-selection"
         save(target, result)
         auto = not check and env.get("UCM_AUTO_BUILD") == "1"
-        kinds = set(result["artifacts"].values())
+        kinds = {result["artifacts"][name] for name in available}
         if kinds:
             result.update(delivery.resolve(
                 kinds, env["UCM_DAILY_MC_SHA"], auto=auto, archive=folder.parent,
@@ -289,19 +367,14 @@ def batch(config, folder, env, check=False):
                         repo.update(status="incomplete", phase="download", error=delivery.problem(exc))
                         del result["candidates"][kind]
         ready = {}
-        catalog = images.Catalog()
-        for name, row in rows.items():
+        for name, resources in available.items():
+            row = rows[name]
             kind = result["artifacts"][name]
             item = result["candidates"].get(kind)
             if not item:
                 issue = result["repositories"][kind]
                 entry = blocked("release-" + issue["phase"], issue["error"])
-                if check:
-                    # An unpublished candidate should not conceal an image/model setup issue.
-                    try:
-                        entry["resources"] = preflight.inspect(row, name, env, folder, catalog)
-                    except ERRORS as exc:
-                        entry["resourceError"] = describe(exc)
+                entry["resources"] = resources
                 result["cases"][name] = entry
                 continue
             row["manifest_lock"] = item["lock"]
@@ -312,7 +385,7 @@ def batch(config, folder, env, check=False):
         save(target, result)
 
         def run(name, cmd, child):
-            entry = result["cases"][name] = dict(status="incomplete", phase="preflight")
+            entry = result["cases"][name] = dict(status="incomplete", phase="preflight", resources=available[name])
             save(target, result)
             try:
                 if not check:
@@ -321,6 +394,8 @@ def batch(config, folder, env, check=False):
             except ERRORS as exc:
                 entry["status"] = "incomplete"
                 entry["error"] = describe(exc)
+                if isinstance(exc, host_paths.Problems):
+                    entry["issues"] = exc.issues
                 rc = 2
             if not check and "invocationId" in result["host"] and entry.get("runId"):
                 entry["release"] = preflight.release_state(entry["runId"], rows[name])
@@ -353,7 +428,7 @@ def batch(config, folder, env, check=False):
         if not check:
             for name in enabled:
                 result["cases"].setdefault(name, blocked(result["phase"], result["error"]))
-        print("Batch error:", result["error"], file=sys.stderr)
+        print(f"批次未完成，配置 {config}，{result['error']}", file=sys.stderr)
     finally:
         if staging is not None:
             try:
@@ -362,6 +437,7 @@ def batch(config, folder, env, check=False):
                 result["cleanupWarning"] = "Could not remove temporary input directory"
         result.update(exitCode=code, finished=time.time())
         save(target, result)
+        print_issues(result)
     return code
 
 
@@ -412,11 +488,11 @@ def describe_check(folder, env):
             print(f"上游提交 {report['source']}，缺少匹配候选包，计划版本 {repo['version']}")
             print("预检不写 GitHub。" + ("正式服务可按授权触发出包。"
                   if env.get("UCM_AUTO_BUILD") == "1" else "当前未启用自动出包。"))
-        if entry.get("resourceError"):
-            print("资源检查也未通过，请核对报告中的 resourceError。")
         if entry.get("resources"):
             data = entry["resources"]
             print(f"IMAGE={data['image']} MODEL={data['model']} TP={data['tpSize']}")
+            if data.get("modelPath"):
+                print(f"模型路径 {data['modelPath']}，权重 {data['weightBytes'] / 2**30:.2f} GiB")
     print(f"CHECK_RESULT={report['status']} 预检不计入正式验收。")
 
 
@@ -468,10 +544,16 @@ def main():
     env = dict(os.environ)
     if env.get("UCM_CA_BUNDLE"):
         os.environ["SSL_CERT_FILE"] = os.environ["GIT_SSL_CAINFO"] = env["UCM_CA_BUNDLE"]
-    archive = Path(env.get("UCM_DAILY_ARCHIVE") or "/data/zsx/reports/ucm-daily").resolve()
-    env["UCM_DAILY_ARCHIVE"] = str(archive)
-    archive.mkdir(parents=True, exist_ok=True)
-    with (archive / "nightly.lock").open("a") as lock:
+    try:
+        archive = host_paths.check_outputs(env).resolve()
+        env["UCM_DAILY_ARCHIVE"] = str(archive)
+        archive.mkdir(parents=True, exist_ok=True)
+        lock_file = (archive / "nightly.lock").open("a")
+    except (OSError, host_paths.Problems) as exc:
+        print(f"无法准备工作盘或报告目录（{exc}）。请核对 {host_paths.ENV_FILE} 的 "
+              "UCM_DOCKER_WORK_ROOT 和 UCM_DAILY_ARCHIVE", file=sys.stderr)
+        return 2
+    with lock_file as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
@@ -479,7 +561,7 @@ def main():
             return 2
         folder = Path(tempfile.mkdtemp(prefix="batch.", dir=archive))
         print("BATCH_REPORT=" + str(folder / "summary.json"), flush=True)
-        code = batch(args.config, folder, env, args.check)
+        code = batch(args.config, folder, env, args.check, probe_connections=args.check)
         if args.check:
             describe_check(folder, env)
             return code

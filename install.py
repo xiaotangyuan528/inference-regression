@@ -21,12 +21,13 @@ import time
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
-TAG = "tc02-a2-20261217.2"
-COMMIT = "cf442094e17f4820e5e64265d1292e122316df43"
+TAG = "tc02-a2-20261217.3"
+# The release builder pins the standalone copy after it has the final Git bundle and tar digest.
+COMMIT = ""
 ARCHIVE = "tc02-a2.tar"
 URL = f"https://github.com/xiaotangyuan528/inference-regression/releases/download/{TAG}/{ARCHIVE}"
-SIZE = 236431360
-SHA256 = "2a7f811359bf457ba9714e3753428f5c2420e46ea7a1d23e75ff2d52a21a9858"
+SIZE = 0
+SHA256 = ""
 PARSER_SHA256 = "a39839e08cdc76f859303c6eed20e83b44c83cf5b81e7b6cef71d91abf31a416"
 CHUNK = 4 * 1024 * 1024
 ROOT = Path("/opt/inference-regression")
@@ -85,7 +86,10 @@ def part(offset, target, ctx):
 
 
 def download(target, ca):
-    ctx = ssl.create_default_context(cafile=ca or None)
+    try:
+        ctx = ssl.create_default_context(cafile=ca or None)
+    except (ValueError, OSError):
+        raise ValueError("无法读取可信 CA，请用 --ca-bundle 指定有效的 PEM 文件或检查 UCM_CA_BUNDLE") from None
     with target.open("xb") as stream:
         stream.truncate(SIZE)
     done = part(0, target, ctx)
@@ -113,13 +117,15 @@ def local_archive(specified):
 
 def obtain(cache, source, ca):
     """Take a private copy before checking and executing, including for local transfers."""
+    if not SIZE or not SHA256:
+        raise ValueError("请使用该版本下载页的独立安装器 " + URL.rsplit("/", 1)[0] + "/install.py")
     archive = cache / ARCHIVE
     if source is None:
         log(f"从 GitHub 下载 {TAG}，约 {SIZE // 1024 ** 2} MiB")
         download(archive, ca)
     else:
         if source.is_symlink() or not source.is_file() or source.stat().st_size != SIZE:
-            raise ValueError(f"本地包不存在、类型或大小不正确，未覆盖 {source}")
+            raise ValueError(f"本地包不存在、类型或大小不正确，未覆盖 {source}。用 --archive 指定与 {TAG} 配套的 {ARCHIVE}")
         log(f"使用本地包 {source}")
         shutil.copyfile(source, archive)
     if archive.stat().st_size != SIZE or digest(archive) != SHA256:
@@ -161,7 +167,7 @@ def unpack(archive):
     return root
 
 
-def check_host():
+def check_host(*, check_only=False):
     if platform.system() != "Linux" or platform.machine() != "aarch64" or os.geteuid() != 0:
         raise ValueError("请在 A2 Linux ARM64 宿主机上以 root 运行。仅取包可用 --download-only")
     required = ("bash", "git", "docker", "systemctl", "systemd-run", "journalctl",
@@ -175,13 +181,18 @@ def check_host():
                     "import sys; sys.exit(0 if sys.version_info >= (3,10) else '需要 Python 3.10+')"],
                    check=True)
     subprocess.run(["docker", "info"], stdout=subprocess.DEVNULL, check=True, timeout=30)
-    if any(p.is_symlink() for p in (ROOT, SITE, SITE / "daily.env", SITE / "nightly.json",
-                                    SITE / "mooncake.json", ROOT / ".daily-deps")):
-        raise ValueError("部署目录或配置为符号链接，请先核对")
+    for path in (ROOT, SITE, SITE / "daily.env", SITE / "nightly.json", ROOT / ".daily-deps"):
+        if path.is_symlink():
+            raise ValueError(f"部署目录或配置 {path} 为符号链接，请先核对并使用真实路径")
+        expected_type = path.is_file if path.suffix in (".json", ".env") else path.is_dir
+        if path.exists() and not expected_type():
+            raise ValueError(f"部署路径类型不正确，请核对 {path}")
     if ROOT.exists():
         def git(*args):
             return subprocess.check_output(["git", "-C", ROOT, *args], text=True).strip()
-        if not (ROOT / ".git").is_dir() or git("rev-parse", "HEAD") != COMMIT or git("status", "--porcelain"):
+        installed_entry = Path(__file__).resolve().parent == ROOT.resolve() and not COMMIT
+        if (not (ROOT / ".git").is_dir() or (not installed_entry and git("rev-parse", "HEAD") != COMMIT)
+                or git("status", "--porcelain")):
             raise ValueError(f"{ROOT} 有其他版本或本地改动，已保留原目录。首次安装不会自动升级")
     if not (SITE / "nightly.json").exists():
         for name in ("kvclient-daily.service", "kvclient-daily.timer", "kvclient-master.service"):
@@ -189,25 +200,31 @@ def check_host():
             src = ROOT / "deploy/daily" / name
             if dest.is_symlink() or (dest.exists() and (not src.is_file() or digest(src) != digest(dest))):
                 raise ValueError(f"已有不同的服务文件，未覆盖 {dest}")
-    if not sys.stdin.isatty() and not (SITE / "daily.env").is_file():
+    if not check_only and not sys.stdin.isatty() and not (SITE / "daily.env").is_file():
         raise ValueError("首次配置需要交互终端，请下载 install.py 后在终端执行")
 
 
-def prepare(command):
-    log("开始准备固定 Docker 镜像、站点配置和 DSH 预检。密钥只在本机输入。")
+def prepare(command, **inputs):
+    checking = command[-1] == "check"
+    if checking:
+        log("仅检查当前环境，不安装、不启用服务、不启动推理。")
+    else:
+        log("先检查主机输入，再准备固定 Docker 镜像和 DSH 配置。密钥只在本机输入。")
     if not (SITE / "nightly.json").exists():
-        log("请准备本机已验证的 MiniMax-M2.7 FP8 权重目录和基础镜像名称或 ID。")
+        log("默认在 /data/models 下检查 MiniMax-M2.7 FP8。其他目录可通过 --model 指定。")
     env = os.environ.copy()
     for key in ("BASH_ENV", "ENV", "PYTHONPATH", "PYTHONHOME", "GITHUB_TOKEN", "GH_TOKEN",
-                "UCM_BUILD_TOKEN_FILE", "UCM_DSH_API_KEY", "UCM_XIAOLUBAN_TOKEN"):
+                "UCM_BUILD_TOKEN_FILE", "UCM_DSH_API_KEY", "UCM_XIAOLUBAN_TOKEN", "UCM_INSTALL_WORK_ROOT"):
         env.pop(key, None)
-    env.update(UCM_AUTO_BUILD="0", UCM_RC_PUBLISH="0")
+    env.update(UCM_AUTO_BUILD="0", UCM_RC_PUBLISH="0", **inputs)
     rc = subprocess.run(["bash", *command], env=env).returncode
     if rc:
         log("安装或预检未通过。请查看上方失败阶段，已有配置和报告已保留。")
         if (SITE / "nightly.json").is_file():
             log("若提示 release-build-required，请先补齐对应源码的候选包，再运行同一入口复检。")
         return rc if rc > 0 else 2
+    if checking:
+        return 0
     log("TC-02 安装和预检通过。未触发推理、演练通知或启用定时器。")
     log("验收入口 /opt/inference-regression/deploy/daily/tc02.sh")
     return 0
@@ -218,6 +235,10 @@ def main(argv=None):
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--download-only", action="store_true", help="仅取包和校验，生成可转移目录")
     mode.add_argument("--verify-only", action="store_true", help="仅校验本地部署包，不联网")
+    mode.add_argument("--check", action="store_true", help="仅检查首次安装输入或已有站点，不安装或启用服务")
+    parser.add_argument("--work-root", help="首次部署的工作目录，默认 /data/zsx，报告写入其下的 reports/ucm-daily")
+    parser.add_argument("--model", help="首次部署时指定 MiniMax-M2.7 FP8 完整目录，默认在 /data/models 下查找")
+    parser.add_argument("--image", help="首次部署时指定本机 vLLM-Ascend 基础镜像名称或 ID")
     parser.add_argument("--archive", type=Path, help="指定本地 tc02-a2.tar，默认查找当前目录和脚本目录")
     parser.add_argument("--ca-bundle", type=Path, help="下载用的可信 CA，默认读取 UCM_CA_BUNDLE")
     args = parser.parse_args(argv)
@@ -225,15 +246,28 @@ def main(argv=None):
     if args.verify_only and source is None:
         raise ValueError("未找到本地包，请将 tc02-a2.tar 与脚本放在一起或指定 --archive")
     deploying = not (args.download_only or args.verify_only)
+    custom = any(value is not None for value in (args.model, args.image, args.work_root))
+    if not deploying and custom:
+        raise ValueError("--model、--image 和 --work-root 仅用于安装或 --check")
     if deploying:
-        check_host()
+        check_host(check_only=args.check)
+        if custom and (SITE / "nightly.json").exists():
+            raise ValueError(f'已有站点请修改 {SITE}/nightly.json 的 models["MiniMax-M2.7"] 或 images.minimax，'
+                             f'工作目录请修改 {SITE}/daily.env 的 UCM_DOCKER_WORK_ROOT 和 UCM_DAILY_ARCHIVE。'
+                             '再运行 python3 install.py --check')
+        if args.work_root is not None and ("'" in args.work_root or not Path(args.work_root).is_absolute()):
+            raise ValueError("--work-root 需填写不含单引号的绝对路径")
+        if args.model is not None and not Path(args.model).is_absolute():
+            raise ValueError("--model 需填写容器外模型完整目录，如 /data/models/MiniMax-M2.7")
+        if args.image is not None and (not args.image.strip() or os.getenv("UCM_DAILY_IMAGE")):
+            raise ValueError("--image 需要有效的基础镜像，不能与成品镜像 UCM_DAILY_IMAGE 同时设置")
         parser_zip = ROOT / ".daily-deps/pyyaml.zip"
         if parser_zip.is_symlink():
             raise ValueError("请核对已安装的 YAML 依赖，拒绝符号链接")
-        if (source is None and (SITE / "nightly.json").is_file()
+        if ((args.check or source is None) and (SITE / "nightly.json").is_file()
                 and parser_zip.is_file() and digest(parser_zip) == PARSER_SHA256):
             log("发现同版站点，复用已有配置和镜像。")
-            return prepare([ROOT / "deploy/daily/tc02.sh", "prepare"])
+            return prepare([ROOT / "deploy/daily/tc02.sh", "check" if args.check else "prepare"])
     ca = args.ca_bundle or os.getenv("UCM_CA_BUNDLE")
     with tempfile.TemporaryDirectory(prefix=".tc02-", dir=Path.cwd() if args.download_only else None) as name:
         archive = obtain(Path(name), source, ca)
@@ -245,7 +279,13 @@ def main(argv=None):
             (dest / (ARCHIVE + ".sha256")).write_bytes(f"{SHA256}  {ARCHIVE}\n".encode("ascii"))
             log(f"请将整个目录传到 A2，在目录中运行 python3 install.py。目录为 {dest}")
         elif deploying:
-            return prepare([kit / "install-tc02.sh"])
+            command = [kit / "install-tc02.sh"]
+            if args.check:
+                command.append("check")
+            options = {k: v for k, v in (("UCM_MODEL", args.model), ("ENGINE_IMAGE", args.image),
+                                         ("UCM_INSTALL_WORK_ROOT", args.work_root))
+                       if v is not None}
+            return prepare(command, **options)
     return 0
 
 
