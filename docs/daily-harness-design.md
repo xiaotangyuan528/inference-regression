@@ -144,6 +144,12 @@ python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 - **还原。** 9 个内部文件通过校验。从包内 Git bundle 独立克隆，提交和分支一致，Git 完整性检查通过。在未预装 PyYAML 的隔离环境中使用包内解析器，预览发现 5 组，只启用 TC-02。
 - **复测。** 还原后再次通过 198 项离线测试。Linux 本地 DSH 运行 `83e8060e-19ff-4526-8a4b-bf8fe49b2dbe` 和 `d4bc5ba5-3a78-42de-afd6-ae28efe32d38` 分别完成 7 和 10 次决策。补充的 Docker＋DSH 双组模拟联跑通过。模拟边界同上，A2 正式运行状态保持待验收。
 
+### 首次部署入口（2026-12-17）
+
+- [install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261217.2/install.py) 是可单独下载的 Python 入口，[源码与测试](https://github.com/xiaotangyuan528/inference-regression/commit/2dea9f84d560908b4fb937b82c7fccf0e9acc918)独立于部署包。A2 首次运行 `python3 install.py`，自动取得并校验上面的固定包，调用原有安装器完成镜像、站点、系统服务和预检。跨区可先执行 `--download-only`，在 A2 复用同一命令。操作见[首次部署](tc02-download.md#1-首次部署)。
+- 入口保持原有执行边界。安装不会启用定时器或发送通知。正式执行仍由 `kvclient-daily.service → nightly.py → matrix.py → run-a2-docker-daily.sh dsh` 进入固定镜像，由 DSH 逐步决策。安装提示 `CHECK_RESULT=ready` 只表示预检通过。
+- 该分支新增 [11 项安装回归](../tests/test_first_install.py)。合计 176 项 Python、17 项 Node.js、16 项 Docker 测试通过。DSH 离线验证 TC-02 运行 ID 为 `fd7dbdeb-1630-4241-96eb-65a5a3a990cb`，临时扩展组为 `28822e8f-2038-4a83-98cd-f987421cc295`。隔离 Linux 环境用真实 Git bundle 和交互终端演练首次安装及同版复检，配置未变，未重复构建。安装演练中的 ARM64 设备、Docker 构建、systemd 和候选服务均为模拟，A2 正式验收进度未改变。
+
 ## 05 下一步计划
 
 | 顺序 | 执行内容 | 完成依据 |

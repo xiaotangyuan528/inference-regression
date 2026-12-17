@@ -17,11 +17,13 @@ Linux ARM64 宿主机需要 Python 3.10+、Git、Docker、systemd、Ascend 驱�
 
 ### A2 验收操作
 
-从 [TC-02 下载页](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261217.2) 获取安装包和校验文件，或使用[一行下载命令](tc02-download.md)。绿区只使用 HTTPS 读取官方 develop 提交、候选标签及 Release 文件。Git 只在本地读取包内的 Git bundle。保持 `UCM_AUTO_BUILD=0` 和 `UCM_RC_PUBLISH=0`，不要在绿区配置 GitHub 写入凭据。
+**首次部署优先使用 [install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261217.2/install.py)。** 在 A2 宿主机以 root 运行 `python3 install.py`，按提示提供本地镜像、模型和站点信息。仅转移文件可先在下载机执行 `python3 install.py --download-only`。详见[首次部署](tc02-download.md#1-首次部署)。安装成功后直接进入下方异常演练和定时运行，无需再解包或运行其他安装器。
+
+如需手动部署，从 [TC-02 下载页](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261217.2) 获取安装包和校验文件，或使用[一行下载命令](tc02-download.md)。绿区只使用 HTTPS 读取官方 develop 提交、候选标签及 Release 文件。Git 只在本地读取包内的 Git bundle。保持 `UCM_AUTO_BUILD=0` 和 `UCM_RC_PUBLISH=0`，不要在绿区配置 GitHub 写入凭据。
 
 在 A2 宿主机上准备一份经过核对的推理基础镜像、MiniMax-M2.7 FP8 权重、8 张已分配的空闲 910B3 和可用的 DSH 模型网关。只在首次部署时配置这些信息。宿主机需要能校验 GitHub HTTPS 证书并访问小鲁班。
 
-**首次部署**。使用离线移交包时，先在独立目录核对外层文件摘要，再执行下面的命令。输入已验证的基础镜像、权重目录和本机凭据。只在 A2 终端输入凭据。接收人填自己的工号。
+**手动安装备选方式**。使用离线移交包时，先在独立目录核对外层文件摘要，再执行下面的命令。输入已验证的基础镜像、权重目录和本机凭据。只在 A2 终端输入凭据。接收人填自己的工号。
 
 ```bash
 sha256sum -c tc02-a2.tar.sha256 && tar -xf tc02-a2.tar && bash tc02-a2/install-tc02.sh

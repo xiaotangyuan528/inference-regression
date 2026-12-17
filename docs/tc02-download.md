@@ -4,7 +4,29 @@
 
 **这次只验收 TC-02。** 在 A2 上用固定 Docker 镜像和 DSH，验证 MiniMax-M2.7 FP8 通过 vLLM-Ascend、UCM Connector、KV Client 逐层写入 FAKE，重启引擎后回读。其他四组保持关闭。
 
-## 1. 从 GitHub 下载
+## 1. 首次部署
+
+**在 A2 上只需一个入口。** [下载 install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261217.2/install.py) 到空目录，以 root 进入该目录执行。
+
+```bash
+python3 install.py
+```
+
+脚本只用 Python 标准库。首次调用自动下载并校验固定版本 `tc02-a2-20261217.2`，从包内 Git bundle 还原框架到 `/opt/inference-regression`，沿用原有安装器制作固定 Docker 镜像、填写站点配置、安装服务单元并预检。部署前请备好第 2 节的本机资源。DSH Key 和小鲁班 Token 在终端隐藏输入，勿写入命令或仓库。
+
+| 使用场景 | 操作 |
+|---|---|
+| A2 可直接从 GitHub 下载 | 上述一条命令即可。单连接慢时自动分段下载，支持有限重试 |
+| 只能搬运文件 | 在可下载的机器运行 `python3 install.py --download-only`。将生成的整个目录复制到 A2，在该目录运行 `python3 install.py` |
+| 已有本版部署包 | 将 `tc02-a2.tar` 与脚本放在同一目录，或使用 `python3 install.py --archive /path/to/tc02-a2.tar`。只检查本地包可用 `--verify-only` |
+| 本机信任链需要额外证书 | 使用 `python3 install.py --ca-bundle /path/to/company-ca.pem`。安装时也在站点配置提示中填写 CA 路径，供以后每日任务使用 |
+| 同版复检 | 再次运行 `python3 install.py`。保留已有镜像和配置，不会自动升级其他版本或覆盖本地修改 |
+
+出现 `CHECK_RESULT=ready` 且安装命令退出码为 0 表示预检完成。未自动启用定时器、启动正式推理或发送通知。若预检显示 `release-build-required`，按第 2 节补齐候选包。部署包支持离线搬运，每日选包和正式验收仍需要网络。
+
+[安装脚本源码](../install.py)的 SHA-256 为 `c1d352bf270cf607515733e5fc1738854ade323930707530ddbe82261cff382d`。安装器独立于归档框架，使用已校验的 `cf44209`，无需从分支重新构建包。
+
+### 备用下载方式
 
 **方法一，浏览器下载。** 下载 [tc02-a2.tar](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261217.2/tc02-a2.tar) 和 [tc02-a2.tar.sha256](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261217.2/tc02-a2.tar.sha256)，将两个文件放到 A2 的同一个空目录。在该目录以 root 执行下面一行。GitHub 自动生成的 Source code 压缩包缺少离线工具。
 
