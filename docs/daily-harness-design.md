@@ -136,6 +136,14 @@ python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 
 另四组仍需目标机分别验证。首批只覆盖 KV Client＋FAKE，真实 ASU 盘框与正式版本评测单独安排。既往候选构建与下载证据保存在[历史记录](daily-evidence-history.md)。
 
+### A2 部署包交付复核（2026-12-17）
+
+[tc02-a2-20261217.2](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261217.2) 固定在 [cf44209](https://github.com/xiaotangyuan528/inference-regression/commit/cf442094e17f4820e5e64265d1292e122316df43)。保留旧版以便回退。本次交付验证不需要在绿区配置 GitHub 写入凭据。
+
+- **取包。** [部署包](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261217.2/tc02-a2.tar)共 236,431,360 字节，[SHA-256](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261217.2/tc02-a2.tar.sha256) 为 `2a7f811359bf457ba9714e3753428f5c2420e46ea7a1d23e75ff2d52a21a9858`。未登录状态下完整回读，摘要一致。工作站单连接下载过慢，已停止该次下载。使用[本版分段下载工具](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261217.2/download-tc02-parts.py)执行 `python3 download-tc02-parts.py` 已成功取包并校验。该附件只传输文件，不参与定时运行。
+- **还原。** 9 个内部文件通过校验。从包内 Git bundle 独立克隆，提交和分支一致，Git 完整性检查通过。在未预装 PyYAML 的隔离环境中使用包内解析器，预览发现 5 组，只启用 TC-02。
+- **复测。** 还原后再次通过 198 项离线测试。Linux 本地 DSH 运行 `83e8060e-19ff-4526-8a4b-bf8fe49b2dbe` 和 `d4bc5ba5-3a78-42de-afd6-ae28efe32d38` 分别完成 7 和 10 次决策。补充的 Docker＋DSH 双组模拟联跑通过。模拟边界同上，A2 正式运行状态保持待验收。
+
 ## 05 下一步计划
 
 | 顺序 | 执行内容 | 完成依据 |
