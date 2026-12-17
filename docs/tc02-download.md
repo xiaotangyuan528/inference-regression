@@ -4,6 +4,28 @@
 
 **这次只验收 TC-02。** 在 A2 上用固定 Docker 镜像和脚本编排，验证 MiniMax-M2.7 FP8 通过 vLLM-Ascend、UCM Connector、KV Client 逐层写入 FAKE，重启引擎后回读。其他四组保持关闭。
 
+## 从 .5 增量更新到 .6
+
+已用 `tc02-a2-20261217.5` 安装的站点只需[下载增量包](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261217.6/update-from-5.bundle)。更新过程保留本地镜像、模型、服务单元及站点文件。新安装直接使用第 1 节。以下操作在 A2 宿主机执行。服务运行中、工作区有本地修改或提交不符时会停止。
+
+```bash
+(
+set -eu
+cd /opt/inference-regression
+case $(systemctl show -p ActiveState --value kvclient-daily.service) in inactive|failed) ;; *) echo '请先确认每日服务空闲'; exit 2 ;; esac
+[ "$(git rev-parse HEAD)" = bed332b77644f45ef4c22ad8f13b4181e0cdba06 ] || { echo '不属于 .5 部署，请先核对版本'; exit 2; }
+[ -z "$(git status --porcelain)" ] || { echo '有本地改动，已停止'; exit 2; }
+f=$(mktemp)
+trap 'rm -f -- "$f"' EXIT
+curl -q -fLsS --proto '=https' --proto-redir '=https' --retry 3 -o "$f" https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261217.6/update-from-5.bundle
+echo "95e37e372fae9453c7c76c8ca7f48e318cd2edcfef493a12e54f00c8bff3b94d  $f" | sha256sum -c -
+git fetch --no-tags "$f" HEAD
+git merge --ff-only FETCH_HEAD
+)
+```
+
+若终端访问 GitHub 时出现自签名证书错误，先通过可信渠道核对上面的 SHA-256，必要时仅将此处的 `curl -q -fLsS` 改为 `curl -q -kfLsS`。保留摘要核对。更新成功后，按[已有站点的通知、代理和证书](#已有站点的通知代理和证书)配置代理、通知和后续取包策略，并运行预检。
+
 ## 1. 首次部署
 
 **宿主机支持 Python 3.9.9。** 服务使用 `/usr/bin/python3`。推理容器使用 CPython 3.12 安装 `cp312` 候选包，宿主机无需安装该 Wheel。已有 3.9.9 的机器请使用本页的 .6 安装器及同版部署包，.4 及更早安装器要求 Python 3.10 或以上。
