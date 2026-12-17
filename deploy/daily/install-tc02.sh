@@ -16,12 +16,15 @@ test -d /run/systemd/system || { echo '需要宿主机 systemd' >&2; exit 2; }
 expected=$(cat framework-commit.txt)
 [[ $expected =~ ^[0-9a-f]{40}$ && ! -L $root ]] || exit 2
 if [[ ! -e $root ]]; then
-  git clone --no-local --single-branch --branch codex/kvclient-tc-02 "$kit/framework.bundle" "$root"
+  git clone --no-local --single-branch --branch codex/kvclient-case-suites "$kit/framework.bundle" "$root"
 fi
 if [[ $(git -C "$root" rev-parse HEAD) != "$expected" || -n $(git -C "$root" status --porcelain) ]]; then
   echo "保留 $root 的现有工作。请在核对并备份后部署 $expected。" >&2
   exit 2
 fi
+[[ ! -L "$root/.daily-deps" ]] || exit 2
+install -d -m 700 "$root/.daily-deps"
+install -m 600 "$kit/pyyaml.zip" "$root/.daily-deps/pyyaml.zip"
 printf '验收代码 %s\n' "$expected"
 if [[ ! -e /etc/ucm-daily/nightly.json ]]; then
   if [[ -z ${UCM_MODEL:-} ]]; then

@@ -1,0 +1,4 @@
+# Independent of suite discovery. Reducing the daily scope cannot narrow this gate.
+scope: [TC-01, TC-02, TC-03, TC-04, TC-05]
+wheel_required: [TC-01, TC-02, TC-05]
+weekday: 5

@@ -17,7 +17,7 @@ Linux ARM64 宿主机需要 Python 3.10+、Git、Docker、systemd、Ascend 驱�
 
 ### A2 验收操作
 
-从 [TC-02 下载页](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261217.1) 获取安装包和校验文件，或使用[一行下载命令](tc02-download.md)。绿区只使用 HTTPS 读取官方 develop 提交、候选标签及 Release 文件。Git 只在本地读取包内的 Git bundle。保持 `UCM_AUTO_BUILD=0` 和 `UCM_RC_PUBLISH=0`，不要在绿区配置 GitHub 写入凭据。
+从 [TC-02 下载页](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261217.2) 获取安装包和校验文件，或使用[一行下载命令](tc02-download.md)。绿区只使用 HTTPS 读取官方 develop 提交、候选标签及 Release 文件。Git 只在本地读取包内的 Git bundle。保持 `UCM_AUTO_BUILD=0` 和 `UCM_RC_PUBLISH=0`，不要在绿区配置 GitHub 写入凭据。
 
 在 A2 宿主机上准备一份经过核对的推理基础镜像、MiniMax-M2.7 FP8 权重、8 张已分配的空闲 910B3 和可用的 DSH 模型网关。只在首次部署时配置这些信息。宿主机需要能校验 GitHub HTTPS 证书并访问小鲁班。
 
@@ -62,10 +62,12 @@ systemd 252 起提供 [TRIGGER_UNIT 等触发信息](https://man7.org/linux/man-
 
 ### 启用范围和异常处理
 
-- [新部署模板](../examples/nightly.json)使用 `"enabled_cases": ["TC-02"]`。未启用的用例列入 `inactiveCases`，不检查对应仓库、镜像、模型或 Master。启用列表不能为空、重复或包含未知编号。启用的用例缺配置，整批记为未完成。
-- 旧配置省略 `enabled_cases` 时仍要求五组。升级已有主机时，先备份并显式填写启用清单，核对 TC-02 引用的镜像别名、完整成品镜像 ID 和模型目录。部署脚本不会替换已有配置。
-- 启用新用例前先独立验证其镜像、模型、Connector 和断言。通过后在同一个 `cases` 配置中补齐资源并加入 `enabled_cases`，例如 `["TC-02", "TC-05"]`。按编号依次运行，每组容器独立，同一批同一候选只下载一次。某个候选下载失败只阻断依赖它的用例。
-- 所有已启用组通过才算本批通过。启用不足五组时 `rc.status=not-applicable`，即使周五且打开发布开关，也不会更新 Release。启用五组后沿用原有 UCM 周级门禁。缺少公共依赖或无法确定上游提交时，整批未完成。
+- 第 2 版[站点配置](../examples/nightly.json)只保存环境差异。[每日默认配置](../config/nightly.yaml)指定测试根目录和套件，[套件清单](../testcases/kvclient/suite.yaml)决定启用范围和顺序。默认只运行 TC-02，未启用的用例列入 `inactiveCases`，不下载其候选或检查其物理资源。清单为空、编号冲突、找不到启用目录时，整批在联网前停止。
+- 兼容旧版带 `cases` 的站点文件。旧版仍按原 `enabled_cases` 执行，缺少该字段时按原五组执行。要切换到套件管理，先备份旧文件，在新版站点模板中按镜像别名填 `images`、按模型名称填 `models`，将物理卡填入 `resources.devices`，并移除旧的 `cases` 和 `enabled_cases`。对照新旧计划后切换。安装器不覆盖已有站点配置。
+- 新用例先按[用例指南](../testcases/README.md)验证。已有资源可直接复用。若增加模型或镜像，先准备相应资源，再把已验收编号加入套件清单。每组使用独立容器，同一候选每批只下载一次。某组配置、镜像、服务或断言失败会保留该组结论，其余可运行组继续执行。
+- 全部已启用组通过才算本批通过。缺少[发布策略](../config/release.yaml)规定的任一组时，`missingReleaseCases` 列出缺项，`rc.status=not-applicable`。未纳入策略的草稿不影响门禁。缺少公共依赖或无法确定上游提交时，整批未完成。
+
+运行 `python3 scripts/daily/nightly.py --plan` 预览仓库默认计划，或用 `python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan` 查看站点计划。计划预览不联网、不占卡。实际部署仍需执行下文的资源预检。
 
 ## 1. 镜像和资源
 
@@ -84,7 +86,7 @@ docker build --build-arg ENGINE_IMAGE="${ENGINE_IMAGE:?}" -t "${OUTPUT_IMAGE:?}"
 docker image inspect "$OUTPUT_IMAGE" --format '{{.Id}} {{.Architecture}} {{json .Config.Labels}}'
 ```
 
-固定镜像完整 sha256 ID。Mooncake 镜像标签 kvclient.mooncake.commit、实际 Store 标记文件、nightly.json 中的 mooncake_sha、插件清单必须相符。升级时同步更新镜像与配置。当前镜像方案未在目标机验收。
+固定镜像完整 sha256 ID。Mooncake 镜像标签 kvclient.mooncake.commit、实际 Store 标记文件、每日配置中的 mooncake_sha、插件清单必须相符。升级时同步更新镜像与配置。当前镜像方案未在目标机验收。
 
 ### 一次制作成品镜像
 
@@ -139,7 +141,7 @@ bash deploy/daily/setup.sh
 
 | 文件 | 需要填写 |
 |---|---|
-| nightly.json | 已启用组的成品镜像 ID、模型实际路径、分配的物理卡号。defaults 可在每个用例覆盖。TC-02 使用八卡，非 FP8 昇腾量化权重应按实际情况改为 default。每组单机 TP 等于卡数 |
+| nightly.json | 新版只指定 `version: 2` 和站点差异，如 `images.minimax` 的完整成品镜像 ID、`models.MiniMax-M2.7` 的实际绝对路径、`resources.devices` 的物理卡列表。TC-02 默认使用八卡 FP8。其他量化版本要独立验证。 |
 | daily.env | 填写 UCM_DSH_API_KEY、UCM_DSH_MODEL 和支持 Anthropic 流式协议的 /v1/messages 地址 UCM_DSH_UPSTREAM。配置小鲁班接收人和 Token，首次验收保留 UCM_NOTIFY_WHEN=always。按需填写可信 CA、代理。凭据文件权限 600，使用 systemd EnvironmentFile 语法 |
 | mooncake.json | 只启用 TC-02 时无需配置。启用 Mooncake 用例时按引擎和传输网络核对实际地址、协议及正数本地缓冲区。模板用于本机 Master。框架强制将 global_segment_size 设为 0，以便验证 FAKE 回读 |
 
@@ -186,7 +188,7 @@ systemctl list-timers kvclient-daily.timer
 
 ## 4. 选包与异常处理
 
-- 每批只读取一次官方 develop。任意新提交均按新版本处理，运行中合入的变更留到下一批。Mooncake 接口固定为 `nightly.json` 的 `mooncake_sha`，升级时同步更新 Store 镜像。每仓按版本号比较最新标签。源码匹配时复用，否则在自动构建模式下独立递增该仓 rc 序号，首次从 0.1.0rc1 开始。构建账户只更新 [UCM Fork](https://github.com/xiaotangyuan528/unified-cache-management/tree/codex/kvclient-pinned) 和 [Mooncake Fork](https://github.com/xiaotangyuan528/Mooncake/tree/codex/kvclient-plugin) 的专用分支及其标签。
+- 每批只读取一次官方 develop。任意新提交均按新版本处理，运行中合入的变更留到下一批。Mooncake 接口固定为每日配置的 `mooncake_sha`，升级时同步更新 Store 镜像。每仓按版本号比较最新标签。源码匹配时复用，否则在自动构建模式下独立递增该仓 rc 序号，首次从 0.1.0rc1 开始。构建账户只更新 [UCM Fork](https://github.com/xiaotangyuan528/unified-cache-management/tree/codex/kvclient-pinned) 和 [Mooncake Fork](https://github.com/xiaotangyuan528/Mooncake/tree/codex/kvclient-plugin) 的专用分支及其标签。
 - 同时需要两仓时并行提交。每仓等待自己这一版的清单，`build_wait_seconds` 默认 3000 秒，每 30 秒轮询。主机在等待期内重启后重跑，会继续等已记录的同一标签。触发失败、等待超时或摘要错配仅阻断相关组。出包关闭时缺包直接报告未完成。共同前提如官方源码不可读、DSH 配置缺失会阻断整批。
 - 宿主机选包后锁定清单 SHA-256，下载到批次临时目录。各容器从只读挂载复制后再次校验。批次退出时清理临时目录，保留每组实际使用的文件和报告。正式运行要求可信 HTTPS。该机制识别批次内制品变更，不能替代发布方签名。
 - 清单和包读取超时、连接中断、响应短于声明长度或临时 HTTP 错误最多尝试三次。出包时清单 404 表示尚未就绪。选包锁定之后，下载出现 404、证书错误、版本或校验值不符会阻断该组。宿主机给容器启动和工具准备预留 600 秒，超时只尝试停止标签与本轮运行 ID 一致的容器。
@@ -211,22 +213,22 @@ systemctl list-timers kvclient-daily.timer
 
 `summary.json` 的 `source` 和 `repositories` 给出目标提交、两仓选包或构建状态。`sameAsPrevious` 比较与上一次正式选包的清单摘要，首次或上次未选中该仓时为 null。`caseStatus` 是已启用组的执行结果，`rc` 单独记录 Wheel 放行结论。命令返回非零时先区分用例失败、批次缺项和发布接口错误。
 
-1. [发布门禁](../scripts/daily/promotion.py) 仅接受配置完整的五组 DSH 批次。复查 TC-01、TC-02、TC-05 的三个独立运行 ID、镜像、模型和缓存模式、逐步决策、写入与回读断言、原始清单和 Wheel 文件摘要。Mooncake 两组独立记录。手动调试、预检、脚本执行、缺证据或混用版本都不能放行。
+1. [发布门禁](../scripts/daily/promotion.py) 要求 DSH 批次包含策略指定的五组，可额外执行其他用例。复查 TC-01、TC-02、TC-05 的三个独立运行 ID、镜像、模型和缓存模式、逐步决策、写入与回读断言、原始清单和 Wheel 文件摘要。Mooncake 两组独立记录。手动调试、预检、脚本执行、缺证据或混用版本都不能放行。
 2. `blocked` 表示缺少合格证据。`eligible` 表示证据齐备，未到周五或未开启发布。判断依据为宿主机批次开始时的本地日期。
 3. 周五开启发布时，再读 GitHub 的原预发布页并核对清单和 Wheel 的远端摘要。对同一预发布页更新标题和说明，标为 Weekly RC，保留预发布属性、标签、文件及下载地址。不重新构建，不发布绿区正式版。成功记为 `published`，同一版重复执行记为 `already-published`。
-4. 远端摘要缺失、身份不符、接口异常或权限不足时记为 `error`，保留用例结论并告警。公共页面只写固定用例编号和版本摘要，原始日志及机器信息留在主机。
+4. 远端摘要缺失、身份不符、接口异常或权限不足时记为 `error`，保留用例结论并告警。公共页面只写必选检查通过结论和版本摘要，原始日志及机器信息留在主机。
 
 ## 5. 无卡复测
 
-Linux 下用 Python 3.10+ 和 Node 22+ 运行基础测试。可选项 `--docker` 需要可用 Docker 及已准备的本地 CPU 测试镜像，镜像包含 /bin/sh、awk、sleep 和 python3，默认名为 ucm-cpu-validation:v2，可通过 REGRESSION_IMAGE 指定。可选项 `--dsh` 需要 PATH 中的 dsh 0.2.2-rc.1。一次运行可同时选择两项。
+Linux 下用 Python 3.10+ 和 Node 22+ 运行基础测试。离线安装包已提供 PyYAML 6.0.3。源码开发环境先执行 `python3 -m pip install -r requirements-daily.txt`。可选项 `--docker` 需要可用 Docker 及已准备的本地 CPU 测试镜像，镜像包含 /bin/sh、awk、sleep 和 python3，默认名为 ucm-cpu-validation:v2，可通过 REGRESSION_IMAGE 指定。可选项 `--dsh` 需要 PATH 中的 dsh 0.2.2-rc.1。一次运行可同时选择两项。
 
 ```bash
 bash scripts/check-daily-offline.sh --docker --dsh
 ```
 
-回环测试启动临时本地模型接口，模拟一次响应截断。真实 DSH 客户端通过框架选择任务，六个任务使用测试数据，不读取生产 API Key，不发送通知。输出 OFFLINE_CHECKS_OK 仅代表已选择的离线测试通过。
+回环测试通过临时本地模型接口模拟一次响应截断，真实 DSH 客户端分别执行 TC-02 默认图与临时 TC-06 扩展图。后者增加两次健康检查和一个用例自定义断言。业务执行使用测试数据，不读取生产 API Key，不发送通知。输出 OFFLINE_CHECKS_OK 仅代表已选择的离线测试通过。
 
-如果能访问 GitHub，可单独校验当前已发布的可配对版本。此命令仅做下载诊断，不保证所选版本对应最新 develop。命令在临时目录校验 Wheel 内容、插件清单、文件摘要和 ELF 架构，不安装模型或加载插件，不会发布版本。默认按 examples/nightly.json 的启用范围只校验 Wheel，使用 `--config` 可指定部署配置。
+如果能访问 GitHub，可单独校验当前已发布的可配对版本。此命令仅做下载诊断，不保证所选版本对应最新 develop。命令在临时目录校验 Wheel 内容、插件清单、文件摘要和 ELF 架构，不安装模型或加载插件，不会发布版本。默认按套件清单的启用范围只校验 Wheel，使用 `--config` 可指定部署配置。
 
 ```bash
 python3 scripts/daily/releases.py --verify

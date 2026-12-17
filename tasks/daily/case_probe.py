@@ -9,7 +9,7 @@ from pathlib import Path
 from urllib.request import ProxyHandler, Request, build_opener
 
 import cache_evidence as evidence
-from criteria import valid_report
+from criteria import native_layerwise, valid_report
 
 WRITE = ("ucm:save_bytes_total", "ucm:connector_save_kv_layer_duration_ms_count")
 READ = (
@@ -61,9 +61,9 @@ def make_payload(profile):
     }
 
 
-def counters(raw):
+def counters(raw, extra=()):
     result = {}
-    accepted = (*WRITE, *READ, *ERRORS, *evidence.METRICS)
+    accepted = (*WRITE, *READ, *ERRORS, *evidence.METRICS, *extra)
     for line in raw.splitlines():
         match = re.fullmatch(r"([\w:]+)(\{.*\})?\s+(\S+)(?:\s+\d+)?", line)
         if match and match[1] in accepted:
@@ -82,6 +82,14 @@ def difference(before, after):
         name = key.split("{", 1)[0]
         deltas[name] = deltas.get(name, 0) + value - before.get(key, 0)
     return deltas
+
+
+def evaluate_minimums(minimums, deltas, checks, missing):
+    for name, minimum in minimums.items():
+        if name not in deltas:
+            missing.append(name)
+        else:
+            checks["minimum:" + name] = deltas[name] >= minimum
 
 
 def cache_files(cache):
@@ -118,6 +126,7 @@ def run(profile, out, cache, session, url):
     phase = out.name
     if phase not in {"write", "readback"}:
         raise Incomplete(f"Unknown case phase: {phase}")
+    minimums = profile.get("minimum_deltas", {}).get(phase, {})
     opener = build_opener(ProxyHandler({}))
 
     def request(path, payload=None):
@@ -131,7 +140,7 @@ def run(profile, out, cache, session, url):
         (out / f"metrics-{label}.txt").write_text(raw, encoding="utf-8")
         files = cache_files(cache)
         write_json(out / f"files-{label}.json", files)
-        return counters(raw), files
+        return counters(raw, minimums), files
 
     request("/health")
     payload = make_payload(profile)
@@ -145,7 +154,7 @@ def run(profile, out, cache, session, url):
         payload = stored
     write_json(out / "request.json", payload)
     before, files_before = snapshot("before")
-    extended = profile["id"] != "TC-02"
+    extended = not native_layerwise(profile)
     events = session / "callbacks.log"
     offset = events.stat().st_size if events.exists() else 0
     keys = set()
@@ -195,6 +204,7 @@ def run(profile, out, cache, session, url):
                 checks["written_objects_read"] = bool(accessed)
         if extended:
             checks["connector_evidence"] = not unavailable
+        evaluate_minimums(minimums, deltas, checks, unavailable)
         write_json(out / "io.json", {"objects": objects, "callbacks": callbacks})
         if (not checks["answer_correct"] or not checks["no_cache_errors"]
                 or (all(checks.values()) and not unavailable) or time.monotonic() >= deadline):
@@ -208,7 +218,7 @@ def run(profile, out, cache, session, url):
         "case_id": profile["id"], "checked": len(checks), "passed": passed,
         "failed": len(checks) - passed, "checks": checks,
     }
-    if not report["failed"] and not valid_report(report, profile["id"], phase):
+    if not report["failed"] and not valid_report(report, profile["id"], phase, profile):
         raise Incomplete("Case report is missing mandatory evidence")
     write_json(out / "test-report.json", report)
     print(json.dumps(report), flush=True)

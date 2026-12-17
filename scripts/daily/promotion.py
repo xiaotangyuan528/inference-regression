@@ -9,12 +9,11 @@ import urllib.request
 
 import candidates
 import delivery
-import matrix
+from matrix import plans
 import releases
-from criteria import valid_report
+from criteria import phases, valid_report
 from evidence import document, verify_decisions
 
-REQUIRED = ("TC-01", "TC-02", "TC-05")
 API = "https://api.github.com/repos/xiaotangyuan528/unified-cache-management/releases/"
 MARKER = "<!-- kvclient-weekly-rc "
 FAILURES = (HTTPException, OSError, KeyError, IndexError, TypeError, ValueError, subprocess.SubprocessError)
@@ -38,22 +37,26 @@ def verify_wheel_case(folder, name, row, wheel):
         raise ValueError("Invalid DSH session index")
     detail = document(session / "daily-result.json")
     profile = document(session / "case.json")
-    expected = document(matrix.PROFILES / (name + ".json"))
+    expected = document(folder / "plans" / name / "case.json")
+    if (expected["id"] != name or plans.digest(expected) != row.get("planSha256")
+            or expected["connector"] != "ucm"):
+        raise ValueError("Untrusted case definition")
     image = row["resources"]["image"]
     if (detail["runId"] != identifier or detail["mode"] != "dsh" or detail["exitCode"] != 0
             or detail["status"] != "passed" or detail["phase"] != "passed"
             or profile["id"] != name or profile["connector"] != "ucm"
             or any(profile.get(key) != expected.get(key)
-                   for key in ("engine", "model", "layerwise", "transfer_mode"))
+                   for key in ("engine", "model", "layerwise", "transfer_mode", "workflow", "acceptance",
+                               "prompt", "verifier_sha256", "suite"))
             or not re.fullmatch("sha256:[0-9a-f]{64}", image)
             or (session / "image-id.txt").read_text().strip() != image):
         raise ValueError("Case or pinned image mismatch")
     run = session / identifier
-    if row["decisionCount"] != verify_decisions(run):
+    if row["decisionCount"] != verify_decisions(run, expected["workflow"]):
         raise ValueError("Changed DSH decision history")
     output = run / "output"
-    for task in ("write", "readback"):
-        if not valid_report(document(output / task / "test-report.json"), name, task):
+    for task in phases(expected):
+        if not valid_report(document(output / task / "test-report.json"), name, task, expected):
             raise ValueError(f"Invalid {task} assertions")
     releases.verify_local("wheel", wheel, output)
     return identifier
@@ -107,7 +110,7 @@ def publish(wheel, credential):
     if remote["name"] != tag:
         raise ValueError("Candidate title was edited externally")
     notes = (body.rstrip() + "\n\n" + marker + "\n"
-             "Weekly RC · UCM + KV Client (FAKE). TC-01, TC-02 and TC-05 passed.\n\n"
+             "Weekly RC · UCM + KV Client (FAKE). All mandatory Wheel checks passed.\n\n"
              f"Source {wheel['source_sha']} · Wheel SHA-256 {wheel['sha256']}")
     updated = _github(str(remote["id"]), token, {"name": title, "body": notes, "prerelease": True})
     _check_release(updated, tag, wheel)
@@ -116,14 +119,17 @@ def publish(wheel, credential):
     return "published"
 
 
-def evaluate(folder, report, env):
+def evaluate(folder, report, env, policy=None):
     """A Mooncake failure still fails the batch but cannot reject verified UCM evidence."""
-    due = datetime.fromtimestamp(report["started"]).isoweekday() == 5
-    gate = dict(status="blocked", required=list(REQUIRED), friday=due, verified={})
+    policy = policy or plans.rules()
+    weekday = datetime.fromtimestamp(report["started"]).isoweekday()
+    due = weekday == policy["weekday"]
+    gate = dict(status="blocked", required=policy["wheel_required"], due=due, friday=weekday == 5, verified={})
     try:
         if (report["mode"] != "dsh" or report["phase"] != "rc-gate" or folder.name != report["batch"]
-                or report.get("inactiveCases") or set(report.get("enabledCases", matrix.IDS)) != set(matrix.IDS)
-                or set(report["cases"]) != set(matrix.IDS) or report["configured"] != sorted(matrix.IDS)):
+                or not set(policy["scope"]) <= set(report["enabledCases"])
+                or set(report["cases"]) != set(report["enabledCases"])
+                or not set(policy["scope"]) <= set(report["configured"])):
             raise ValueError("Full DSH batch required")
         wheel = report["candidates"].get("wheel")
         if not wheel or wheel["source_sha"] != report["source"]:
@@ -131,7 +137,7 @@ def evaluate(folder, report, env):
         if wheel["base"] != releases.release_base("wheel", wheel["version"]):
             raise ValueError("Unexpected Wheel source")
         gate.update(version=wheel["version"], sha256=wheel["sha256"], source=wheel["source_sha"])
-        for name in REQUIRED:
+        for name in policy["wheel_required"]:
             gate["checking"] = name
             run_id = verify_wheel_case(folder, name, report["cases"][name], wheel)
             if run_id in gate["verified"].values():
@@ -141,7 +147,8 @@ def evaluate(folder, report, env):
     except FAILURES as exc:
         return dict(gate, error=delivery.problem(exc))
     if env.get("UCM_RC_PUBLISH") != "1" or not due:
-        return dict(gate, status="eligible", reason="report-only" if due else "not-friday")
+        pending = "not-friday" if policy["weekday"] == 5 else "not-release-day"
+        return dict(gate, status="eligible", reason="report-only" if due else pending)
     try:
         return dict(gate, status=publish(wheel, env.get("UCM_RC_TOKEN_FILE")))
     except FAILURES as exc:

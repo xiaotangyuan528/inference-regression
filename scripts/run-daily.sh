@@ -53,7 +53,13 @@ node --input-type=module - "$repo" "$session" "$resource" <<'JS'
 import fs from 'node:fs';
 import path from 'node:path';
 const [repo, session, resource] = process.argv.slice(2);
-const workflow = path.join(repo, (process.env.UCM_DAILY_WHEEL_BASE || process.env.UCM_ARTIFACT_KIND === 'mooncake') ? 'workflows/daily-wheel.json' : 'workflows/daily.json');
+const candidate = process.env.UCM_DAILY_WHEEL_BASE || process.env.UCM_ARTIFACT_KIND === 'mooncake';
+let workflow = path.join(repo, candidate ? 'workflows/daily-wheel.json' : 'workflows/daily.json');
+if (candidate && process.env.UCM_CASE_PROFILE) {
+  const plan = JSON.parse(fs.readFileSync(process.env.UCM_CASE_PROFILE, 'utf8'));
+  workflow = path.join(session, 'workflow.json');
+  fs.writeFileSync(workflow, JSON.stringify(plan.workflow, null, 2));
+}
 const task = path.join(repo, 'tasks/daily/dispatch.sh');
 fs.writeFileSync(process.env.UCM_WORKFLOW_CONFIG, JSON.stringify({
   runId: fs.readFileSync(path.join(session, 'run-id'), 'utf8').trim(), adapter: 'process', taskShell: 'bash', taskScript: task, cleanupScript: task,

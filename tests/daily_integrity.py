@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tasks/daily"))
 import case_probe
 import cache_evidence
 import criteria
+import plans
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -45,7 +46,7 @@ class Integrity(unittest.TestCase):
             return job.returncode, summary["exitCode"], summary["status"]
 
     def test_all_cases_require_each_business_check(self):
-        for name in criteria.RULES:
+        for name in plans.discover(plans.CASES, ["kvclient"])[0]:
             for phase in ("write", "readback"):
                 keys = criteria.required_checks(name, phase)
                 data = dict(case_id=name, checks=dict.fromkeys(keys, True),

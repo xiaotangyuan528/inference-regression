@@ -10,7 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tasks/daily"))
 from case_config import resolve
-from images import Catalog, prepare_case
+from images import Catalog
 
 
 def check_weights(folder):
@@ -100,7 +100,7 @@ def master(path):
 
 def inspect(row, name, env, archive, catalog=None):
     image = row["image"]
-    case = resolve(name, row["model"], row["devices"], variant=row.get("variant", "default"))
+    case = resolve(name, row["model"], row["devices"], variant=row.get("variant", "default"), profile=row.get("profile"))
     (catalog or Catalog()).prepare(image, row.get("image_source"), case, env.get("UCM_DAILY_MC_SHA"))
     size = check_weights(row["model"])
     if shutil.disk_usage(archive).free < row["min_disk_gib"] * 2**30:
@@ -122,36 +122,3 @@ def inspect(row, name, env, archive, catalog=None):
                 engine=case["engine"], image=image,
                 model=case["model"], connector=case["connector"], tpSize=case["tensor_parallel_size"],
                 modelVariant=case["model_variant"], port=row["port"])
-
-
-def init_tc02(target, image, model):
-    """Bind the first deployment to a tested image and local FP8 weights, without changing an existing one."""
-    if target.exists():
-        raise ValueError(f"Existing {target} left untouched. Review enabled_cases and image pins.")
-    if not Path(model).is_absolute():
-        raise ValueError("Use an absolute host model path")
-    template = Path(__file__).resolve().parents[2] / "examples/nightly.json"
-    cfg = json.loads(template.read_text(encoding="utf-8"))
-    row = cfg["cases"]["TC-02"]
-    row["model"] = model
-    cfg["images"][row["image"]] = image
-    resolve("TC-02", model, cfg["defaults"]["devices"], variant=row["variant"])
-    check_weights(model)
-    prepare_case(cfg, "TC-02", Catalog())
-    with target.open("x", encoding="utf-8") as stream:
-        json.dump(cfg, stream, indent=2)
-        stream.write("\n")
-
-
-if __name__ == "__main__":
-    import argparse
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--init-tc02", required=True, type=Path, metavar="CONFIG")
-    parser.add_argument("image")
-    parser.add_argument("model")
-    args = parser.parse_args()
-    try:
-        init_tc02(args.init_tc02, args.image, args.model)
-    except (OSError, KeyError, ValueError, subprocess.SubprocessError) as exc:
-        parser.error(str(exc))
-    print("Configured TC-02 with " + args.image)

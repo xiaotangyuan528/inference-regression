@@ -1,0 +1,16 @@
+id: TC-05
+engine: sglang
+connector: ucm
+model: GLM-5.3
+model_type: glm_moe_dsa
+image: sglang
+layerwise: true
+transfer_mode: direct_batch_write_layer_load
+
+# 两阶段的附加证据。公共要求和执行步骤继承 suite.yaml 指定的场景。
+acceptance:
+  write:
+    - connector_evidence
+    - new_fake_objects
+  readback:
+    - connector_evidence

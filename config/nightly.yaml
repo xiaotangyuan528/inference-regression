@@ -1,0 +1,11 @@
+# Daily policy. Paths are relative to the checkout unless absolute.
+version: 2
+test_root: testcases
+suites: [kvclient]
+environment: a2
+mooncake_sha: 80cfb69d8e04fc5a1c0c3ddcda628b95fbc1fb1c
+build_wait_seconds: 3000
+defaults:
+  port: 18081
+  ready_seconds: 2700
+  timeout_seconds: 9000

@@ -1,0 +1,16 @@
+id: TC-04
+engine: sglang
+connector: mooncake
+model: DeepSeek-V4.1-Flash
+model_type: deepseek_v41
+image: sglang
+layerwise: false
+
+# 两阶段的附加证据。公共要求和执行步骤继承 suite.yaml 指定的场景。
+acceptance:
+  write:
+    - connector_evidence
+    - new_fake_objects
+  readback:
+    - connector_evidence
+    - sglang:prefetched_tokens_total

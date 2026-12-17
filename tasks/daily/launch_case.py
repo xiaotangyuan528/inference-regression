@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 from case_config import engine_args
+from criteria import native_layerwise
 
 
 def configure_mooncake(case, session, env):
@@ -59,7 +60,8 @@ def command(case, session, port, transfer, env):
         if moon:
             transfer = {"kv_connector": "AscendStoreConnector", "kv_role": "kv_both",
                         "kv_connector_extra_config": {"backend": "mooncake", "use_layerwise": case["layerwise"]}}
-        if case["id"] in {"TC-01", "TC-03"}:
+        if not native_layerwise(case):
+            env["DAILY_CONNECTOR_BACKEND"] = case["connector"]
             transfer = dict(transfer, kv_connector="DailyConnector", kv_connector_module_path="daily_connector")
             env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(Path(__file__).parent), env.get("PYTHONPATH")]))
             env["DAILY_IO_EVENTS"] = str(session / "callbacks.log")

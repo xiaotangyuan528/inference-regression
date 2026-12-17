@@ -1,0 +1,4 @@
+# Complete, approved Docker IDs or id/source mappings. An unset alias fails closed.
+minimax: REPLACE_FIXED_MINIMAX_IMAGE_ID
+sglang: REPLACE_SGLANG_IMAGE_ID
+vllm: REPLACE_VLLM_ASCEND_IMAGE_ID

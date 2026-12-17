@@ -1,0 +1,11 @@
+# 按这里的顺序运行。仅创建目录不会自动上线。
+enabled_cases:
+  - TC-02
+defaults:
+  scenario: cache_restart_readback
+  dataset: workshop
+  backend: FAKE
+  max_model_len: 4096
+  max_answer_tokens: 768
+  expert_parallel: false
+  quantization: null

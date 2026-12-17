@@ -1,44 +1,6 @@
 {
-  "enabled_cases": ["TC-02"],
-  "mooncake_sha": "80cfb69d8e04fc5a1c0c3ddcda628b95fbc1fb1c",
-  "build_wait_seconds": 3000,
-  "images": {
-    "minimax": "REPLACE_FIXED_MINIMAX_IMAGE_ID",
-    "sglang": "REPLACE_SGLANG_IMAGE_ID",
-    "vllm": "REPLACE_VLLM_ASCEND_IMAGE_ID"
-  },
-  "defaults": {
-    "devices": "0,1,2,3,4,5,6,7",
-    "port": 18081,
-    "min_free_hbm_mb": 50000,
-    "min_disk_gib": 30,
-    "ready_seconds": 2700,
-    "timeout_seconds": 9000,
-    "shm_size": "32g"
-  },
-  "cases": {
-    "TC-01": {
-      "image": "vllm",
-      "model": "/data/models/DeepSeek-V4.1-Flash"
-    },
-    "TC-02": {
-      "image": "minimax",
-      "model": "/data/models/MiniMax-M2.7",
-      "variant": "fp8"
-    },
-    "TC-03": {
-      "image": "vllm",
-      "model": "/data/models/GLM-5.3-Flash",
-      "mooncake": "/etc/ucm-daily/mooncake.json"
-    },
-    "TC-04": {
-      "image": "sglang",
-      "model": "/data/models/DeepSeek-V4.1-Flash",
-      "mooncake": "/etc/ucm-daily/mooncake.json"
-    },
-    "TC-05": {
-      "image": "sglang",
-      "model": "/data/models/GLM-5.3"
-    }
-  }
+  "version": 2,
+  "environment": "a2",
+  "images": {},
+  "models": {}
 }

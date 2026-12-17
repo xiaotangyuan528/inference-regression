@@ -10,7 +10,8 @@
     "write": "write/test-report.json",
     "request": "write/request.json",
     "answer": "write/response-1.json",
-    "readback": "readback/test-report.json"
+    "readback": "readback/test-report.json",
+    "verify": "verify/test-report.json"
   },
   "tasks": {
     "source": {
@@ -108,6 +109,30 @@
         "commit",
         "wheel",
         "checksum"
+      ]
+    },
+    "health": {
+      "handler": "inspect_case.py",
+      "inputs": [
+        "engine"
+      ],
+      "outputs": []
+    },
+    "health_after_restart": {
+      "handler": "inspect_case.py",
+      "inputs": [
+        "engine"
+      ],
+      "outputs": []
+    },
+    "verify": {
+      "handler": "inspect_case.py",
+      "inputs": [
+        "write",
+        "readback"
+      ],
+      "outputs": [
+        "verify"
       ]
     }
   }

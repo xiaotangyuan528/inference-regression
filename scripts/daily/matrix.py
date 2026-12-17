@@ -7,37 +7,47 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tasks/daily"))
-from criteria import RULES
+import plans
 
 ENTRY = Path(__file__).resolve().parents[1] / "run-a2-docker-daily.sh"
-PROFILES = ENTRY.parents[1] / "tasks" / "daily" / "cases"
 
-IDS = tuple(RULES)
+
+def catalog(cfg):
+    if cfg.get("version") == 2:
+        return tuple(cfg["catalog"])
+    # Unversioned deployments predate suite discovery. New drafts must not change their scope.
+    return tuple(plans.rules()["scope"])
 
 
 def enabled_cases(cfg):
-    """Changing scope requires an explicit nonempty list. Legacy batches still require all cases."""
+    available = catalog(cfg)
+    if cfg.get("version") == 2:
+        return tuple(cfg["enabled_cases"])
+    if set(cfg.get("cases", {})) - set(available):
+        raise ValueError("Unknown or empty case list")
     if "enabled_cases" not in cfg:
-        return IDS
-    selected = cfg["enabled_cases"]
-    if (not isinstance(selected, list) or not selected
-            or any(not isinstance(name, str) or name not in IDS for name in selected)
-            or len(set(selected)) != len(selected)):
-        raise ValueError("enabled_cases must list distinct IDs from TC-01 through TC-05")
-    return tuple(name for name in IDS if name in selected)
+        return available
+    selected = plans.names(cfg["enabled_cases"], plans.CASE_ID, "enabled_cases")
+    if not set(selected) <= set(available):
+        raise ValueError("Unknown enabled_cases")
+    return tuple(name for name in available if name in selected)
 
 
-def artifact(name):
-    if name not in IDS:
-        raise ValueError("Unknown case ID")
-    profile = json.loads((PROFILES / (name + ".json")).read_text(encoding="utf8"))
-    return {"ucm": "wheel", "mooncake": "mooncake"}[profile["connector"]]
+def artifact(name, row=None):
+    profile = (row or {}).get("profile") or plans.definition(name)
+    if profile["id"] != name:
+        raise ValueError("Profile identity mismatch")
+    return plans.ARTIFACT[profile["connector"]]
+
+
+def kinds(cfg):
+    return {artifact(name, cfg["cases"][name]) for name in enabled_cases(cfg)}
 
 
 def submit(config, environ, runner=None):
-    if not config or set(config) - set(IDS):
-        raise ValueError("Expected a nonempty mapping of TC-01 through TC-05")
-    moon = {name for name in config if artifact(name) == "mooncake"}
+    if not config or not all(plans.CASE_ID.fullmatch(name) for name in config):
+        raise ValueError("Expected a nonempty mapping of case IDs")
+    moon = {name for name in config if artifact(name, config[name]) == "mooncake"}
     if set(config) & moon:
         if not environ.get("UCM_DAILY_MOONCAKE_BASE"):
             raise ValueError("Set UCM_DAILY_MOONCAKE_BASE to the plugin Release")
@@ -47,10 +57,7 @@ def submit(config, environ, runner=None):
     if set(config) - moon and not environ.get("UCM_DAILY_WHEEL_BASE"):
         raise ValueError("Set UCM_DAILY_WHEEL_BASE to a fixed candidate Release")
     jobs = []
-    for name in IDS:
-        if name not in config:
-            continue
-        row = config[name]
+    for name, row in config.items():
         if not all(isinstance(row.get(k), str) and row[k] for k in ("image", "model", "devices")):
             raise ValueError(f"{name} requires image, model and devices strings")
         env = dict(environ, UCM_DAILY_CASE=name, UCM_DAILY_IMAGE=row["image"],

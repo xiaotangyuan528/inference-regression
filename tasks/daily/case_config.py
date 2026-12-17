@@ -5,14 +5,11 @@ import re
 import sys
 from pathlib import Path
 
-CASES = Path(__file__).with_name("cases")
+import plans
 
 
-def resolve(case_id, model, devices, visible_count=None, variant="default"):
-    if not re.fullmatch(r"TC-[0-9]{2}", case_id):
-        raise ValueError("Expected a case ID of the form TC-02")
-    case = json.loads((CASES / f"{case_id}.json").read_text(encoding="utf-8"))
-    case["prompt"] = json.loads((CASES / "workshop.json").read_text(encoding="utf-8"))
+def resolve(case_id, model, devices, visible_count=None, variant="default", profile=None):
+    case = dict(profile) if profile is not None else plans.definition(case_id)
     if case["id"] != case_id:
         raise ValueError("Case ID does not match the profile")
     if not re.fullmatch(r"(?:0|[1-9][0-9]*)(?:,(?:0|[1-9][0-9]*))*", devices):
@@ -34,13 +31,13 @@ def resolve(case_id, model, devices, visible_count=None, variant="default"):
         raise ValueError("Invalid checkpoint quantization_config")
     checkpoint_quantization = quantization.get("quant_method")
     if variant == "fp8":
-        if case_id != "TC-02" or checkpoint_quantization != "fp8":
-            raise ValueError("The FP8 variant requires TC-02 and a checkpoint configured for FP8")
+        if "fp8" not in case.get("supported_variants", []) or checkpoint_quantization != "fp8":
+            raise ValueError("The FP8 variant requires an FP8-capable profile and a checkpoint configured for FP8")
         # Match the validated baseline and let vLLM read the quantization from config.json.
         case["quantization"] = None
     elif variant != "default":
         raise ValueError(f"Unknown model variant: {variant}")
-    elif case_id == "TC-02" and checkpoint_quantization == "fp8":
+    elif case["quantization"] == "ascend" and checkpoint_quantization == "fp8":
         raise ValueError("For this FP8 checkpoint, set UCM_DAILY_MODEL_VARIANT=fp8")
     return {**case, "model_path": model, "visible_devices": cards,
             "npu_selection": "explicit", "model_variant": variant,
@@ -71,12 +68,14 @@ def main(argv):
         return
     case_id, model, devices, output = argv
     variant = os.environ.get("UCM_DAILY_MODEL_VARIANT", "default")
-    resolve(case_id, model, devices, variant=variant)
+    plan = os.environ.get("UCM_CASE_PLAN")
+    profile = plans.read(Path(plan)) if plan else plans.definition(case_id)
+    resolve(case_id, model, devices, variant=variant, profile=profile)
     os.environ["ASCEND_RT_VISIBLE_DEVICES"] = devices
     import torch
     import torch_npu  # noqa: F401 - registers torch.npu
 
-    case = resolve(case_id, model, devices, torch.npu.device_count(), variant=variant)
+    case = resolve(case_id, model, devices, torch.npu.device_count(), variant=variant, profile=profile)
     Path(output).write_text(json.dumps(case, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 

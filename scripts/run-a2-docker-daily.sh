@@ -73,6 +73,13 @@ if [[ -n ${UCM_SESSION_INDEX:-} ]]; then
   args+=(-v "$staged:/opt/ucm-daily-input:ro" -e UCM_STAGED_CANDIDATE=/opt/ucm-daily-input
     -e UCM_DAILY_FIXED_IMAGE=1)
 fi
+if [[ -n ${UCM_CASE_PLAN:-} ]]; then
+  plan=$(realpath -e "$UCM_CASE_PLAN")
+  [[ -s $plan && -n ${UCM_SESSION_INDEX:-} &&
+     $plan == "$(dirname "$UCM_SESSION_INDEX")/plans/$UCM_DAILY_CASE/case.json" ]] ||
+      { echo 'Invalid case plan' >&2; exit 2; }
+  args+=(-v "$(dirname "$plan"):/opt/daily-case:ro" -e UCM_CASE_PLAN=/opt/daily-case/case.json)
+fi
 if [[ $mode == script ]]; then
   tools=${HARNESS_TOOLS_ROOT:-$root/.dsh-tools}
   mkdir -p "$tools"

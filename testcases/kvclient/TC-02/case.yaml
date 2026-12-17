@@ -1,0 +1,27 @@
+id: TC-02
+engine: vllm_ascend
+connector: ucm
+model: MiniMax-M2.7
+model_type: minimax_m2
+image: minimax
+layerwise: true
+npu_count: 8
+tensor_parallel_size: 8
+expert_parallel: true
+reasoning_parser: minimax_m2_append_think
+# default 变体指定 ascend。当前使用 fp8，让引擎从权重配置中读取量化方式。
+quantization: ascend
+variant: fp8
+supported_variants:
+  - default
+  - fp8
+
+# 两阶段的附加证据。公共要求和执行步骤继承 suite.yaml 指定的场景。
+acceptance:
+  write:
+    - kvclient_write_observed
+    - layerwise_write_observed
+  readback:
+    - external_hit
+    - kvclient_load_observed
+    - layerwise_wait_completed

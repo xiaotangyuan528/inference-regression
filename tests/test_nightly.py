@@ -19,6 +19,7 @@ import releases
 import retention
 import audit
 import tc02_acceptance as acceptance
+import tc02_site
 from evidence import service_context
 import download
 import delivery
@@ -36,7 +37,7 @@ class Nightly(unittest.TestCase):
         self.folder = self.root / "batch.fixture"
         self.folder.mkdir()
         self.path = self.root / "nightly.json"
-        cfg = json.loads((ROOT / "examples/nightly.json").read_text())
+        cfg = json.loads((ROOT / "tests/fixtures/nightly-v1.json").read_text())
         # Historical configurations without a rollout list must still run all five cases.
         self.assertEqual(cfg.pop("enabled_cases"), ["TC-02"])
         for key in cfg["images"]:
@@ -151,24 +152,28 @@ class Nightly(unittest.TestCase):
         cfg = {"model_type": "minimax_m2", "quantization_config": {"quant_method": "fp8"}}
         nightly.save(self.root / "config.json", cfg)
         with self.assertRaisesRegex(ValueError, "weights"):
-            preflight.init_tc02(path, image, str(self.root))
+            tc02_site.init_tc02(path, image, str(self.root))
         (self.root / "weights.safetensors").write_bytes(b"fixture")
         with self.assertRaisesRegex(ValueError, "complete local"):
-            preflight.init_tc02(path, "untrusted:latest", str(self.root))
+            tc02_site.init_tc02(path, "untrusted:latest", str(self.root))
         self.assertFalse(path.exists())
         info = {"Config": {"Labels": {"kvclient.daily.node": "v24.22.3", "kvclient.daily.dsh": "0.2.2-rc.1"}}}
         with (patch.object(images, "image_metadata", return_value=info),
               patch.object(images, "dependencies") as probe):
-            preflight.init_tc02(path, image, str(self.root))
+            tc02_site.init_tc02(path, image, str(self.root))
             probe.assert_called_once()
-        config = json.loads(path.read_text())
-        self.assertEqual(config["enabled_cases"], ["TC-02"])
-        self.assertEqual(len(config["cases"]), 5)
+        site = json.loads(path.read_text())
+        self.assertNotIn("cases", site)
+        self.assertNotIn("enabled_cases", site)
+        config = nightly.plans.load(path)
+        self.assertEqual(config["enabled_cases"], nightly.plans.read(
+            ROOT / "testcases/kvclient/suite.yaml")["enabled_cases"])
+        self.assertIn("TC-02", config["cases"])
         self.assertEqual(config["images"]["minimax"], image)
         self.assertEqual(config["cases"]["TC-02"]["model"], str(self.root))
         with self.assertRaisesRegex(ValueError, "untouched"):
-            preflight.init_tc02(path, "sha256:" + "9"*64, str(self.root))
-        self.assertEqual(json.loads(path.read_text()), config)
+            tc02_site.init_tc02(path, "sha256:" + "9"*64, str(self.root))
+        self.assertEqual(json.loads(path.read_text()), site)
 
     def test_tc02_dsh_unavailable_never_switches_to_script(self):
         self.enable(["TC-02"])
@@ -183,8 +188,8 @@ class Nightly(unittest.TestCase):
         self.assertIn("UCM_DSH_API_KEY", summary["error"])
 
     @staticmethod
-    def decisions(folder):
-        workflow = json.loads((ROOT / "workflows/daily-wheel.json").read_text())
+    def decisions(folder, workflow=None):
+        workflow = workflow or json.loads((ROOT / "workflows/daily-wheel.json").read_text())
         nightly.save(folder / "manifest.json", dict(mode="dsh", runId=folder.name,
                      config={"dsh": {"maxDecisions": 16}}, workflow=workflow))
         steps = {}
@@ -193,8 +198,8 @@ class Nightly(unittest.TestCase):
             steps[name] = dict(state="succeeded", exitCode=0)
             nightly.save(folder / (name + ".json"), steps[name])
             nightly.save(folder / f"decision-{i}.json", dict(action="run", step=name))
-        nightly.save(folder / "decision-6.json", dict(action="tail", step="readback"))
-        nightly.save(folder / "decision-7.json", dict(action="finish"))
+        nightly.save(folder / f"decision-{len(workflow)}.json", dict(action="tail", step="readback"))
+        nightly.save(folder / f"decision-{len(workflow)+1}.json", dict(action="finish"))
         for path in folder.glob("decision-*.json"):
             path.with_suffix(".log").write_bytes(path.read_bytes())
         nightly.save(folder / "result.json", dict(runId=folder.name, steps=steps, cleanup={"status": "clean"},
@@ -203,14 +208,16 @@ class Nightly(unittest.TestCase):
     def fake(self, cmd, env):
         self.assertEqual(cmd[-1], "dsh")
         name = env["UCM_DAILY_CASE"]
-        kind = "mooncake" if name in ("TC-03", "TC-04") else "wheel"
+        case = nightly.plans.read(Path(env["UCM_CASE_PLAN"]))
+        self.assertEqual(case["id"], name)
+        kind = "mooncake" if case["connector"] == "mooncake" else "wheel"
         self.assertEqual(env["UCM_RELEASE_LOCK"], self.plan["candidates"][kind]["lock"])
         self.assertNotIn("UCM_BUILD_TOKEN_FILE", env)
         self.assertNotIn("UCM_RC_TOKEN_FILE", env)
         run = "a" * 35 + name[-1]
         session = self.root / ("daily-dsh.0000000" + name[-1])
         (session / run / "output").mkdir(parents=True)
-        self.decisions(session / run)
+        self.decisions(session / run, case["workflow"])
         Path(env["UCM_SESSION_INDEX"]).write_text(str(session))
         (session / "run-id").write_text(run)
         (session / "exit-code").write_text("0")
@@ -225,17 +232,16 @@ class Nightly(unittest.TestCase):
                               expected_mc=env.get("UCM_DAILY_MC_SHA"), lock=env["UCM_RELEASE_LOCK"],
                               staged=env["UCM_STAGED_CANDIDATE"])
         for task in ("write", "readback"):
-            checks = dict.fromkeys(required_checks(name, task), True)
+            checks = dict.fromkeys(required_checks(name, task, case), True)
             (output / task).mkdir()
             nightly.save(output / task / "test-report.json", dict(case_id=name, checks=checks,
                          checked=len(checks), passed=len(checks), failed=0, skipped=0))
-        case = json.loads((ROOT / "tasks/daily/cases" / (name + ".json")).read_text())
         model = dict(model_type=case["model_type"])
         if env["UCM_DAILY_MODEL_VARIANT"] == "fp8":
             model.update(quantization_config=dict(quant_method="fp8"))
         nightly.save(Path(env["UCM_MODEL"]) / "config.json", model)
         profile = nightly.resolve_case(name, env["UCM_MODEL"], env["UCM_TEST_NPU"],
-                                       variant=env["UCM_DAILY_MODEL_VARIANT"])
+                                       variant=env["UCM_DAILY_MODEL_VARIANT"], profile=case)
         profile["model_path"] = "/models/daily"
         nightly.save(session / "case.json", profile)
         nightly.save(session / "daily-result.json", dict(runId=run, mode="dsh", exitCode=0,
@@ -315,7 +321,7 @@ class Nightly(unittest.TestCase):
         self.assertEqual(data["rc"]["status"], "published")
         self.assertEqual(data["status"], "passed")
         self.assertEqual(data["source"], self.wheel["source_sha"])
-        self.assertEqual(set(data["rc"]["verified"]), set(promotion.REQUIRED))
+        self.assertEqual(set(data["rc"]["verified"]), set(nightly.plans.rules()["wheel_required"]))
         self.assertIn("Weekly RC", release["name"])
         self.assertNotIn("test-only", json.dumps(data))
         self.assertNotIn(str(self.folder), release["body"])
@@ -357,7 +363,7 @@ class Nightly(unittest.TestCase):
             self.assertTrue(resolver.call_args.kwargs["auto"])
             self.assertEqual(resolver.call_args.kwargs["credential"], "build-only")
             self.assertEqual([c.kwargs["env"]["UCM_DAILY_CASE"] for c in jobs.call_args_list],
-                             list(promotion.REQUIRED))
+                             list(nightly.plans.rules()["wheel_required"]))
             publish.assert_called_once_with(self.wheel, "release-only")
         report = json.loads((self.folder / "summary.json").read_text())
         self.assertEqual(report["status"], "incomplete")
@@ -439,7 +445,7 @@ class Nightly(unittest.TestCase):
                     self.assertEqual(gate["status"], "blocked")
                     self.assertEqual(gate["checking"], "TC-02")
             for invalid in (dict(report, mode="check"), dict(report, mode="script"),
-                            dict(report, configured=list(promotion.REQUIRED)),
+                            dict(report, configured=list(nightly.plans.rules()["wheel_required"])),
                             dict(report, caseStatus="passed", cases={"TC-02":entry}),
                             dict(report, source="1"*40)):
                 self.assertEqual(promotion.evaluate(self.folder, invalid, self.env)["status"], "blocked")
@@ -699,6 +705,62 @@ class Nightly(unittest.TestCase):
         self.assertEqual(list(report["cases"]), ["TC-02", "TC-05"])
         self.assertNotEqual(*[row["runId"] for row in report["cases"].values()])
         self.assertEqual(self.fetcher.call_count, 2)
+
+    def test_new_suite_reuses_one_wheel_and_archives_untampered_decisions(self):
+        import shutil
+        root = self.root / "testcases"
+        shutil.copytree(ROOT / "testcases", root, ignore=shutil.ignore_patterns("TC-06"))
+        suite = root / "kvclient"
+        extra = suite / "TC-06"
+        shutil.copytree(suite / "TC-02", extra)
+        case = extra / "case.yaml"
+        case.write_text(case.read_text().replace("TC-02", "TC-06") + "scenario: extended\n")
+        names = suite / "suite.yaml"
+        nightly.save(names, dict(nightly.plans.read(names), enabled_cases=["TC-06", "TC-02"]))
+        scenarios = root / "common/scenarios"
+        flow = nightly.plans.read(scenarios / "cache_restart_readback.yaml")
+        flow["steps"].insert(1, "health")
+        nightly.save(scenarios / "extended.yaml", flow)
+        nightly.save(self.path, dict(version=2, test_root=str(root), images={"minimax": "sha256:"+"a"*64},
+                                     models={"MiniMax-M2.7": str(self.root)}))
+        self.plan["candidates"].pop("mooncake")
+        with (patch.object(delivery, "resolve", return_value=self.plan) as select,
+              patch.object(preflight, "inspect", return_value=self.resources),
+              patch.object(nightly.subprocess, "run", side_effect=self.fake)):
+            self.assertEqual(nightly.batch(self.path, self.folder, self.env), 0)
+        report = nightly.plans.read(self.folder / "summary.json")
+        self.assertEqual(report["enabledCases"], ["TC-06", "TC-02"])
+        self.assertEqual(list(report["cases"]), report["enabledCases"])
+        self.assertEqual(report["cases"]["TC-06"]["decisionCount"], 9)
+        self.assertEqual(report["cases"]["TC-02"]["decisionCount"], 8)
+        self.assertEqual(report["rc"]["status"], "not-applicable")
+        self.assertEqual(report["artifacts"], {"TC-02": "wheel", "TC-06": "wheel"})
+        self.assertEqual(select.call_args.args[0], {"wheel"})
+        self.assertEqual(self.fetcher.call_count, 2)
+        self.assertNotIn("private-key", json.dumps(report))
+        saved = self.folder / "plans/TC-06/case.json"
+        row = report["cases"]["TC-06"]
+        self.assertEqual(nightly.plans.digest(nightly.plans.read(saved)), row["planSha256"])
+        session = Path(row["session"])
+        with self.assertRaises(ValueError):
+            nightly.verify_decisions(session / row["runId"])  # default graph lacks the additional health check
+        self.assertEqual(promotion.verify_wheel_case(self.folder, "TC-06", row, self.wheel), row["runId"])
+        saved.write_text("{}")
+        with self.assertRaises((KeyError, ValueError)):
+            promotion.verify_wheel_case(self.folder, "TC-06", row, self.wheel)
+
+    def test_release_scope_is_independent_of_inactive_drafts(self):
+        _, report = self.simulate()
+        report.update(phase="rc-gate", inactiveCases=["TC-06"])
+        self.assertEqual(promotion.evaluate(self.folder, report, self.env)["status"], "eligible")
+        report["enabledCases"].remove("TC-05")
+        report["inactiveCases"] = []
+        report["configured"].remove("TC-05")
+        del report["cases"]["TC-05"]
+        with patch.object(promotion, "publish") as publish:
+            gate = promotion.evaluate(self.folder, report, dict(self.env, UCM_RC_PUBLISH="1"))
+            self.assertEqual(gate["status"], "blocked")
+            publish.assert_not_called()
 
     def test_enabled_cases_fail_closed_before_network(self):
         for names in ([], ["TC-02", "TC-02"], ["TC-09"], [True], "TC-02", None):

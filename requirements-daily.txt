@@ -1,0 +1,2 @@
+# Daily host only. The offline installer carries the pinned pure-Python modules.
+PyYAML==6.0.3

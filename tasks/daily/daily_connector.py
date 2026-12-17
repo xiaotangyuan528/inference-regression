@@ -8,7 +8,7 @@ def record(event):
         stream.write(event + "\n")
 
 
-if os.environ["UCM_DAILY_CASE"] == "TC-03":
+if os.environ["DAILY_CONNECTOR_BACKEND"] == "mooncake":
     from vllm_ascend.distributed.kv_transfer.kv_pool.ascend_store.ascend_store_connector import AscendStoreConnector
 
     class DailyConnector(AscendStoreConnector):

@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tasks/daily"))
-from criteria import valid_report
+from criteria import phases, valid_report
 
 session = Path(sys.argv[1])
 code = int(sys.argv[2])
@@ -64,10 +64,11 @@ def valid_case_reports():
     if not profile.exists():
         return True  # Legacy unnamed run.
     try:
-        case_id = json.loads(profile.read_text())["id"]
-        for task in ("write", "readback"):
+        case = json.loads(profile.read_text())
+        case_id = case["id"]
+        for task in phases(case):
             data = json.loads((output / task / "test-report.json").read_text())
-            if not valid_report(data, case_id, task):
+            if not valid_report(data, case_id, task, case):
                 return False
         return True
     except (KeyError, OSError, TypeError, ValueError):

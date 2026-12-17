@@ -1,0 +1,92 @@
+# 每日核心看护用例
+
+每天跑哪些用例，看 [kvclient/suite.yaml](kvclient/suite.yaml) 的 `enabled_cases`。当前只启用 TC-02。目录下其他用例保留供单独验证。首批五组都要求走 KV Client 和 FAKE 存储后端。
+
+| 编号 | 推理引擎 | Connector | 模型 | 缓存方式 | 运行与验证 |
+|---|---|---|---|---|---|
+| TC-01 | vLLM-Ascend | UCM | DeepSeek-V4.1-Flash | 整 Block | [用例](kvclient/TC-01/README.md) · [配置](kvclient/TC-01/case.yaml) |
+| TC-02 | vLLM-Ascend | UCM | MiniMax-M2.7 | 逐层 | [用例](kvclient/TC-02/README.md) · [配置](kvclient/TC-02/case.yaml) |
+| TC-03 | vLLM-Ascend | Mooncake | GLM-5.3-Flash | 逐层 | [用例](kvclient/TC-03/README.md) · [配置](kvclient/TC-03/case.yaml) |
+| TC-04 | SGLang | Mooncake | DeepSeek-V4.1-Flash | 整 Block | [用例](kvclient/TC-04/README.md) · [配置](kvclient/TC-04/case.yaml) |
+| TC-05 | SGLang | UCM | GLM-5.3 | 集中写入、逐层加载 | [用例](kvclient/TC-05/README.md) · [配置](kvclient/TC-05/case.yaml) |
+
+## 先看计划，再跑服务
+
+从仓库根目录执行。离线部署包自带 YAML 解析器。源码开发环境需要 Python 3.10+ 和 [PyYAML](../requirements-daily.txt)。
+
+```bash
+python3 scripts/daily/nightly.py --plan
+```
+
+该命令只解析配置，列出用例执行顺序、制品来源、步骤、验收项及摘要。不会联网、占卡、启动容器或发消息。`errors` 中列出发现的错误，包括未启用草稿的问题。`missingReleaseCases` 标明未纳入本批的发布必选组。
+
+已部署的 Linux 主机可以用站点配置查看实际计划，按[部署说明](../docs/nightly.md)预检后再手工触发同一个正式服务。
+
+```bash
+cd /opt/inference-regression
+python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
+systemctl start kvclient-daily.service
+```
+
+最后一行会使用已分配的设备、选包并启动固定镜像，通过 DSH 执行测试，按站点策略通知。手动触发不能证明凌晨定时器工作正常。`deploy/daily/tc02.sh` 专用于 TC-02 单组验收，多组执行沿用上面的通用服务。
+
+## 新增一条使用已有能力的用例
+
+以复用 MiniMax 模型和 UCM 逐层模式为例。
+
+1. 复制 `kvclient/TC-02/` 到同一套件的新目录，如 `kvclient/TC-06/`。修改 `case.yaml` 的 `id`，同步编写同目录 `README.md`。编号由 `TC-` 和 2 至 6 位数字组成，必须和目录一致，在所选套件间唯一。
+2. 按需调整模型别名、并行参数、测试数据、场景和检查项。镜像引用 `image` 别名。物理卡、主机路径和凭据分别由环境与站点提供。已有模型与镜像可以直接复用。
+3. 默认继承[公共场景](common/scenarios/cache_restart_readback.yaml)与[问答材料](common/datasets/workshop.json)。要换题，可复制问答文件为同目录 `data.json`，设置 `dataset: local`，修改事实、问题以及可接受的答案列表。要组合不同步骤，在 `common/scenarios/` 新增场景并用 `scenario` 引用文件名，不带扩展名。
+4. 先用 `--plan` 检查，独立验证时在测试副本的清单中只启用新用例。验证完成后再将编号写入目标套件的 `enabled_cases`。只增加目录不会自动运行。
+5. 停用时只移除清单中的编号。删除时再移除对应目录，保留其他用例依赖的共享文件。清单不能为空。删除必选组会让 [RC 发布门禁](../config/release.yaml) 缺项，不能缩减发布要求。
+
+例子中的清单按 TC-02、TC-06 顺序串行运行。实际修改时保留套件已有的 `defaults`。
+
+```yaml
+enabled_cases: [TC-02, TC-06]
+```
+
+## 如何调整步骤与验收条件
+
+| 需求 | 修改位置 | 行为 |
+|---|---|---|
+| 复用现有步骤 | `case.yaml` 的 `scenario` | 由框架补齐 `download` 和 `install`，DSH 每次选择一个任务。缓存重启场景保留 `start → write → restart → readback` |
+| 单独记录引擎健康检查 | 公共场景的 `steps` | `start` 后可加 `health`，`restart` 后可加 `health_after_restart`。它们分别形成独立任务和决策 |
+| 模型回答 | 数据集 `accepted_answers` | 分别检查首次和回读的最终回答。去掉思考段，做 Unicode、大小写、空白及末尾句号等规范化，再和候选答案完整匹配。两次措辞可不同 |
+| 读写证据 | `acceptance.write` 和 `acceptance.readback` | 与公共要求合并。适配器会检查引擎、Connector 和缓存模式所需的最小证据，漏项或拼错会在规划时报错 |
+| 增加指标门槛 | `minimum_deltas` | 按单次请求前后计数器增量判定。缺指标记未完成，已取得且低于门槛记失败 |
+| 增加业务断言 | 同目录 `verify.py` 和 `verifier: verify.py` | 回读后新增一个 `verify` 任务。附加断言只能收紧通过条件 |
+| 调整用卡 | `npu_count` 和 `tensor_parallel_size` | 两者需一致。从站点已分配卡列表依次取前 N 张，未提供时使用全部分配卡。预检仍要确认空闲和显存 |
+| 调整用时 | `runtime` | 仅允许覆盖 `port`、`ready_seconds`、`timeout_seconds`。其他资源和凭据不能通过用例覆盖 |
+
+下例仅演示配置格式，未给首批用例设定新的指标阈值。
+
+```yaml
+dataset: local
+runtime:
+  ready_seconds: 2400
+minimum_deltas:
+  readback:
+    ucm:ucm_hit_tokens_total: 128
+verifier: verify.py
+```
+
+自定义程序在用例 Docker 内由 Python 独立子进程运行，标准输入为 JSON，包含 `case_id` 和 `write`、`readback` 两组材料。每组含 `request`、`response-1`、`observations`、`io`、`test-report`。程序退出码为 0 时输出一个 JSON 布尔值。`true` 通过，`false` 业务失败。输出格式错误、异常退出、30 秒超时或脚本被替换均记未完成。以下示例检查两次请求是否完全相同。
+
+```python
+import json
+import sys
+
+data = json.load(sys.stdin)
+print(json.dumps(data["write"]["request"] == data["readback"]["request"]))
+```
+
+只使用已评审的仓库脚本。加载器禁止在 YAML 中指定任意命令。校验进程清空继承环境并使用独立临时目录，仍需信任用例代码。
+
+## 结果去哪里看
+
+- `batch.*/summary.json` 提供启用范围、失败阶段、各组运行 ID、报告路径、通知与发布结论。
+- `batch.*/plans/<编号>/case.json` 固定本批用例、问答、执行图和判据。可选脚本与其摘要随计划留存。
+- `daily-dsh.*/case.json` 是在容器内解析的实际模型和设备参数，`workflow.json` 是实际加载的步骤。对应运行 ID 目录的 `decision-*.json`、步骤结果和 `output/` 下的业务报告用于复核。
+
+新增引擎或 Connector、全新的动作、不同的设备运行方式可能需要新增适配器或固定镜像。详见[框架设计](../docs/daily-harness-design.md)。

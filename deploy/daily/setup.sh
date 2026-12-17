@@ -12,7 +12,7 @@ seed() {
 if [[ -n ${UCM_DAILY_IMAGE:-} || -n ${UCM_MODEL:-} ]]; then
   : "${UCM_DAILY_IMAGE:?Supply the full ID of the prepared daily image}"
   : "${UCM_MODEL:?Supply the absolute path to the MiniMax-M2.7 FP8 directory}"
-  python3 scripts/daily/preflight.py --init-tc02 "$dir/nightly.json" "$UCM_DAILY_IMAGE" "$UCM_MODEL"
+  python3 scripts/daily/tc02_site.py init "$dir/nightly.json" "$UCM_DAILY_IMAGE" "$UCM_MODEL"
 else
   seed examples/nightly.json nightly.json
 fi

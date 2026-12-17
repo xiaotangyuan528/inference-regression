@@ -24,7 +24,7 @@ def expire(root, days):
                     or not isinstance(notice, dict) or notice.get("state") in ("pending", "unknown")):
                 continue
             for key, case in data["cases"].items():
-                if not re.fullmatch("TC-[0-9]{2}", key):
+                if not re.fullmatch("TC-[0-9]{2,6}", key):
                     continue
                 index = batch / key
                 if index.is_symlink() or not index.is_file() or index.read_text().strip() != case["session"]:

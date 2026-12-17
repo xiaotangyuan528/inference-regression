@@ -118,12 +118,12 @@ def resolve(kinds, interface, *, auto=False, credential=None, archive=None, seco
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Preview candidate reuse and builds without pushing tags.")
-    parser.add_argument("--config", type=Path, default=Path(__file__).resolve().parents[2] / "examples/nightly.json")
+    parser.add_argument("--config", type=Path, default=matrix.plans.DEFAULT)
     args = parser.parse_args()
     if os.environ.get("UCM_CA_BUNDLE"):
         os.environ["SSL_CERT_FILE"] = os.environ["UCM_CA_BUNDLE"]
-    cfg = json.loads(args.config.read_text(encoding="utf-8"))
-    plan = resolve({matrix.artifact(name) for name in matrix.enabled_cases(cfg)}, cfg.get("mooncake_sha", ""))
+    cfg = matrix.plans.load(args.config)
+    plan = resolve(matrix.kinds(cfg), cfg.get("mooncake_sha", ""))
     print(json.dumps(plan, indent=2))
     sys.exit(0 if all(r["status"] == "ready" or r["phase"] == "build-required"
                       for r in plan["repositories"].values()) else 2)

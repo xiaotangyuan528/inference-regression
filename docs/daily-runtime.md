@@ -6,7 +6,7 @@
 
 | 调整内容 | 修改位置 |
 |---|---|
-| 任务顺序、依赖、报告路径 | 候选包使用 workflows/daily-wheel.json，源码构建使用 workflows/daily.json |
+| 任务顺序、依赖、报告路径 | 候选包从只读用例计划生成 workflow.json，未指定用例时沿用 workflows/daily-wheel.json。源码构建使用 workflows/daily.json |
 | 双仓出包、选包 | scripts/daily/delivery.py、candidates.py、releases.py |
 | 镜像准备、设备与模型预检 | scripts/daily/images.py、preflight.py |
 | 批次执行、结果校验与周级 RC | scripts/daily/nightly.py、evidence.py、promotion.py |
@@ -36,7 +36,7 @@ Docker 宿主机拥有最终归档和通知；容器只回传退出码、工作�
 
 ## TC-02 单机 A2 逐层用例
 
-首次部署在 `nightly.json` 设置 `"enabled_cases": ["TC-02"]`，为这组固定成品镜像，配置真实的 MiniMax-M2.7 FP8 权重目录与 8 张物理卡。`variant=fp8` 让引擎读取权重内的量化配置。容器按逻辑卡号校验 TP8，通过 `workflows/daily-wheel.json` 执行已下载的候选 Wheel。A2 验收与蓝区运行均从 `kvclient-daily.service` 进入。固定版本调试和源码构建另行使用，不能代替定时验收。
+首次部署由[套件清单](../testcases/kvclient/suite.yaml)仅启用 TC-02。[站点配置](../examples/nightly.json)绑定成品镜像 ID、MiniMax-M2.7 FP8 权重目录与 8 张物理卡。[用例配置](../testcases/kvclient/TC-02/case.yaml)的 `variant: fp8` 让引擎读取权重内的量化信息。容器按逻辑卡号校验 TP8，从本批只读计划生成 `workflow.json`。A2 验收与蓝区运行均从 `kvclient-daily.service` 进入。指定候选的独立调试不计入定时验收。
 
 归档包含 `case.json`、物理卡号、镜像 ID、Wheel 校验值、两次请求与回答、指标快照及引擎日志。通过要求两次回答分别符合参考答案，逐层写入产生新的 FAKE 文件，重启后外部命中且逐层加载完成。UCM 的阶段指标结合原生 ASU 的 FAKE 路径日志确认缓存来源，需要的指标或日志缺失时记录为未完成。
 
@@ -76,7 +76,7 @@ source examples/kvclient-releases.env
 python3 scripts/daily/matrix.py /etc/ucm-daily/cases.json
 ```
 
-每组通过 scripts/run-a2-docker-daily.sh dsh 进入容器，由 run-daily.sh 读取用例 Connector，加载 workflows/daily-wheel.json。DSH 逐步选择任务，dispatch.py 根据 Connector 切换安装任务和交接文件。Mooncake 组不安装 UCM Wheel。安装阶段验证 ABI 入口，运行时校验实际插件的加载路径。报告目录包含 mooncake-result.json、mooncake.sha256、runtime/plugin-files.json、plugin.sha256 和引擎日志。两组分别校验同一个 UCM_DAILY_SDK_SHA，Mooncake 额外校验 UCM_DAILY_MC_SHA。源码不符时阻断该组。
+每组通过 scripts/run-a2-docker-daily.sh dsh 进入容器，由 run-daily.sh 读取用例 Connector，生成本轮 workflow.json。DSH 逐步选择任务，dispatch.py 根据 Connector 切换安装任务和交接文件。Mooncake 组不安装 UCM Wheel。安装阶段验证 ABI 入口，运行时校验实际插件的加载路径。报告目录包含 mooncake-result.json、mooncake.sha256、runtime/plugin-files.json、plugin.sha256 和引擎日志。两组分别校验同一个 UCM_DAILY_SDK_SHA，Mooncake 额外校验 UCM_DAILY_MC_SHA。源码不符时阻断该组。
 
 ### 手动准备指定版本
 

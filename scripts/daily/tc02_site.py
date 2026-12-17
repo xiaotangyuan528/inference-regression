@@ -1,5 +1,7 @@
 """One-time local setup. Keep personal credentials outside the repository and the Docker image."""
 import getpass
+import json
+import subprocess
 import os
 from pathlib import Path
 import stat
@@ -7,8 +9,10 @@ import sys
 import tempfile
 
 from candidates import read_token
-from evidence import document
 import nightly
+import plans
+import images
+import preflight
 
 TEMPLATE = Path(__file__).resolve().parents[2] / "deploy/daily/daily.env.example"
 
@@ -68,8 +72,27 @@ def configure(target):
             temp.unlink(missing_ok=True)
 
 
+def init_tc02(target, image, model):
+    """Bind the first deployment to a tested image and local FP8 weights, without changing an existing one."""
+    if target.exists():
+        raise ValueError(f"Existing {target} left untouched. Review enabled_cases and image pins.")
+    if not Path(model).is_absolute():
+        raise ValueError("Use an absolute host model path")
+    case = plans.definition("TC-02")
+    site = {"version": 2, "environment": "a2", "images": {case["image"]: image},
+            "models": {case["model"]: model}}
+    cfg = plans.site_config(site)
+    row = cfg["cases"]["TC-02"]
+    preflight.resolve("TC-02", model, cfg["defaults"]["devices"], variant=row["variant"], profile=row["profile"])
+    preflight.check_weights(model)
+    images.prepare_case(cfg, "TC-02", images.Catalog())
+    with target.open("x", encoding="utf-8") as stream:
+        json.dump(site, stream, indent=2)
+        stream.write("\n")
+
+
 def verify(path):
-    cfg = document(path)
+    cfg = plans.load(path)
     if cfg.get("enabled_cases") != ["TC-02"]:
         raise ValueError("本次验收需仅启用 TC-02")
     row = nightly.expand_case(cfg, "TC-02")
@@ -81,7 +104,7 @@ def verify(path):
 
 if __name__ == "__main__":
     try:
-        action, filename = sys.argv[1:]
-        {"verify": verify, "configure": configure}[action](Path(filename))
-    except (OSError, ValueError, KeyError, TypeError) as exc:
+        action, filename, *args = sys.argv[1:]
+        {"verify": verify, "configure": configure, "init": init_tc02}[action](Path(filename), *args)
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
         raise SystemExit(str(exc) if isinstance(exc, ValueError) else type(exc).__name__) from None

@@ -1,6 +1,5 @@
 """A2 acceptance without changes to the original evidence. Recheck real batch evidence, systemd attribution and delivery separately."""
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -12,6 +11,7 @@ import nightly
 import promotion
 import releases
 from evidence import document
+import plans
 
 CASE = "TC-02"
 SERVICE = "kvclient-daily.service"
@@ -105,7 +105,7 @@ def check_drill(root, config, started):
     rows = history(root)
     if rows and rows[0][0] >= started:
         _, folder, report = rows[0]
-        if (matching_scope(report, hashlib.sha256(config.read_bytes()).hexdigest())
+        if (matching_scope(report, plans.fingerprint(config))
                 and report.get("phase") == "configuration" and report.get("status") == "incomplete"
                 and report.get("error") == "Missing UCM_DSH_API_KEY"
                 and report.get("exitCode") == report.get("serviceExitCode") == 2
@@ -143,9 +143,9 @@ def check(root, config, received=(), batch=None):
     if len(rows) > 1:
         result["previousBatch"] = rows[1][1].name
     raw = config.read_bytes()
-    cfg = json.loads(raw)
+    cfg = plans.load(config, raw)
     if (not isinstance(cfg, dict) or cfg.get("enabled_cases") != [CASE]
-            or not matching_scope(report, hashlib.sha256(raw).hexdigest())):
+            or not matching_scope(report, plans.configuration_digest(cfg, raw))):
         return dict(result, reason="missing-or-conflicting-A2-DSH-scope")
     result["timerJournal"] = timer_matches(folder, report)
     result["notificationReceipt"] = receipt(folder, report)
@@ -164,6 +164,8 @@ def check(root, config, received=(), batch=None):
                 or repo["version"] != package["version"] or repo["download"] != "verified"
                 or package["base"] != releases.release_base("wheel", package["version"])):
             return dict(result, reason="candidate-mismatch")
+        if entry.get("planSha256") != plans.digest(row["profile"]):
+            return dict(result, reason="case-plan-mismatch")
         identifier = promotion.verify_wheel_case(folder, CASE, entry, package)
         commit = nightly.verify_runtime(Path(entry["session"]), CASE, row)
         if commit != entry["frameworkCommit"]:

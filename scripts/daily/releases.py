@@ -58,9 +58,9 @@ def candidates(kind):
         yield read(kind, version)
 
 
-def select(names, mc_sha):
+def select(names, mc_sha, rows=None):
     result = {}
-    kinds = {matrix.artifact(name) for name in names}
+    kinds = {matrix.artifact(name, (rows or {}).get(name)) for name in names}
     if "mooncake" in kinds and not re.fullmatch("[0-9a-f]{40}", mc_sha):
         raise ValueError("Invalid Mooncake source revision")
     if "wheel" in kinds:
@@ -116,12 +116,12 @@ def verify_packages(selection):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--verify", action="store_true", help="Fetch and inspect both packages in temporary storage")
-    parser.add_argument("--config", type=Path, default=Path(__file__).resolve().parents[2] / "examples/nightly.json")
+    parser.add_argument("--config", type=Path, default=matrix.plans.DEFAULT)
     args = parser.parse_args()
     if os.environ.get("UCM_CA_BUNDLE"):
         os.environ["GIT_SSL_CAINFO"] = os.environ["SSL_CERT_FILE"] = os.environ["UCM_CA_BUNDLE"]
-    cfg = json.loads(args.config.read_text())
-    selected = select(matrix.enabled_cases(cfg), cfg.get("mooncake_sha", ""))
+    cfg = matrix.plans.load(args.config)
+    selected = select(matrix.enabled_cases(cfg), cfg.get("mooncake_sha", ""), cfg["cases"])
     print(json.dumps(selected, indent=2))
     if args.verify:
         verify_packages(selected)

@@ -1,11 +1,17 @@
 # 推理回归测试框架原型
 
-**A2 只下载部署**　[TC-02 安装包和 SHA-256](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261217.1) · [下载、安装与定时验收](docs/tc02-download.md)。宿主机无需 GitHub 写权限。
+**A2 只下载部署**　[TC-02 安装包和 SHA-256](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261217.2) · [下载、安装与定时验收](docs/tc02-download.md)。宿主机无需 GitHub 写权限。
 
 控制层按 Workflow 协调环境和任务，支持确定性编排与受约束的 Agent 决策。
 每日看护使用固定 Docker 镜像和 DSH。首次部署只启用 TC-02，宿主机按上游 develop 提交选包、下载并核验 Wheel。其余四组独立验证后逐组加入。部分用例通过不会触发周级 RC。GitHub 写入默认关闭，A2 定时全流程待验收。
 
 正式每日看护见[从 A2 单组运行到蓝区多组部署](docs/nightly.md)。无卡开发可运行[离线回归和候选包校验](docs/nightly.md#5-无卡复测)。下方快速开始用于框架原型测试。
+
+## 维护每日用例
+
+从[用例目录](testcases/README.md)查看五组配置、测试步骤和通过条件。运行顺序由[套件清单](testcases/kvclient/suite.yaml)决定，站点文件只需绑定机器的镜像和权重。已有能力下新增或停用场景只改测试目录。详见[框架设计与阶段验证](docs/daily-harness-design.md)。
+
+源码开发环境用 `python3 -m pip install -r requirements-daily.txt` 安装解析依赖，离线包已内置。从仓库根目录运行 `python3 scripts/daily/nightly.py --plan` 查看计划，不启动实际任务。
 
 ## 快速开始
 

@@ -24,8 +24,8 @@ def document(path):
     return obj
 
 
-def verify_decisions(run):
-    expected = json.loads((Path(__file__).resolve().parents[2] / "workflows/daily-wheel.json").read_text())
+def verify_decisions(run, workflow=None):
+    expected = workflow or json.loads((Path(__file__).resolve().parents[2] / "workflows/daily-wheel.json").read_text())
     steps = [s["id"] for s in expected]
     manifest = document(run / "manifest.json")
     result = document(run / "result.json")

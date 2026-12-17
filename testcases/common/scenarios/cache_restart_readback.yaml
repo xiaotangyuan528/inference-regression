@@ -1,0 +1,5 @@
+# download / install 由框架按 Connector 补齐。
+steps: [start, write, restart, readback]
+required:
+  write: [answer_correct, no_cache_errors]
+  readback: [answer_correct, no_cache_errors, written_objects_read]

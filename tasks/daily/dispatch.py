@@ -24,7 +24,9 @@ def run(profile, step, args, output, run_id):
         if (record["runId"] != run_id or record["path"] != artifacts[key]
                 or not (output / record["path"]).exists()):
             raise ValueError(f"Invalid input {key} for {step}")
-    rc = subprocess.run(["bash", str(HERE / task["handler"]), step, *args], env=env).returncode
+    handler = HERE / task["handler"]
+    executable = sys.executable if handler.suffix == ".py" else "bash"
+    rc = subprocess.run([executable, str(handler), step, *args], env=env).returncode
     if rc:
         return rc if rc > 0 else 128 - rc
     for key in task["outputs"]:

@@ -110,13 +110,13 @@ class Catalog:
 def prepare_case(cfg, name, catalog):
     alias = cfg["cases"][name]["image"]
     image, source = image_spec(cfg["images"][alias])
-    profile = json.loads((matrix.PROFILES / (name + ".json")).read_text(encoding="utf-8"))
+    profile = cfg["cases"][name].get("profile") or matrix.plans.definition(name)
     return catalog.prepare(image, source, profile, cfg.get("mooncake_sha"))
 
 
 def master_image(cfg, catalog):
-    for name in ("TC-03", "TC-04"):
-        if name not in matrix.enabled_cases(cfg):
+    for name in matrix.enabled_cases(cfg):
+        if name in cfg.get("errors", {}) or matrix.artifact(name, cfg.get("cases", {}).get(name)) != "mooncake":
             continue
         try:
             image = prepare_case(cfg, name, catalog)
@@ -135,7 +135,7 @@ def main():
     parser.add_argument("config", type=Path)
     parser.add_argument("--master-image", action="store_true", help="Print only the verified Master image ID")
     args = parser.parse_args()
-    cfg = json.loads(args.config.read_text(encoding="utf-8"))
+    cfg = matrix.plans.load(args.config)
     catalog = Catalog()
     if args.master_image:
         print(master_image(cfg, catalog))

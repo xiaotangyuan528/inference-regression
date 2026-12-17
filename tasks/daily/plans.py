@@ -1,0 +1,348 @@
+"""Compile suite inputs once on the host. No test code is imported during discovery."""
+import hashlib
+import json
+from pathlib import Path, PurePosixPath
+import re
+import sys
+
+from criteria import adapter_checks
+
+ROOT = Path(__file__).resolve().parents[2]
+DEFAULT = ROOT / "config/nightly.yaml"
+POLICY = ROOT / "config/release.yaml"
+CASES = ROOT / "testcases"
+CASE_ID = re.compile(r"TC-[0-9]{2,6}")
+NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,95}")
+PHASES = ("write", "readback")
+REQUIRED_STEPS = ("start", "write", "restart", "readback")
+ARTIFACT = {"ucm": "wheel", "mooncake": "mooncake"}
+PARAMS = {"max_model_len", "max_answer_tokens", "quantization", "expert_parallel", "backend",
+          "scenario", "dataset", "variant", "npu_count", "tensor_parallel_size", "reasoning_parser"}
+TIMINGS = {"port", "ready_seconds", "timeout_seconds"}
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False,
+                                     separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+
+
+def _pairs(items):
+    data = {}
+    for key, value in items:
+        if not isinstance(key, str) or key in data:
+            raise ValueError("Duplicate or non-string key in daily configuration")
+        data[key] = value
+    return data
+
+
+def _yaml(raw):
+    # The offline host kit ships only the pinned pure Python parser. No pip on A2.
+    dependency = ROOT / ".daily-deps/pyyaml.zip"
+    if dependency.is_file() and str(dependency) not in sys.path:
+        sys.path.insert(0, str(dependency))
+    try:
+        import yaml
+    except ImportError:
+        raise ValueError("Install requirements-daily.txt or use the offline A2 kit") from None
+
+    class Loader(yaml.SafeLoader):
+        def compose_node(self, parent, index):
+            if self.check_event(yaml.AliasEvent):
+                raise ValueError("YAML aliases are not supported")
+            return super().compose_node(parent, index)
+
+        def construct_mapping(self, node, deep=False):
+            return _pairs(self.construct_pairs(node, deep=deep))
+
+    try:
+        return yaml.load(raw, Loader=Loader)
+    except (yaml.YAMLError, RecursionError):
+        raise ValueError("Invalid YAML") from None
+
+
+def read(path, raw=None):
+    if raw is None:
+        raw = path.read_bytes()
+    try:
+        data = (json.loads(raw, object_pairs_hook=_pairs) if path.suffix == ".json" else _yaml(raw))
+        if not isinstance(data, dict):
+            raise ValueError("Expected a mapping")
+        # Reject timestamps, sets and non-finite numbers before writing the immutable plan.
+        digest(data)
+        return data
+    except (ValueError, TypeError, RecursionError) as exc:
+        raise ValueError(f"{path.name}: {exc}") from None
+
+
+def keys(mapping, allowed, label):
+    if not isinstance(mapping, dict) or set(mapping) - allowed:
+        raise ValueError(f"Invalid or unknown fields in {label}")
+
+
+def names(values, pattern=NAME, label="names"):
+    if (not isinstance(values, list) or not values
+            or not all(isinstance(v, str) and pattern.fullmatch(v) for v in values)
+            or len(set(values)) != len(values)):
+        raise ValueError(f"Expected distinct, nonempty {label}")
+    return values
+
+
+def beneath(root, *parts):
+    target = root.joinpath(*parts)
+    if not target.resolve().is_relative_to(root.resolve()) or target.is_symlink():
+        raise ValueError("Path outside the configured test directory or symbolic link")
+    return target
+
+
+def rules():
+    policy = read(POLICY)
+    keys(policy, {"scope", "wheel_required", "weekday"}, "release policy")
+    scope = names(policy["scope"], CASE_ID)
+    required = names(policy["wheel_required"], CASE_ID)
+    if (not set(required) <= set(scope) or type(policy["weekday"]) is not int
+            or not 1 <= policy["weekday"] <= 7):
+        raise ValueError("Invalid release scope or weekday")
+    return policy
+
+
+def workflow(steps):
+    """Only registered actions can enter the DSH graph. Handlers never come from YAML."""
+    order = ["start", "health", "write", "restart", "health_after_restart", "readback", "verify"]
+    if (not isinstance(steps, list) or steps != [s for s in order if s in steps]
+            or not set(REQUIRED_STEPS) <= set(steps)):
+        raise ValueError("Missing, unsupported or out-of-order cache scenario step")
+    graph = []
+    for action in ["download", "install", *steps]:
+        reports = [action + "/test-report.json"] if action in (*PHASES, "verify") else []
+        graph.append(dict(id=action, needs=[graph[-1]["id"]] if graph else [], reports=reports))
+    return graph
+
+
+def checks(data, label):
+    keys(data, set(PHASES), label)
+    return {phase: names(data[phase], re.compile(r"[\w:.-]+"), label) for phase in PHASES}
+
+
+def dataset(path):
+    prompt = read(path)
+    keys(prompt, {"context_lines", "context_line", "fact", "question", "accepted_answers"}, "dataset")
+    if (type(prompt["context_lines"]) is not int or not 0 <= prompt["context_lines"] <= 4096
+            or not isinstance(prompt["accepted_answers"], list) or not prompt["accepted_answers"]
+            or not all(isinstance(x, str) and x.strip() for x in
+                       [prompt["context_line"], prompt["fact"], prompt["question"], *prompt["accepted_answers"]])
+            or re.search(r"[{}]", prompt["context_line"].replace("{number}", ""))):
+        raise ValueError("Invalid reference dataset")
+    return prompt
+
+
+def compile_case(root, suite, name, defaults=None):
+    """Resolve shared defaults, scenario and data, without reading sibling cases."""
+    folder = beneath(root, suite, name)
+    spec = read(beneath(folder, "case.yaml"))
+    if defaults is None:
+        defaults = read(beneath(root, suite, "suite.yaml")).get("defaults", {})
+    keys(defaults, PARAMS, "suite defaults")
+    keys(spec, PARAMS | {"id", "engine", "connector", "image", "model", "model_type",
+                         "layerwise", "transfer_mode", "supported_variants", "acceptance",
+                         "runtime", "verifier", "minimum_deltas"}, name)
+    if spec.get("id") != name:
+        raise ValueError("Case ID must match its directory")
+    case = {**defaults, **spec}
+    for key in ("image", "model", "model_type", "dataset", "scenario"):
+        if not isinstance(case[key], str) or not NAME.fullmatch(case[key]):
+            raise ValueError(f"Invalid {key}")
+    for key in ("max_model_len", "max_answer_tokens", "npu_count", "tensor_parallel_size"):
+        if key in case and (type(case[key]) is not int or case[key] < 1):
+            raise ValueError(f"Invalid {key}")
+    if (case["max_answer_tokens"] >= case["max_model_len"] or type(case["expert_parallel"]) is not bool
+            or type(case["layerwise"]) is not bool or case["backend"] != "FAKE"
+            or case["connector"] not in ARTIFACT or case["engine"] not in ("vllm_ascend", "sglang")):
+        raise ValueError("Unsupported engine, backend, connector or model settings")
+    case.setdefault("quantization", None)
+    for key in ("quantization", "reasoning_parser"):
+        if case.get(key) is not None and not NAME.fullmatch(case[key]):
+            raise ValueError(f"Invalid {key}")
+    variants = names(case.get("supported_variants", ["default"]))
+    if case.get("variant", "default") not in variants or set(variants) - {"default", "fp8"}:
+        raise ValueError("Unsupported checkpoint variant")
+    if case["engine"] == "sglang":
+        direct = case["connector"] == "ucm"
+        if (case["layerwise"] != direct
+                or case.get("transfer_mode") != ("direct_batch_write_layer_load" if direct else None)):
+            raise ValueError("Unsupported SGLang transfer mode")
+    elif case.get("transfer_mode") or (case["connector"] == "mooncake" and not case["layerwise"]):
+        raise ValueError("Unsupported vLLM transfer mode")
+    keys(case.get("runtime", {}), TIMINGS, "case runtime")
+    if any(type(v) is not int or v <= 0 for v in case.get("runtime", {}).values()):
+        raise ValueError("Runtime settings must be positive integers")
+    if ("tensor_parallel_size" in case and "npu_count" in case
+            and case["tensor_parallel_size"] != case["npu_count"]):
+        raise ValueError("TP must match the requested device count")
+    minima = case.get("minimum_deltas", {})
+    keys(minima, set(PHASES), "minimum_deltas")
+    for phase, metrics in minima.items():
+        if (not isinstance(metrics, dict) or not metrics
+                or any(not re.fullmatch("[a-zA-Z_:][a-zA-Z_:0-9]*", k)
+                       or type(v) not in (int, float) or v <= 0 for k, v in metrics.items())):
+            raise ValueError("Invalid minimum metric delta for " + phase)
+    scenario = read(beneath(root, "common", "scenarios", case["scenario"] + ".yaml"))
+    keys(scenario, {"steps", "required"}, "scenario")
+    steps = scenario["steps"]
+    case["workflow"] = workflow(steps)
+    shared = checks(scenario["required"], "scenario checks")
+    specific = checks(case["acceptance"], "case checks")
+    supported = adapter_checks(case)
+    for phase in PHASES:
+        if set(shared[phase] + specific[phase]) != supported[phase]:
+            raise ValueError(f"Missing or unknown {phase} checks for this adapter")
+    case["acceptance"] = {p: sorted(set(shared[p] + specific[p])) for p in PHASES}
+    local = case["dataset"] == "local"
+    path = (beneath(folder, "data.json") if local else
+            beneath(root, "common", "datasets", case["dataset"] + ".json"))
+    case["prompt"] = dataset(path)
+    case["suite"] = suite
+    if "verifier" in case:
+        if case["verifier"] != "verify.py":
+            raise ValueError("Only a case-local verify.py can extend the assertions")
+        source = beneath(folder, "verify.py").read_bytes()
+        if not 0 < len(source) <= 65536:
+            raise ValueError("Invalid verification module size")
+        case["verifier_sha256"] = hashlib.sha256(source).hexdigest()
+        if "verify" not in steps:
+            case["workflow"] = workflow([*steps, "verify"])
+    elif "verify" in steps:
+        raise ValueError("verify requires a case-local verifier")
+    return case
+
+
+def definition(name, root=CASES, suite="kvclient"):
+    if not isinstance(name, str) or not CASE_ID.fullmatch(name) or not NAME.fullmatch(suite):
+        raise ValueError("Invalid suite or case ID")
+    return compile_case(root, suite, name)
+
+
+def discover(root, suites, defaults=None):
+    """Discover without importing tests. Only explicitly listed IDs may run."""
+    catalog, active = {}, []
+    for suite in names(suites, label="suites"):
+        folder = beneath(root, suite)
+        data = read(beneath(folder, "suite.yaml"))
+        keys(data, {"enabled_cases", "defaults"}, "suite")
+        if defaults is not None:
+            defaults[suite] = data.get("defaults", {})
+        selected = names(data["enabled_cases"], CASE_ID, "enabled_cases")
+        found = sorted(p.name for p in folder.iterdir() if p.is_dir() and (p / "case.yaml").exists())
+        for name in names(found, CASE_ID, "case directories"):
+            if name in catalog:
+                raise ValueError(f"Duplicate case ID across suites: {name}")
+            catalog[name] = suite
+        if not set(selected) <= set(found):
+            raise ValueError(f"Unknown enabled case in {suite}")
+        active.extend(selected)
+    return catalog, active
+
+
+def site_config(overrides):
+    """Bind machine resources separately from the suite. Never accept an action or command here."""
+    keys(overrides, {"version", "test_root", "suites", "environment", "build_wait_seconds",
+                     "mooncake_sha", "defaults", "resources", "model_root", "models", "images",
+                     "mooncake"}, "nightly or site configuration")
+    base = read(DEFAULT)
+    cfg = {**base, **overrides}
+    if type(cfg["version"]) is not int or cfg["version"] != 2 or not NAME.fullmatch(cfg["environment"]):
+        raise ValueError("Expected daily version 2 and a named environment")
+    env = read(beneath(ROOT, "environments", cfg["environment"] + ".yaml"))
+    keys(env, {"model_root", "models", "mooncake", "resources", "images"}, "environment")
+    resources = {**env["resources"], **cfg.get("resources", {})}
+    keys(resources, {"devices", "min_disk_gib", "min_free_hbm_mb", "shm_size"}, "resources")
+    timings = {**base["defaults"], **cfg.get("defaults", {})}
+    keys(timings, TIMINGS, "daily defaults")
+    path = Path(cfg["test_root"])
+    if not path.is_absolute() and not (ROOT / path).resolve().is_relative_to(ROOT):
+        raise ValueError("Relative test_root must stay within the checkout")
+    root = (ROOT / path).resolve()
+    model_root = PurePosixPath(cfg.get("model_root", env["model_root"]))
+    if not model_root.is_absolute():
+        raise ValueError("Expected an absolute model root")
+    models = {**env["models"], **cfg.get("models", {})}
+    if type(cfg["build_wait_seconds"]) is not int or cfg["build_wait_seconds"] <= 0:
+        raise ValueError("Expected a positive build wait in seconds")
+    images = {**read(ROOT / "environments/images.yaml"), **env.get("images", {}), **cfg.get("images", {})}
+    suite_defaults = {}
+    catalog, active = discover(root, cfg["suites"], suite_defaults)
+    result = dict(version=2, environment=cfg["environment"], test_root=str(root), suites=cfg["suites"],
+                  defaults={**resources, **timings}, images=images, mooncake_sha=cfg["mooncake_sha"],
+                  build_wait_seconds=cfg["build_wait_seconds"], enabled_cases=active,
+                  cases={}, catalog=catalog, errors={})
+    for name, suite in catalog.items():
+        try:
+            profile = compile_case(root, suite, name, suite_defaults[suite])
+            model = profile["model"]
+            model_path = models.get(model, str(model_root / model))
+            if not isinstance(model_path, str) or not PurePosixPath(model_path).is_absolute():
+                raise ValueError("Expected an absolute model path")
+            row = dict(image=profile["image"], model=model_path,
+                       variant=profile.get("variant", "default"), profile=profile, **profile.get("runtime", {}))
+            count = profile.get("npu_count", profile.get("tensor_parallel_size"))
+            if count:
+                pool = resources["devices"]
+                if not isinstance(pool, str) or not re.fullmatch(r"[0-9]+(,[0-9]+)*", pool):
+                    raise ValueError("Expected a list of assigned physical devices")
+                cards = pool.split(",")
+                if len(set(cards)) != len(cards) or count > len(cards):
+                    raise ValueError("Invalid allocation or too few assigned devices")
+                row["devices"] = ",".join(cards[:count])
+            if profile["connector"] == "mooncake":
+                row["mooncake"] = cfg.get("mooncake", env["mooncake"])
+            result["cases"][name] = row
+        except (ValueError, KeyError, TypeError, OSError) as exc:
+            result["errors"][name] = str(exc)
+    return result
+
+
+def load(path=DEFAULT, raw=None):
+    data = read(path, raw)
+    if "version" not in data and "cases" in data:
+        # Legacy sites keep their original selection, model paths and pins.
+        keys(data, {"enabled_cases", "cases", "images", "defaults", "mooncake_sha",
+                    "build_wait_seconds"}, "legacy daily configuration")
+        if not isinstance(data["cases"], dict) or not data["cases"]:
+            raise ValueError("Unknown or empty case list")
+        for row in data["cases"].values():
+            if isinstance(row, dict) and "profile" in row:
+                raise ValueError("Profiles must come from the suite")
+        return data
+    if data.get("version") != 2:
+        raise ValueError("Expected a v2 site configuration or a legacy cases mapping")
+    return site_config(data)
+
+
+def configuration_digest(cfg, raw, policy=None):
+    if cfg.get("version") != 2:
+        return hashlib.sha256(raw).hexdigest()
+    # Ignore unrelated disabled drafts, but include the exact selected scenario, data and rules.
+    selected = cfg["enabled_cases"]
+    return digest(dict(environment=cfg["environment"], enabled_cases=selected, defaults=cfg["defaults"],
+                       cases={name: cfg["cases"].get(name) for name in selected},
+                       images={row["image"]: cfg["images"].get(row["image"])
+                               for name, row in cfg["cases"].items() if name in selected},
+                       mooncake_sha=cfg["mooncake_sha"], build_wait_seconds=cfg["build_wait_seconds"],
+                       policy=policy or rules()))
+
+
+def fingerprint(path):
+    raw = path.read_bytes()
+    return configuration_digest(load(path, raw), raw)
+
+
+def stage(directory, cfg, name, profile):
+    """Place the immutable per-case inputs outside the writable run directory."""
+    directory.mkdir(parents=True, exist_ok=False)
+    if "verifier" in profile:
+        path = beneath(Path(cfg["test_root"]), profile["suite"], name, "verify.py")
+        data = path.read_bytes()
+        if hashlib.sha256(data).hexdigest() != profile["verifier_sha256"]:
+            raise ValueError("Verifier changed after suite planning")
+        (directory / "verify.py").write_bytes(data)
+    (directory / "case.json").write_text(json.dumps(profile, indent=2, ensure_ascii=False) + "\n",
+                                         encoding="utf-8")

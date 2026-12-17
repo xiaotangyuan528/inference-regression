@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -14,11 +15,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/daily"))
 from evidence import verify_decisions
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tasks/daily"))
+import plans
+from criteria import valid_report
 
 
 class Model(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
+
+    def do_GET(self):
+        self.send_response(200 if self.path == "/health" else 404)
+        self.end_headers()
 
     def do_POST(self):
         if self.headers.get("x-api-key") != "local-fixture" or self.path.split("?")[0] != "/v1/messages":
@@ -52,25 +60,63 @@ class Model(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
 
-def smoke(root, port):
+def extension(root):
+    """Add one test under a temporary suite, leaving all shared modules and defaults alone."""
+    cases = root / "testcases"
+    shutil.copytree(plans.CASES, cases, ignore=shutil.ignore_patterns("TC-06"))
+    suite = cases / "kvclient"
+    other = suite / "TC-06"
+    shutil.copytree(suite / "TC-02", other)
+    case = plans.read(other / "case.yaml")
+    case.update(id="TC-06", scenario="two_health_checks", verifier="verify.py", dataset="local")
+    (other / "case.yaml").write_text(json.dumps(case))
+    shutil.copy(cases / "common/datasets/workshop.json", other / "data.json")
+    (other / "verify.py").write_text(
+        "import json,sys\np=json.load(sys.stdin)\n"
+        "print(json.dumps(p['write']['request'] == p['readback']['request']))\n")
+    selection = plans.read(suite / "suite.yaml")
+    selection["enabled_cases"] = ["TC-06"]
+    (suite / "suite.yaml").write_text(json.dumps(selection))
+    scenarios = cases / "common/scenarios"
+    flow = plans.read(scenarios / "cache_restart_readback.yaml")
+    flow["steps"] = ["start", "health", "write", "restart", "health_after_restart", "readback"]
+    (scenarios / "two_health_checks.yaml").write_text(json.dumps(flow))
+    cfg = plans.site_config({"version": 2, "test_root": str(cases)})
+    profile = cfg["cases"]["TC-06"]["profile"]
+    plans.stage(root / "frozen", cfg, "TC-06", profile)
+    return profile
+
+
+def smoke(root, port, extended=False):
+    root.mkdir(exist_ok=True)
+    profile = extension(root) if extended else plans.definition("TC-02")
+    flow = root / "workflow.json"
+    flow.write_text(json.dumps(profile["workflow"]))
     run_id = str(uuid.uuid4())
     task = root / "task.py"
     task.write_text("""
 import json, os, sys
 from pathlib import Path
 assert "UCM_DSH_API_KEY" not in os.environ
+if sys.argv[1] in ("health", "health_after_restart", "verify"):
+    os.execv(sys.executable, [sys.executable, os.environ["CHECK_SCRIPT"], sys.argv[1]])
 if sys.argv[1] in ("write", "readback"):
     p = Path(os.environ["RUN_OUTPUT"]) / sys.argv[1]
     p.mkdir()
+    for key in ("request", "response-1", "observations", "io"):
+        (p / (key + ".json")).write_text("{}")
     (p / "test-report.json").write_text(json.dumps(dict(checked=1, passed=1, failed=0)))
 """)
     config = root / "config.json"
     config.write_text(json.dumps(dict(runId=run_id, runsDir=str(root), adapter="process",
                       taskScript=str(task), taskShell=sys.executable, resourceKey="loopback",
-                      workflow=str(ROOT / "workflows/daily-wheel.json"))))
+                      workflow=str(flow))))
     env = dict(PATH=os.environ["PATH"], HOME=str(root), DSH_HOME=str(root / "dsh"),
                UCM_DSH_API_KEY="local-fixture", UCM_DSH_UPSTREAM=f"http://127.0.0.1:{port}/v1/messages",
                UCM_DSH_MODEL="fixture", UCM_WORKFLOW_CONFIG=str(config), UCM_DSH_EVIDENCE_ROOT=str(root))
+    if extended:
+        env.update(UCM_CASE_PLAN=str(root / "frozen/case.json"), UCM_TEST_PORT=str(port),
+                   CHECK_SCRIPT=str(ROOT / "tasks/daily/inspect_case.py"))
     result = subprocess.run(["node", "examples/existing-vllm/run-dsh.mjs"], cwd=ROOT, env=env, timeout=150)
     run = root / run_id
     if result.returncode:
@@ -80,7 +126,12 @@ if sys.argv[1] in ("write", "readback"):
     events = [json.loads(line) for line in next(root.glob("dsh-gateway.*/proxy.jsonl")).read_text().splitlines()]
     if not any(e.get("incomplete") and e.get("retry") and e["forwardedBytes"] == 0 for e in events):
         raise RuntimeError("Did not observe truncated-stream retry")
-    print("DSH_LOOPBACK_OK", verify_decisions(run), "decisions,", len(events), "gateway responses")
+    count = verify_decisions(run, profile["workflow"])
+    if extended:
+        result = plans.read(run / "output/verify/test-report.json")
+        if not valid_report(result, "TC-06", "verify", profile):
+            raise RuntimeError("Invalid local verification evidence")
+    print("DSH_LOOPBACK_OK", count, "decisions,", len(events), "gateway responses", profile["id"])
 
 
 if __name__ == "__main__":
@@ -88,6 +139,8 @@ if __name__ == "__main__":
         server.truncate = True
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
-            smoke(Path(folder), server.server_port)
+            smoke(Path(folder) / "default", server.server_port)
+            server.truncate = True
+            smoke(Path(folder) / "extension", server.server_port, extended=True)
         finally:
             server.shutdown()

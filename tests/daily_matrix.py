@@ -69,7 +69,7 @@ class Matrix(unittest.TestCase):
 
     def test_batch_preserves_dsh_and_failure(self):
         rows = {name: dict(image=name, model="/weights", devices="0,1", mooncake="/mc.json")
-                for name in matrix.IDS}
+                for name in matrix.catalog({})}
         with patch.object(matrix.subprocess, "run") as run:
             run.side_effect = [SimpleNamespace(returncode=rc) for rc in (0, 2, 0, 0, 0)]
             self.assertEqual(matrix.submit(rows, {
@@ -77,7 +77,7 @@ class Matrix(unittest.TestCase):
                 "UCM_DAILY_SDK_SHA": "a" * 40, "UCM_DAILY_MC_SHA": "b" * 40,
             }), 2)
             self.assertEqual(run.call_count, 5)
-            for call, name in zip(run.call_args_list, matrix.IDS, strict=True):
+            for call, name in zip(run.call_args_list, matrix.catalog({}), strict=True):
                 self.assertEqual(call.args[0][-1], "dsh")
                 self.assertEqual(call.kwargs["env"]["UCM_DAILY_CASE"], name)
                 self.assertEqual("UCM_DAILY_WHEEL_BASE" in call.kwargs["env"], name not in {"TC-03", "TC-04"})
@@ -90,7 +90,7 @@ class Matrix(unittest.TestCase):
                                  "start_load_kv": lambda self, context: context})
         events = self.root / "events"
         with patch.dict(sys.modules, {module: SimpleNamespace(UCMConnector=base)}), patch.dict(
-            os.environ, UCM_DAILY_CASE="TC-01", DAILY_IO_EVENTS=str(events)
+            os.environ, DAILY_CONNECTOR_BACKEND="ucm", DAILY_IO_EVENTS=str(events)
         ):
             connector = runpy.run_path(str(Path(case_config.__file__).with_name("daily_connector.py")))["DailyConnector"]()
             connector.connector = type("UCMDirectConnector", (), {"use_layerwise": False})()
@@ -117,7 +117,7 @@ class Matrix(unittest.TestCase):
 
         events = self.root / "events"
         with patch.dict(sys.modules, {module: SimpleNamespace(AscendStoreConnector=Base)}), patch.dict(
-            os.environ, UCM_DAILY_CASE="TC-03", DAILY_IO_EVENTS=str(events)
+            os.environ, DAILY_CONNECTOR_BACKEND="mooncake", DAILY_IO_EVENTS=str(events)
         ):
             connector = runpy.run_path(str(Path(case_config.__file__).with_name("daily_connector.py")))["DailyConnector"]()
             self.assertEqual(connector.save_kv_layer("0", None, None), 17)

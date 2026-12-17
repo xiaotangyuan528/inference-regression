@@ -2,13 +2,15 @@
 import argparse
 import hashlib
 import io
+from importlib.metadata import distribution
+from zipfile import ZipFile, ZipInfo
 from pathlib import Path
 import subprocess
 import tarfile
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-BRANCH = "codex/kvclient-tc-02"
+BRANCH = "codex/kvclient-case-suites"
 DSH = "dsh-0.2.2-rc.1-linux-arm64.tar.gz"
 TOOLS = {
     DSH: "863073db5c5966d061f45a73a16a607718e6d488a40ef7a267cf93a102425705",
@@ -33,13 +35,36 @@ def git(*args):
     return subprocess.check_output(["git", *args], cwd=ROOT)
 
 
+def parser_zip():
+    """Ship deterministic, platform-independent PyYAML sources and license, never a native wheel."""
+    package = distribution("PyYAML")
+    if package.version != "6.0.3":
+        raise ValueError("Install the pinned requirements-daily.txt before packaging")
+    out = io.BytesIO()
+    with ZipFile(out, "w") as archive:
+        for path in sorted(package.files):
+            if path.parent.as_posix() == "yaml" and path.suffix == ".py":
+                name = path.as_posix()
+            elif path.name == "LICENSE":
+                name = "PyYAML-LICENSE"
+            else:
+                continue
+            member = ZipInfo(name)
+            member.create_system = 3
+            member.external_attr = 0o100644 << 16
+            archive.writestr(member, path.read_binary().replace(b"\r\n", b"\n"))
+    if sha(out.getvalue()) != "a39839e08cdc76f859303c6eed20e83b44c83cf5b81e7b6cef71d91abf31a416":
+        raise ValueError("Unexpected PyYAML sources or license")
+    return out.getvalue()
+
+
 def build(offline, output):
     if git("branch", "--show-current").decode().strip() != BRANCH or git("status", "--porcelain"):
         raise ValueError("Use a clean " + BRANCH + " checkout")
     commit = git("rev-parse", "HEAD").decode().strip()
     stamp = int(git("show", "-s", "--format=%ct", commit))
     # Only explicitly pinned files are admitted, regardless of the other contents of offline.
-    files = {}
+    files = {"pyyaml.zip": parser_zip()}
     for name, expected in TOOLS.items():
         path = offline / name
         if path.is_symlink() or not path.is_file() or sha(path) != expected:

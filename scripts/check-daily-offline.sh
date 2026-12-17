@@ -14,6 +14,7 @@ done
 while IFS= read -r -d '' script; do
   bash -n "$script"
 done < <(find scripts tasks examples deploy docker -name '*.sh' -type f -print0)
+python3 scripts/daily/nightly.py --plan >/dev/null
 python3 -m unittest discover -s tests -p '*.py'
 node --test tests/regression.test.mjs tests/daily.test.mjs
 for flag in "$@"; do

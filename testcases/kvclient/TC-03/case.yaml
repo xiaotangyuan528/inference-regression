@@ -1,0 +1,16 @@
+id: TC-03
+engine: vllm_ascend
+connector: mooncake
+model: GLM-5.3-Flash
+model_type: glm5_next
+image: vllm
+layerwise: true
+
+# 两阶段的附加证据。公共要求和执行步骤继承 suite.yaml 指定的场景。
+acceptance:
+  write:
+    - connector_evidence
+    - new_fake_objects
+  readback:
+    - connector_evidence
+    - vllm:external_prefix_cache_hits_total

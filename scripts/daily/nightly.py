@@ -20,7 +20,8 @@ import releases
 from evidence import decision_failure, document, service_context, verify_decisions
 import preflight
 from case_config import resolve as resolve_case
-from criteria import valid_report
+from criteria import phases, required_checks, valid_report
+import plans
 
 ERRORS = (HTTPException, OverflowError, ValueError, TypeError, OSError, KeyError, IndexError, subprocess.SubprocessError)
 
@@ -48,7 +49,11 @@ def describe(exc):
 
 def expand_case(cfg, name):
     spec = cfg["cases"][name]
+    if not isinstance(spec, dict):
+        raise ValueError("Expected a case mapping")
     row = {**cfg["defaults"], **spec}
+    if cfg.get("version") != 2:
+        row["profile"] = plans.definition(name)
     row["image"], row["image_source"] = images.image_spec(cfg["images"][row["image"]])
     if not re.fullmatch("sha256:[0-9a-f]{64}", row["image"]):
         raise ValueError(f"{name}: pin a full local image ID")
@@ -62,7 +67,7 @@ def expand_case(cfg, name):
     if (not Path(row["model"]).is_absolute() or not isinstance(row["devices"], str)
             or not re.fullmatch("[0-9]+(,[0-9]+)*", row["devices"])):
         raise ValueError(f"{name}: missing model or NPU allocation")
-    if matrix.artifact(name) == "mooncake" and not Path(row["mooncake"]).is_absolute():
+    if matrix.artifact(name, row) == "mooncake" and not Path(row["mooncake"]).is_absolute():
         raise ValueError("Expected absolute Mooncake config path")
     if not isinstance(row.get("variant", "default"), str):
         raise ValueError("Invalid model variant")
@@ -73,7 +78,7 @@ def blocked(phase, message):
     return dict(status="incomplete", phase=phase, error=message, exitCode=2)
 
 
-def collect(session, name, rc, lock):
+def collect(session, name, rc, lock, profile=None):
     record = document(session / "daily-result.json")
     run = (session / "run-id").read_text().strip()
     if (not re.fullmatch("[a-f0-9-]{36}", run) or record["runId"] != run
@@ -86,16 +91,17 @@ def collect(session, name, rc, lock):
         raise ValueError("Conflicting workflow result")
     verified = {}
     if rc == 0:
-        kind = matrix.artifact(name)
+        profile = profile or plans.definition(name)
+        kind = plans.ARTIFACT[profile["connector"]]
         output = session / run / "output"
         manifest = (output / (kind + "-result.json")).read_bytes()
         if (record["status"] != "passed" or record["phase"] != "passed"
                 or hashlib.sha256(manifest).hexdigest() != lock
                 or document(session / "case.json")["id"] != name):
             raise ValueError("Candidate or case does not match batch")
-        verified["decisionCount"] = verify_decisions(session / run)
-        for phase in ("write", "readback"):
-            if not valid_report(document(output / phase / "test-report.json"), name, phase):
+        verified["decisionCount"] = verify_decisions(session / run, profile["workflow"])
+        for phase in phases(profile):
+            if not valid_report(document(output / phase / "test-report.json"), name, phase, profile):
                 raise ValueError(f"Invalid {phase} assertions")
     return dict(runId=run, status=record["status"], phase=record["phase"], **verified,
                 report=str(session / "daily-result.json"))
@@ -111,7 +117,8 @@ def verify_runtime(session, name, row):
     if not re.fullmatch("[0-9a-f]{40}", framework):
         raise ValueError("Missing framework revision")
     logical = ",".join(str(i) for i in range(len(row["devices"].split(","))))
-    expected = resolve_case(name, row["model"], logical, variant=row.get("variant", "default"))
+    expected = resolve_case(name, row["model"], logical, variant=row.get("variant", "default"),
+                            profile=row.get("profile"))
     expected["model_path"] = "/models/daily"
     if document(session / "case.json") != expected:
         raise ValueError("Running model profile differs from the selected case")
@@ -119,6 +126,12 @@ def verify_runtime(session, name, row):
 
 
 def execute(name, row, cmd, env, folder, entry, check, catalog=None):
+    if row.get("profile"):
+        frozen = folder / "plans" / name / "case.json"
+        entry["planSha256"] = plans.digest(row["profile"])
+        if plans.digest(plans.read(frozen)) != entry["planSha256"]:
+            raise ValueError("Case plan changed between selection and execution")
+        env["UCM_CASE_PLAN"] = str(frozen)
     entry["resources"] = preflight.inspect(row, name, env, folder, catalog)
     if check:
         entry["status"] = "ready"
@@ -139,10 +152,10 @@ def execute(name, row, cmd, env, folder, entry, check, catalog=None):
         raise ValueError("Unexpected session path")
     entry["session"] = str(session)
     entry["phase"] = "report-validation"
-    evidence = collect(session, name, actual, row["manifest_lock"])
+    evidence = collect(session, name, actual, row["manifest_lock"], row.get("profile"))
     if not actual:
         entry["frameworkCommit"] = verify_runtime(session, name, row)
-        releases.verify_local(matrix.artifact(name), row["candidate"], session / evidence["runId"] / "output")
+        releases.verify_local(matrix.artifact(name, row), row["candidate"], session / evidence["runId"] / "output")
     entry.update(evidence)
     if actual:
         if actual == 124:
@@ -207,15 +220,14 @@ def batch(config, folder, env, check=False):
     staging = None
     try:
         raw = config.read_bytes()
-        result["configurationSha256"] = hashlib.sha256(raw).hexdigest()
-        cfg = json.loads(raw)
-        if not isinstance(cfg, dict) or not isinstance(cfg.get("cases"), dict):
-            raise ValueError("Expected JSON configuration with a cases mapping")
-        if not cfg["cases"] or set(cfg["cases"]) - set(matrix.IDS):
-            raise ValueError("Unknown or empty case list")
+        cfg = plans.load(config, raw)
+        policy = plans.rules()
+        result["configurationSha256"] = plans.configuration_digest(cfg, raw, policy)
         enabled = matrix.enabled_cases(cfg)
         result["enabledCases"] = list(enabled)
-        result["inactiveCases"] = sorted(set(matrix.IDS) - set(enabled))
+        result["inactiveCases"] = sorted(set(matrix.catalog(cfg)) - set(enabled))
+        result["missingReleaseCases"] = sorted(set(policy["scope"]) - set(enabled))
+        result["artifacts"] = {}
         result["configured"] = sorted(set(enabled) & cfg["cases"].keys())
         for flag in ("UCM_AUTO_BUILD", "UCM_RC_PUBLISH"):
             if env.get(flag, "0") not in ("0", "1"):
@@ -223,10 +235,14 @@ def batch(config, folder, env, check=False):
         rows = {}
         for name in enabled:
             if name not in cfg["cases"]:
-                result["cases"][name] = blocked("configuration", "Missing mandatory daily case")
+                reason = cfg.get("errors", {}).get(name, "Missing mandatory daily case")
+                result["cases"][name] = blocked("configuration", reason)
                 continue
             try:
-                rows[name] = expand_case(cfg, name)
+                row = expand_case(cfg, name)
+                plans.stage(folder / "plans" / name, cfg, name, row["profile"])
+                result["artifacts"][name] = matrix.artifact(name, row)
+                rows[name] = row
             except ERRORS as exc:
                 result["cases"][name] = blocked("configuration", describe(exc))
         if (env.get("UCM_DAILY_INSECURE_DOWNLOADS", "0") != "0"
@@ -250,7 +266,7 @@ def batch(config, folder, env, check=False):
         result["phase"] = "release-selection"
         save(target, result)
         auto = not check and env.get("UCM_AUTO_BUILD") == "1"
-        kinds = {matrix.artifact(n) for n in rows}
+        kinds = set(result["artifacts"].values())
         if kinds:
             result.update(delivery.resolve(
                 kinds, env["UCM_DAILY_MC_SHA"], auto=auto, archive=folder.parent,
@@ -275,7 +291,7 @@ def batch(config, folder, env, check=False):
         ready = {}
         catalog = images.Catalog()
         for name, row in rows.items():
-            kind = matrix.artifact(name)
+            kind = result["artifacts"][name]
             item = result["candidates"].get(kind)
             if not item:
                 issue = result["repositories"][kind]
@@ -300,7 +316,7 @@ def batch(config, folder, env, check=False):
             save(target, result)
             try:
                 if not check:
-                    child["UCM_STAGED_CANDIDATE"] = str(Path(staging.name) / matrix.artifact(name))
+                    child["UCM_STAGED_CANDIDATE"] = str(Path(staging.name) / result["artifacts"][name])
                 rc = execute(name, rows[name], cmd, child, folder, entry, check, catalog)
             except ERRORS as exc:
                 entry["status"] = "incomplete"
@@ -322,11 +338,11 @@ def batch(config, folder, env, check=False):
         if not check:
             result["phase"] = "rc-gate"
             save(target, result)
-            if result["inactiveCases"]:
+            if result["missingReleaseCases"]:
                 result["rc"] = dict(status="not-applicable", reason="partial-scope",
-                                    required=list(promotion.REQUIRED))
+                                    required=policy["wheel_required"])
             else:
-                result["rc"] = promotion.evaluate(folder, result, env)
+                result["rc"] = promotion.evaluate(folder, result, env, policy)
             if result["rc"]["status"] in {"error", "blocked"} and code == 0:
                 code, result["status"] = 2, "incomplete"
         result["phase"] = "finished"
@@ -391,7 +407,8 @@ def describe_check(folder, env):
         phase, status = entry["phase"], entry["status"]
         print(f"{name} CHECK={status} PHASE={phase}")
         if phase == "release-build-required":
-            repo = report["repositories"][matrix.artifact(name)]
+            kind = report.get("artifacts", {}).get(name) or matrix.artifact(name)
+            repo = report["repositories"][kind]
             print(f"上游提交 {report['source']}，缺少匹配候选包，计划版本 {repo['version']}")
             print("预检不写 GitHub。" + ("正式服务可按授权触发出包。"
                   if env.get("UCM_AUTO_BUILD") == "1" else "当前未启用自动出包。"))
@@ -403,12 +420,50 @@ def describe_check(folder, env):
     print(f"CHECK_RESULT={report['status']} 预检不计入正式验收。")
 
 
+def preview(config):
+    raw = config.read_bytes()
+    cfg = plans.load(config, raw)
+    selected = matrix.enabled_cases(cfg)
+    overview = dict(mode="dsh", enabledCases=list(selected), cases={},
+                    configurationSha256=plans.configuration_digest(cfg, raw),
+                    missingReleaseCases=sorted(set(plans.rules()["scope"]) - set(selected)))
+    errors = {}
+    for name in matrix.catalog(cfg):
+        try:
+            if name in cfg.get("errors", {}):
+                raise ValueError(cfg["errors"][name])
+            row = cfg["cases"][name]
+            profile = row.get("profile") or plans.definition(name)
+            overview["cases"][name] = dict(
+                enabled=name in selected, image=row["image"], model=row["model"],
+                devices=row.get("devices", cfg["defaults"]["devices"]),
+                variant=row.get("variant", "default"), scenario=profile["scenario"],
+                dataset=profile["dataset"], backend=profile["backend"],
+                connector=profile["connector"], engine=profile["engine"], layerwise=profile["layerwise"],
+                artifact=matrix.artifact(name, row), steps=[s["id"] for s in profile["workflow"]],
+                checks={p: sorted(required_checks(name, p, profile)) for p in phases(profile)},
+                minimumDeltas=profile.get("minimum_deltas", {}), planSha256=plans.digest(profile))
+        except ERRORS as exc:
+            errors[name] = describe(exc)
+    overview["errors"] = errors
+    print(json.dumps(overview, indent=2, ensure_ascii=False))
+    return 2 if errors else 0
+
+
 def main():
-    import fcntl
     parser = argparse.ArgumentParser()
-    parser.add_argument("config", type=Path)
-    parser.add_argument("--check", action="store_true")
+    parser.add_argument("config", type=Path, nargs="?", default=plans.DEFAULT)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true")
+    mode.add_argument("--plan", action="store_true", help="Inspect the suite offline, without Docker or credentials")
     args = parser.parse_args()
+    if args.plan:
+        try:
+            return preview(args.config)
+        except ERRORS as exc:
+            print("Invalid plan:", describe(exc), file=sys.stderr)
+            return 2
+    import fcntl
     os.umask(0o077)
     env = dict(os.environ)
     if env.get("UCM_CA_BUNDLE"):
