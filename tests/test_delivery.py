@@ -21,6 +21,42 @@ SOURCE = "a"*40
 MC = "b"*40
 
 
+class ReadOnlyReferences(unittest.TestCase):
+    def test_anonymous_selection_uses_public_https_only(self):
+        refs = [{"ref": "refs/tags/kvclient-ascend-0.1.0rc" + i} for i in ("2", "11")]
+        head = {"ref": "refs/heads/develop", "object": {"type": "commit", "sha": SOURCE}}
+        with (patch.object(candidates, "git", side_effect=AssertionError("No Git transport")),
+              patch.object(candidates, "fetch", side_effect=[json.dumps(head), json.dumps(refs)]) as get):
+            self.assertEqual(candidates.develop(), SOURCE)
+            self.assertEqual(releases.versions("wheel"), ["0.1.0rc11", "0.1.0rc2"])
+        self.assertEqual([call.args[0] for call in get.call_args_list], [
+            "https://api.github.com/repos/ModelEngine-Group/unified-cache-management/git/ref/heads/develop",
+            "https://api.github.com/repos/xiaotangyuan528/unified-cache-management/git/matching-refs/tags/kvclient-ascend-",
+        ])
+
+    def test_unexpected_branch_or_bad_object_is_rejected(self):
+        for branch, kind, sha in [("main", "commit", SOURCE), ("develop", "tag", SOURCE),
+                                  ("develop", "commit", "abc"), ("develop", "commit", 123)]:
+            data = {"ref": "refs/heads/" + branch, "object": {"type": kind, "sha": sha}}
+            with self.subTest(data=data), patch.object(candidates, "public_refs", return_value=data):
+                with self.assertRaises(ValueError):
+                    candidates.develop()
+
+    def test_bad_tag_response_is_not_a_missing_release(self):
+        for data in ({"message": "Forbidden"}, [None], [{"ref": "refs/tags/other-0.1.0rc7"}]):
+            with self.subTest(data=data), patch.object(candidates, "public_refs", return_value=data):
+                with self.assertRaises(ValueError):
+                    releases.versions("wheel")
+
+    def test_api_failure_never_retries_using_git_credentials(self):
+        with (patch.object(candidates, "git", side_effect=AssertionError("No Git transport")),
+              patch.object(candidates, "fetch", side_effect=TimeoutError()),
+              patch.object(candidates, "trigger") as trigger):
+            with self.assertRaises(TimeoutError):
+                delivery.resolve(["wheel"], "", auto=False)
+            trigger.assert_not_called()
+
+
 class Delivery(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()

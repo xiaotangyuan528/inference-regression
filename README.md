@@ -1,5 +1,7 @@
 # 推理回归测试框架原型
 
+**A2 只下载部署**　[TC-02 安装包和 SHA-256](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261217.1) · [下载、安装与定时验收](docs/tc02-download.md)。宿主机无需 GitHub 写权限。
+
 控制层按 Workflow 协调环境和任务，支持确定性编排与受约束的 Agent 决策。
 每日看护使用固定 Docker 镜像和 DSH。首次部署只启用 TC-02，宿主机按上游 develop 提交选包、下载并核验 Wheel。其余四组独立验证后逐组加入。部分用例通过不会触发周级 RC。GitHub 写入默认关闭，A2 定时全流程待验收。
 

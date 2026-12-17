@@ -21,8 +21,12 @@ REPOS = {("mooncake" if k == "plugin" else k): (repo, prefix + "-")
 
 def tags(kind):
     repo, prefix = REPOS[kind]
-    data = builder.git("ls-remote", "--tags", "--refs", ROOT + repo + ".git", prefix + "*")
-    return [line.split("/")[-1] for line in data.splitlines()]
+    records = builder.public_refs(ROOT + repo, "matching-refs/tags/" + prefix)
+    if not isinstance(records, list) or any(
+            not isinstance(row, dict) or not isinstance(row.get("ref"), str)
+            or not row["ref"].startswith("refs/tags/" + prefix) for row in records):
+        raise ValueError("Unexpected GitHub candidate tags")
+    return [row["ref"].removeprefix("refs/tags/") for row in records]
 
 
 def versions(kind):

@@ -1,11 +1,16 @@
 """Prepare independent candidate tags from one official develop snapshot."""
 import argparse
+import json
 import os
 import re
 import stat
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tasks/daily"))
+from download import fetch
 
 SDK = "https://github.com/ModelEngine-Group/unified-cache-management.git"
 OWNER = "https://github.com/xiaotangyuan528/"
@@ -44,12 +49,25 @@ def read_token(filename):
     return token
 
 
+def public_refs(repo, endpoint):
+    """Read public GitHub metadata with GET only. No Git transport or repository credentials."""
+    path = repo.removeprefix("https://github.com/").removesuffix(".git")
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", path):
+        raise ValueError("Expected a public GitHub repository")
+    url = f"https://api.github.com/repos/{path}/git/{endpoint}"
+    return json.loads(fetch(url, limit=8 * 1024 * 1024))
+
+
 def develop():
-    return pin(git("ls-remote", "--exit-code", SDK, "refs/heads/develop").split()[0])
+    data = public_refs(SDK, "ref/heads/develop")
+    if (not isinstance(data, dict) or data.get("ref") != "refs/heads/develop"
+            or not isinstance(data.get("object"), dict) or data["object"].get("type") != "commit"):
+        raise ValueError("Unexpected upstream develop reference")
+    return pin(data["object"].get("sha") or "")
 
 
 def pin(value):
-    if not re.fullmatch("[0-9a-f]{40}", value):
+    if not isinstance(value, str) or not re.fullmatch("[0-9a-f]{40}", value):
         raise ValueError("Expected full lowercase commit SHA")
     return value
 

@@ -11,7 +11,9 @@
 ### TC-02 固定 Docker 流水线验收准备（2026-12-17）
 
 - **当前状态**。本机未连接 A2。尚无固定成品镜像 ID、真实定时批次和 WeLink 收件证据。已确认的物理机结果仍限于 MiniMax-M2.7 FP8 基础推理。先验收这一组，其他四组与飞书都保持原计划。
-- **候选包**。本次只读校验了 Fork 的 `0.1.0rc5`，源码为 `551b5d95bb8ed256f8a0932814929b34a5812cd0`。查到的官方 develop 为 `5e724b99cc4bdfeafbc208b05eea5b5c44465150`。选包器返回 `build-required`，已本地演练准备 `0.1.0rc6`，未向 GitHub 推送或发布。正式服务每批重新取一次源码提交，不能拿旧包替代。
+- **下载部署**。通过[仓库 Release](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261217.1) 交付固定版本的框架、离线工具、校验文件和[操作说明](tc02-download.md)。[打包程序](../scripts/daily/package_tc02.py)仅收录已提交的框架和按 SHA-256 固定的工具。安装器只从本地 Git bundle 还原代码。绿区保持 GitHub 写入关闭，通过 HTTPS 读取上游提交、候选标签和包，无需远程 Git 操作。
+- **候选包**。Fork 的[候选构建](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/49990602388)已生成 [0.1.0rc6](https://github.com/xiaotangyuan528/unified-cache-management/releases/tag/kvclient-ascend-0.1.0rc6)。已匿名下载，核对源码 `5e724b99cc4bdfeafbc208b05eea5b5c44465150`、清单和 Wheel SHA-256 `0499e00e37b7dc2a3c0f7df83348b8f015b2d7f68d47006714a895a8dbf1eaa7`。[同次推送的公共检查](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/49990602259)仍有 Black 格式和 C++ 测试编译失败。该包供验收使用。每批重新核对上游提交，缺少新候选时由蓝区出包。
+- **下载路径复测**。Linux x86_64 通过 147 项 Python、17 项 Node 和 16 项 Docker 测试，覆盖仅下载、不覆盖旧目录、校验失败阻断和只读 API 选包。Docker 与 DSH 模拟批次 `d9d6adb3-67fe-48e6-b8fd-24c4347ef8cb` 通过。设备、推理和通知使用测试替身。
 - **部署与核对**。[A2 操作说明](nightly.md#a2-验收操作)提供本机凭据配置、离线工具构建、异常演练与[验收报告](../scripts/daily/tc02_acceptance.py)。现场只需提供已经跑通过 FP8 的引擎基础镜像、权重、可用的 DSH 网关与密钥、小鲁班配置和可信网络。验收检查服务调用日志、定时触发、镜像 ID、8 卡占用与释放、选包和校验、写入和重启回读报告、失败恢复及两次通知。人工核实 WeLink 收件后独立记录 `tc02-acceptance.json`。单组验收不会发布周级 RC。
 - **本地复测**。Linux x86_64 上通过 139 项 Python、17 项 Node 和 16 项 Docker 测试。完整模拟批次 `3d0fe0c9-044a-4636-80a2-b05509282dad` 使用 Docker 和 DSH，设备、推理、候选包与通知均为测试替身。ARM64 工具包额外用 QEMU 运行 Node 24.22.3 和 DSH 0.2.2-rc.1，回环 `4ef6e0e4-9810-4e3c-8ddd-9f25f81dc5eb` 完成 7 次决策，使用本地模拟模型服务。未连接 A2 时验收程序返回 `incomplete / no-real-batch`。本地索引为 `runs/tc02-rollout/` 的 `full-check.log`、`simulation.log` 和 `qemu-arm64.log`。
 

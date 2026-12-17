@@ -17,12 +17,14 @@ Linux ARM64 宿主机需要 Python 3.10+、Git、Docker、systemd、Ascend 驱�
 
 ### A2 验收操作
 
+从 [TC-02 下载页](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261217.1) 获取安装包和校验文件，或使用[一行下载命令](tc02-download.md)。绿区只使用 HTTPS 读取官方 develop 提交、候选标签及 Release 文件。Git 只在本地读取包内的 Git bundle。保持 `UCM_AUTO_BUILD=0` 和 `UCM_RC_PUBLISH=0`，不要在绿区配置 GitHub 写入凭据。
+
 在 A2 宿主机上准备一份经过核对的推理基础镜像、MiniMax-M2.7 FP8 权重、8 张已分配的空闲 910B3 和可用的 DSH 模型网关。只在首次部署时配置这些信息。宿主机需要能校验 GitHub HTTPS 证书并访问小鲁班。
 
 **首次部署**。使用离线移交包时，先在独立目录核对外层文件摘要，再执行下面的命令。输入已验证的基础镜像、权重目录和本机凭据。只在 A2 终端输入凭据。接收人填自己的工号。
 
 ```bash
-tar -xf tc02-a2.tar && bash tc02-a2/install-tc02.sh
+sha256sum -c tc02-a2.tar.sha256 && tar -xf tc02-a2.tar && bash tc02-a2/install-tc02.sh
 ```
 
 [安装入口](../deploy/daily/install-tc02.sh)核对每个文件、克隆包内的独立 Git 仓库，并检查提交号。已有不同版本或工作区有改动时停止。它调用 `deploy/daily/tc02.sh prepare`，以断网模式制作成品镜像并校验镜像内 DSH，初始化 TC-02 配置，读取本机凭据后执行预检。既有站点配置保持不变。此时定时器尚未启用。

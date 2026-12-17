@@ -26,7 +26,7 @@ def transient(error):
     return isinstance(error, (TimeoutError, ConnectionError, IncompleteRead, RemoteDisconnected))
 
 
-def fetch(url, *, target=None, options=None, plugin=False):
+def fetch(url, *, target=None, options=None, plugin=False, limit=65536):
     """GET a fixed release asset. Discard partial bytes before a bounded retry."""
     name = url.rsplit("/", 1)[-1]
     for attempt in range(1, 4):
@@ -34,10 +34,11 @@ def fetch(url, *, target=None, options=None, plugin=False):
             with urlopen(url, timeout=45, **(options or {})) as response:
                 length = getattr(response, "headers", {}).get("Content-Length")
                 if target is None:
-                    value = response.read(65537)
+                    value = response.read(limit + 1)
                     size = len(value)
-                    if size > 65536:
-                        raise ValueError("Candidate manifest is too large")
+                    if size > limit:
+                        raise ValueError("Candidate manifest is too large" if limit == 65536
+                                         else "GitHub reference list is too large")
                 else:
                     digest = hashlib.sha256()
                     with target.open("wb") as stream:
