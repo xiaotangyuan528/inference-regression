@@ -85,7 +85,8 @@ def evaluate(folder, report, env, policy=None):
     due = weekday == policy["weekday"]
     gate = dict(status="blocked", required=policy["wheel_required"], due=due, friday=weekday == 5, verified={})
     try:
-        if (report["mode"] not in policy["eligible_modes"] or report["phase"] != "rc-gate" or folder.name != report["batch"]
+        if (report.get("downloadTlsVerified", True) is not True or report["mode"] not in policy["eligible_modes"]
+                or report["phase"] != "rc-gate" or folder.name != report["batch"]
                 or not set(policy["scope"]) <= set(report["enabledCases"])
                 or set(report["cases"]) != set(report["enabledCases"])
                 or not set(policy["scope"]) <= set(report["configured"])):

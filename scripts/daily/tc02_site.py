@@ -1,4 +1,5 @@
 """One-time local setup. Keep personal credentials outside the repository and the Docker image."""
+import argparse
 import getpass
 import json
 import subprocess
@@ -8,6 +9,9 @@ from pathlib import Path
 import stat
 import sys
 import tempfile
+from urllib.parse import urlsplit
+
+import public_downloads
 
 from host_paths import ENV_FILE, Problems, check_outputs, output_paths
 import nightly
@@ -39,8 +43,6 @@ def bootstrap_case(site):
 
 def validate_site(env, mode="dsh"):
     issues = nightly.environment_issues(env, mode=mode)
-    if env.get("UCM_NOTIFY_WHEN") != "always":
-        issues.append(f"A2 验收需要在 {ENV_FILE} 设置 UCM_NOTIFY_WHEN=always")
     if env.get("UCM_RC_PUBLISH", "0") != "0":
         issues.append(f"部署验收需要在 {ENV_FILE} 设置 UCM_RC_PUBLISH=0")
     if issues:
@@ -110,14 +112,19 @@ def inputs(path):
     print(prepared or catalog.image_id)
 
 
-def configure(target):
+def private_settings(target):
     if (target.is_symlink() or not target.is_file() or target.stat().st_uid != os.geteuid()
             or stat.S_IMODE(target.stat().st_mode) != 0o600):
         raise ValueError("请检查 daily.env 的文件类型、属主和权限")
+    return target.read_bytes()
+
+
+def configure(target):
+    current = private_settings(target)
     mode = plans.execution_mode(plans.load(target.with_name("nightly.json")))
     print(f"本站编排模式 {mode}。切换请修改 {target.with_name('nightly.json')} 的 mode。")
     raw = TEMPLATE.read_bytes()
-    if target.read_bytes() != raw:
+    if current != raw:
         print("保留已有 daily.env。仅检查配置，不输出凭据。")
         return
     if not sys.stdin.isatty():
@@ -127,30 +134,82 @@ def configure(target):
         values["UCM_DSH_UPSTREAM"] = input("DSH 网关地址，含 /v1/messages  ").strip()
         values["UCM_DSH_MODEL"] = input("DSH 模型名  ").strip()
         values["UCM_DSH_API_KEY"] = getpass.getpass("DSH API Key  ").strip()
-    values["UCM_XIAOLUBAN_RECEIVER"] = input("小鲁班接收人工号  ").strip()
-    values["UCM_XIAOLUBAN_TOKEN"] = getpass.getpass("小鲁班发送 Token  ").strip()
-    values["UCM_NOTIFY_WHEN"] = "always"
+    # Template defaults only apply on the first install. systemd reads the saved policy thereafter.
+    default = next(s.split("=", 1)[1] for s in raw.decode("utf-8").splitlines()
+                   if s.startswith("UCM_NOTIFY_WHEN="))
+    policy = os.getenv("UCM_INSTALL_NOTIFY", default)
+    values["UCM_NOTIFY_WHEN"] = policy
+    if policy in ("always", "failure"):
+        values["UCM_XIAOLUBAN_RECEIVER"] = input("小鲁班接收人工号  ").strip()
+        values["UCM_XIAOLUBAN_TOKEN"] = getpass.getpass("小鲁班发送 Token  ").strip()
+    elif policy == "off":
+        print("小鲁班通知已关闭。启用时请在 daily.env 配置通知策略、接收人和 Token。")
     ca = input("可信 CA 文件绝对路径，使用系统证书直接回车  ").strip()
     if ca:
         values["UCM_CA_BUNDLE"] = ca
     if os.getenv("UCM_INSTALL_WORK_ROOT"):
         values.update(output_defaults())
+    validate_site(values, mode)
+    save_settings(target, raw, values)
+
+
+def save_settings(target, raw, values):
+    # Only write simple, single-line values. Never source the site's secrets.
     if any(not v.isprintable() or "'" in v for v in values.values()):
         raise ValueError("请在 daily.env 手动配置含特殊字符的值")
-    validate_site(values, mode)
-    # systemd EnvironmentFile treats single-quoted values literally.
-    lines = [line for line in raw.decode("utf-8").splitlines() if line.partition("=")[0] not in values]
+    lines = [line for line in raw.decode("utf-8").splitlines() if line.partition("=")[0].strip() not in values]
     lines += [f"{k}='{v}'" for k, v in values.items()]
     with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as out:
         temp = Path(out.name)
         try:
             out.write(("\n".join(lines) + "\n").encode("utf-8"))
             out.flush()
-            if target.is_symlink() or target.read_bytes() != raw:
+            if private_settings(target) != raw:
                 raise ValueError("daily.env 已变动，未覆盖")
             temp.replace(target)
         finally:
             temp.unlink(missing_ok=True)
+
+
+def settings(target, *args):
+    """Update selected host settings without putting proxy credentials in command arguments."""
+    parser = argparse.ArgumentParser(prog="tc02.sh settings", allow_abbrev=False)
+    parser.add_argument("--notify", choices=("off", "failure", "always"))
+    parser.add_argument("--import-https-proxy", action="store_true", help="从当前终端导入 HTTPS 代理，不显示代理内容")
+    tls = parser.add_mutually_exclusive_group()
+    tls.add_argument("--insecure-downloads", action="store_true", help="公开取包跳过证书检查，仍需可信清单摘要")
+    tls.add_argument("--verify-downloads", action="store_true", help="恢复取包证书校验")
+    for kind in public_downloads.PINS:
+        parser.add_argument(f"--{kind}-manifest-sha256", dest=kind)
+    options = parser.parse_args(args)
+    raw = private_settings(target)
+    values = {}
+    if options.notify:
+        values["UCM_NOTIFY_WHEN"] = options.notify
+    if options.import_https_proxy:
+        proxy = os.getenv("https_proxy") or os.getenv("HTTPS_PROXY", "")
+        try:
+            parsed = urlsplit(proxy)
+            valid = (parsed.scheme in {"http", "https"} and parsed.hostname and parsed.port != 0
+                     and parsed.path in ("", "/") and not parsed.query and not parsed.fragment
+                     and proxy.isascii() and not any(c.isspace() for c in proxy))
+        except ValueError:
+            valid = False
+        if not valid:
+            raise ValueError("当前终端无可用的 https_proxy 或 HTTPS_PROXY。请在能访问 GitHub 的终端重试")
+        values["https_proxy"] = proxy
+    if options.insecure_downloads or options.verify_downloads:
+        values[public_downloads.SWITCH] = "1" if options.insecure_downloads else "0"
+    for kind, key in public_downloads.PINS.items():
+        value = getattr(options, kind)
+        if value is not None:
+            if not re.fullmatch("[a-f0-9]{64}", value):
+                raise ValueError(f"{key} 需要 64 位小写 SHA-256")
+            values[key] = value
+    if not values:
+        parser.error("请指定要更新的配置项")
+    save_settings(target, raw, values)
+    print(f"已更新 {target} 的 " + "、".join(values) + "。下一次预检和服务启动时生效。")
 
 
 def init_tc02(target, image, model):
@@ -182,9 +241,12 @@ def verify(path, action="manual"):
     selected = nightly.matrix.enabled_cases(cfg)
     mode = plans.execution_mode(cfg)
     print(f"已启用 {', '.join(selected)}，编排模式 {mode}，配置来自 {path} 的 mode。")
+    policy = os.getenv("UCM_NOTIFY_WHEN", "failure")
+    if action == "drill" and policy != "always":
+        raise ValueError(f"收件演练需要在 {ENV_FILE} 设置 UCM_NOTIFY_WHEN=always 并配置通知凭据")
     if action == "check":
         # Let nightly --check collect ordinary environment and resource problems together.
-        if os.getenv("UCM_NOTIFY_WHEN") != "always" or os.getenv("UCM_RC_PUBLISH", "0") != "0":
+        if os.getenv("UCM_RC_PUBLISH", "0") != "0":
             validate_site(os.environ, mode)
         return
     for name in selected:
@@ -195,13 +257,13 @@ def verify(path, action="manual"):
         except (ValueError, KeyError, TypeError) as exc:
             raise ValueError(f"请检查 {path} 的 {name}，{exc}") from None
     validate_site(os.environ, mode)
-    print("站点配置齐全。模型和通知服务的可用性以实际任务为准。")
+    print(f"站点配置齐全。通知策略 {policy}。")
 
 
 if __name__ == "__main__":
     try:
         action, filename, *args = sys.argv[1:]
-        {"verify": verify, "configure": configure, "init": init_tc02, "inputs": inputs}[action](Path(filename), *args)
+        {"verify": verify, "configure": configure, "settings": settings, "init": init_tc02, "inputs": inputs}[action](Path(filename), *args)
     except Problems as exc:
         for issue in exc.issues:
             print("  - " + issue, file=sys.stderr)

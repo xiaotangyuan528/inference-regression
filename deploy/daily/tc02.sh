@@ -37,6 +37,8 @@ done
 unit=(systemd-run --wait --quiet --property="EnvironmentFile=$envfile" --property="WorkingDirectory=$root"
       --property=UMask=0077)
 case "$action" in
+  settings)
+    exec "$python" scripts/daily/tc02_site.py settings "$envfile" "$@" ;;
   check|manual|drill)
     for name in kvclient-daily.service kvclient-daily.timer; do
       cmp -s "deploy/daily/$name" "/etc/systemd/system/$name" ||
@@ -62,5 +64,5 @@ case "$action" in
     esac ;;
   report)
     exec "${unit[@]}" --pipe "$python" scripts/daily/tc02_acceptance.py --record "$@" ;;
-  *) echo "Usage: bash deploy/daily/tc02.sh prepare|check|manual|drill|report" >&2; exit 64 ;;
+  *) echo "Usage: bash deploy/daily/tc02.sh prepare|settings|check|manual|drill|report" >&2; exit 64 ;;
 esac

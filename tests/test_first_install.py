@@ -76,6 +76,35 @@ class FirstInstall(unittest.TestCase):
         stream.headers = {"Content-Range": f"bytes {first}-{last}/{len(self.raw)}"}
         return stream
 
+    def test_temporary_download_exception_never_skips_pinned_digest(self):
+        def serve(request, context, timeout):
+            self.assertEqual(context.verify_mode, ssl.CERT_NONE)
+            self.assertFalse(context.check_hostname)
+            self.assertIsNone(request.get_header("Authorization"))
+            stream = io.BytesIO(self.raw)
+            stream.url, stream.status = request.full_url, 200
+            return stream
+        self.network.side_effect = serve
+        self.assertEqual(bootstrap.main(["--download-only", "--insecure-downloads"]), 0)
+        with (patch.dict(os.environ, UCM_DAILY_INSECURE_DOWNLOADS="1"),
+              patch.object(bootstrap, "SHA256", "f"*64),
+              self.assertRaisesRegex(ValueError, "SHA-256")):
+            bootstrap.main(["--download-only"])
+        with patch.dict(os.environ, UCM_DAILY_INSECURE_DOWNLOADS="yes"), self.assertRaises(ValueError):
+            bootstrap.main(["--download-only"])
+        self.assertEqual(self.network.call_count, 2)
+
+    def test_notification_option_is_only_for_new_site(self):
+        self.network.side_effect = self.serve
+        with patch.object(bootstrap, "check_host"), patch.object(bootstrap, "prepare", return_value=0) as prepare:
+            self.assertEqual(bootstrap.main(["--notify", "off", "--mode", "script"]), 0)
+            self.assertEqual(prepare.call_args.kwargs, dict(UCM_INSTALL_NOTIFY="off", UCM_INSTALL_MODE="script"))
+            self.config.mkdir()
+            (self.config / "nightly.json").write_text("{}")
+            with self.assertRaisesRegex(ValueError, "UCM_NOTIFY_WHEN"):
+                bootstrap.main(["--notify", "always"])
+            prepare.assert_called_once()
+
     def test_transfer_on_other_machine_then_install_offline(self):
         self.network.side_effect = self.serve
         with patch.object(bootstrap, "check_host", side_effect=AssertionError):

@@ -100,7 +100,10 @@ def check_connections(env, *, mode="dsh"):
                           f"{urlsplit(XIAOLUBAN).hostname} 的网络及 {ENV_FILE} 的 http_proxy 和 no_proxy")
     if issues:
         raise Problems(issues)
-    print(f"连接检查通过。已检查 {mode} 模式所需的网络入口，未发送业务请求。")
+    if env.get("UCM_NOTIFY_WHEN", "failure") == "off":
+        print("小鲁班通知已关闭，跳过通知连接检查。")
+    if mode == "dsh" or env.get("UCM_NOTIFY_WHEN", "failure") != "off":
+        print("已启用的模型网关和通知连接检查通过。尚未校验候选来源。")
 
 
 def check_space(archive, minimum):

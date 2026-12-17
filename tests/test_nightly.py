@@ -3,6 +3,9 @@ import io
 import json
 import os
 import sys
+import socket
+import ssl
+from urllib.error import URLError
 import subprocess
 import tempfile
 import time
@@ -327,6 +330,111 @@ class Nightly(unittest.TestCase):
             probe.assert_called_once_with(nightly.host_paths.XIAOLUBAN, None)
         self.assertEqual(nightly.document(self.folder / "summary.json")["executionMode"], "script")
 
+    def test_script_off_ignores_unreachable_notifier_and_stale_credentials(self):
+        self.script_mode()
+        self.enable(["TC-02"])
+        self.env.update(UCM_NOTIFY_WHEN="off", UCM_XIAOLUBAN_TOKEN="private-key")
+        with (patch.object(delivery, "resolve", return_value=self.plan),
+              patch.object(preflight, "inspect", return_value=self.resources),
+              patch.object(nightly.host_paths, "connect") as connect,
+              patch.object(nightly.subprocess, "run") as send):
+            self.assertEqual(nightly.batch(self.path, self.folder, self.env, True, probe_connections=True), 0)
+            for code in (0, 1, 2):
+                self.assertEqual(nightly.finish_delivery(self.folder, code, self.env), code)
+                self.assertEqual(nightly.document(self.folder / "summary.json")["notification"]["state"], "disabled")
+            connect.assert_not_called()
+            send.assert_not_called()
+
+    def test_pinned_public_downloads_only_on_host_for_both_kinds(self):
+        self.script_mode()
+        self.env.update(UCM_DAILY_INSECURE_DOWNLOADS="1", UCM_DAILY_WHEEL_MANIFEST_SHA256=self.wheel["lock"],
+                        UCM_DAILY_MOONCAKE_MANIFEST_SHA256=self.item["lock"],
+                        HTTPS_PROXY="http://private-key@proxy.invalid", http_proxy="http://proxy.invalid",
+                        UCM_XIAOLUBAN_TOKEN="private-key")
+        with (patch.object(delivery, "resolve", return_value=self.plan) as resolve,
+              patch.object(preflight, "inspect", return_value=self.resources),
+              patch.object(nightly.subprocess, "run", side_effect=self.fake) as launch,
+              patch.object(promotion, "evaluate", side_effect=AssertionError("no RC"))):
+            self.assertEqual(nightly.batch(self.path, self.folder, self.env), 0)
+        self.assertIs(resolve.call_args.kwargs["get"], nightly.public_downloads.public_get)
+        self.assertEqual(launch.call_count, 5)
+        for call in launch.call_args_list:
+            self.assertFalse(set(call.kwargs["env"]) & {"UCM_DAILY_INSECURE_DOWNLOADS", "UCM_XIAOLUBAN_TOKEN",
+                             "UCM_DAILY_WHEEL_MANIFEST_SHA256", "UCM_DAILY_MOONCAKE_MANIFEST_SHA256",
+                             "HTTPS_PROXY", "http_proxy"})
+        self.assertEqual(self.fetcher.call_count, 4)
+        for call in self.fetcher.call_args_list:
+            self.assertEqual(call.kwargs["options"]["context"].verify_mode, ssl.CERT_NONE)
+        report = nightly.document(self.folder / "summary.json")
+        self.assertIs(report["downloadTlsVerified"], False)
+        self.assertEqual(report["rc"]["reason"], "download-tls-exception")
+        self.assertNotIn("private-key", json.dumps(report))
+
+    def test_candidate_pin_mismatch_never_downloads_or_runs_and_explains_recovery(self):
+        self.script_mode()
+        self.enable(["TC-02"])
+        self.env.update(UCM_DAILY_INSECURE_DOWNLOADS="1", UCM_DAILY_WHEEL_MANIFEST_SHA256="0"*64)
+        with (patch.object(delivery, "resolve", return_value=self.plan),
+              patch.object(preflight, "inspect", return_value=self.resources),
+              patch.object(nightly.subprocess, "run") as run):
+            self.assertEqual(nightly.batch(self.path, self.folder, self.env), 2)
+            run.assert_not_called()
+            self.fetcher.assert_not_called()
+        item = nightly.document(self.folder / "summary.json")["cases"]["TC-02"]
+        self.assertEqual(item["phase"], "release-manifest")
+        self.assertIn("UCM_DAILY_WHEEL_MANIFEST_SHA256", item["error"])
+        with patch.object(sys, "stderr", new_callable=io.StringIO) as err:
+            nightly.print_issues(nightly.document(self.folder / "summary.json"))
+        self.assertIn("UCM_DAILY_WHEEL_MANIFEST_SHA256", err.getvalue())
+
+    def test_public_metadata_transport_only_for_github_and_anonymous_reads(self):
+        fetch = nightly.public_downloads.public_get
+        for bad in ("http://api.github.com/a", "https://github.com.evil.invalid/b",
+                    "https://user@github.com/c", "https://api.github.com/d?token=secret"):
+            with self.assertRaises(ValueError):
+                fetch(bad)
+        self.fetcher.assert_not_called()
+        records = [dict(ref="refs/heads/develop", object=dict(type="commit", sha="a"*40)),
+                   [dict(ref="refs/tags/kvclient-ascend-0.1.0rc6")], self.manifest]
+        self.fetcher.side_effect = [json.dumps(row).encode() for row in records]
+        resolved = delivery.resolve(["wheel"], "", get=fetch)
+        self.assertEqual(resolved["candidates"]["wheel"]["lock"], self.wheel["lock"])
+        self.assertEqual(self.fetcher.call_count, 3)
+        for call in self.fetcher.call_args_list:
+            self.assertEqual(call.kwargs["options"]["context"].verify_mode, ssl.CERT_NONE)
+        for kwargs in ({"credential": "path"}, {"auto": True}):
+            with self.assertRaises(ValueError):
+                delivery.resolve(["wheel"], "", get=fetch, **kwargs)
+
+    def test_pinned_fetch_rejects_insecure_redirect(self):
+        response = io.BytesIO(b"untrusted")
+        response.url = "http://example.invalid/release"
+        with (patch.object(download, "urlopen", return_value=response),
+              self.assertRaisesRegex(ValueError, "HTTPS")):
+            releases.fetch("https://github.com/release", options={"context": ssl._create_unverified_context()})
+
+    def test_disabled_tls_blocks_writes_malformed_pin_and_global_exceptions(self):
+        pd = nightly.public_downloads
+        env = {pd.SWITCH: "1", pd.PINS["wheel"]: "a"*64}
+        self.assertEqual(pd.settings({}, ["wheel"]), {})
+        self.assertEqual(pd.settings(env, ["wheel"]), {"wheel": "a"*64})
+        for change in ({"UCM_AUTO_BUILD": "1"}, {"UCM_RC_PUBLISH": "1"}, {pd.SWITCH: "true"},
+                       {pd.PINS["wheel"]: "?"*64}, {"GIT_SSL_NO_VERIFY": "true"},
+                       {"HARNESS_ALLOW_INSECURE_TLS": "1"}):
+            with self.assertRaises(ValueError):
+                pd.settings({**env, **change}, ["wheel"])
+        with self.assertRaisesRegex(ValueError, pd.PINS["mooncake"]):
+            pd.settings(env, ["wheel", "mooncake"])
+
+    def test_diagnostic_distinguishes_service_dns_from_certificate_errors(self):
+        for reason, hint in ((socket.gaierror(-2, "private-key"), "https_proxy"),
+                             (ssl.SSLCertVerificationError(19, "private-key"), "UCM_CA_BUNDLE")):
+            for formatter in (nightly.describe, delivery.problem):
+                message = formatter(URLError(reason))
+                self.assertIn(hint, message)
+                self.assertIn("/etc/ucm-daily/daily.env", message)
+                self.assertNotIn("private-key", message)
+
     def test_preflight_only(self):
         for field in ("UCM_BUILD_TOKEN_FILE", "UCM_RC_TOKEN_FILE"):
             path = self.root / field
@@ -380,7 +488,7 @@ class Nightly(unittest.TestCase):
                                              filename=data["filename"].replace(data["version"], version))).encode()
         with (patch.object(delivery.candidates, "develop", return_value=self.wheel["source_sha"]) as head,
               patch.object(delivery.candidates, "trigger", side_effect=upload) as builds,
-              patch.object(releases, "tags", side_effect=lambda k: [releases.REPOS[k][1]+old[k]]),
+              patch.object(releases, "tags", side_effect=lambda k, get=None: [releases.REPOS[k][1]+old[k]]),
               patch.object(releases, "fetch", side_effect=uploaded.__getitem__),
               patch.object(preflight, "inspect", return_value=self.resources),
               patch.object(nightly.subprocess, "run", side_effect=self.fake) as jobs,
@@ -643,6 +751,14 @@ class Nightly(unittest.TestCase):
             (batch / "mode").write_text(data["mode"])
             (batch / "exit-code").write_text(str(data["exitCode"]))
         return report, [self.folder.name, earlier.name]
+
+    def test_insecure_run_keeps_case_proof_but_is_not_formal_acceptance(self):
+        report, seen = self.acceptance_fixture()
+        nightly.save(self.folder / "summary.json", dict(report, downloadTlsVerified=False))
+        with patch.object(acceptance, "journal_matches", return_value=True):
+            result = acceptance.check(self.root, self.path, seen)
+        self.assertTrue(result["evidenceVerified"])
+        self.assertEqual((result["status"], result["reason"]), ("incomplete", "download-tls-exception"))
 
     def test_tc02_acceptance_requires_timer_receipts_and_next_real_run(self):
         report, seen = self.acceptance_fixture()

@@ -21,7 +21,7 @@ import time
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
-TAG = "tc02-a2-20261217.5"
+TAG = "tc02-a2-20261217.6"
 # The release builder pins the standalone copy after it has the final Git bundle and tar digest.
 COMMIT = "bed332b77644f45ef4c22ad8f13b4181e0cdba06"
 ARCHIVE = "tc02-a2.tar"
@@ -85,9 +85,9 @@ def part(offset, target, ctx):
             time.sleep(2 ** attempt)
 
 
-def download(target, ca):
+def download(target, ca, *, insecure=False):
     try:
-        ctx = ssl.create_default_context(cafile=ca or None)
+        ctx = ssl._create_unverified_context() if insecure else ssl.create_default_context(cafile=ca or None)
     except (ValueError, OSError):
         raise ValueError("无法读取可信 CA，请用 --ca-bundle 指定有效的 PEM 文件或检查 UCM_CA_BUNDLE") from None
     with target.open("xb") as stream:
@@ -115,14 +115,16 @@ def local_archive(specified):
     return None
 
 
-def obtain(cache, source, ca):
+def obtain(cache, source, ca, *, insecure=False):
     """Take a private copy before checking and executing, including for local transfers."""
     if not SIZE or not SHA256:
         raise ValueError("请使用该版本下载页的独立安装器 " + URL.rsplit("/", 1)[0] + "/install.py")
     archive = cache / ARCHIVE
     if source is None:
         log(f"从 GitHub 下载 {TAG}，约 {SIZE // 1024 ** 2} MiB")
-        download(archive, ca)
+        if insecure:
+            log("仅本次下载跳过 TLS 证书校验，仍按安装器内置的 SHA-256 校验部署包。")
+        download(archive, ca, insecure=insecure)
     else:
         if source.is_symlink() or not source.is_file() or source.stat().st_size != SIZE:
             raise ValueError(f"本地包不存在、类型或大小不正确，未覆盖 {source}。用 --archive 指定与 {TAG} 配套的 {ARCHIVE}")
@@ -215,7 +217,7 @@ def prepare(command, **inputs):
     env = os.environ.copy()
     for key in ("BASH_ENV", "ENV", "PYTHONPATH", "PYTHONHOME", "GITHUB_TOKEN", "GH_TOKEN",
                 "UCM_BUILD_TOKEN_FILE", "UCM_DSH_API_KEY", "UCM_XIAOLUBAN_TOKEN", "UCM_INSTALL_WORK_ROOT",
-                "UCM_DSH_MODEL", "UCM_DSH_UPSTREAM", "UCM_INSTALL_MODE", "UCM_DAILY_DRILL"):
+                "UCM_DSH_MODEL", "UCM_DSH_UPSTREAM", "UCM_INSTALL_MODE", "UCM_INSTALL_NOTIFY", "UCM_DAILY_DRILL"):
         env.pop(key, None)
     env.update(UCM_AUTO_BUILD="0", UCM_RC_PUBLISH="0", **inputs)
     rc = subprocess.run(["bash", *command], env=env).returncode
@@ -238,21 +240,27 @@ def main(argv=None):
     mode.add_argument("--verify-only", action="store_true", help="仅校验本地部署包，不联网")
     mode.add_argument("--check", action="store_true", help="仅检查首次安装输入或已有站点，不安装或启用服务")
     parser.add_argument("--mode", choices=("script", "dsh"), help="首次安装的编排模式，A2 默认 script")
+    parser.add_argument("--notify", choices=("off", "failure", "always"), help="首次安装的通知策略，默认取部署模板")
     parser.add_argument("--work-root", help="首次部署的工作目录，默认 /data/zsx，报告写入其下的 reports/ucm-daily")
     parser.add_argument("--model", help="首次部署时指定 MiniMax-M2.7 FP8 完整目录，默认在 /data/models 下查找")
     parser.add_argument("--image", help="首次部署时指定本机 vLLM-Ascend 基础镜像名称或 ID")
     parser.add_argument("--archive", type=Path, help="指定本地 tc02-a2.tar，默认查找当前目录和脚本目录")
     parser.add_argument("--ca-bundle", type=Path, help="下载用的可信 CA，默认读取 UCM_CA_BUNDLE")
+    parser.add_argument("--insecure-downloads", action="store_true", help="仅跳过部署包下载的证书校验，仍核对内置 SHA-256")
     args = parser.parse_args(argv)
     source = local_archive(args.archive)
     if args.verify_only and source is None:
         raise ValueError("未找到本地包，请将 tc02-a2.tar 与脚本放在一起或指定 --archive")
     deploying = not (args.download_only or args.verify_only)
-    custom = any(value is not None for value in (args.mode, args.model, args.image, args.work_root))
+    custom = any(value is not None for value in (args.mode, args.model, args.image, args.work_root, args.notify))
     if not deploying and custom:
-        raise ValueError("--mode、--model、--image 和 --work-root 仅用于安装或 --check")
+        raise ValueError("--mode、--notify、--model、--image 和 --work-root 仅用于安装或 --check")
+    if args.notify and args.check:
+        raise ValueError("--notify 只用于首次安装。已有站点请修改 /etc/ucm-daily/daily.env 的 UCM_NOTIFY_WHEN")
     if deploying:
         check_host(check_only=args.check)
+        if args.notify and (SITE / "nightly.json").exists():
+            raise ValueError(f"已有站点请修改 {SITE}/daily.env 的 UCM_NOTIFY_WHEN，再执行 python3 install.py --check")
         if custom and (SITE / "nightly.json").exists():
             raise ValueError(f'已有站点请修改 {SITE}/nightly.json 的 mode、models["MiniMax-M2.7"] 或 images.minimax，'
                              f'工作目录请修改 {SITE}/daily.env 的 UCM_DOCKER_WORK_ROOT 和 UCM_DAILY_ARCHIVE。'
@@ -272,7 +280,10 @@ def main(argv=None):
             return prepare([ROOT / "deploy/daily/tc02.sh", "check" if args.check else "prepare"])
     ca = args.ca_bundle or os.getenv("UCM_CA_BUNDLE")
     with tempfile.TemporaryDirectory(prefix=".tc02-", dir=Path.cwd() if args.download_only else None) as name:
-        archive = obtain(Path(name), source, ca)
+        flag = os.getenv("UCM_DAILY_INSECURE_DOWNLOADS", "0")
+        if flag not in ("0", "1"):
+            raise ValueError("UCM_DAILY_INSECURE_DOWNLOADS 只接受 0 或 1")
+        archive = obtain(Path(name), source, ca, insecure=args.insecure_downloads or flag == "1")
         kit = unpack(archive)
         if args.download_only:
             dest = Path(tempfile.mkdtemp(prefix="tc02-a2.", dir=Path.cwd()))
@@ -285,7 +296,8 @@ def main(argv=None):
             if args.check:
                 command.append("check")
             options = {k: v for k, v in (("UCM_MODEL", args.model), ("ENGINE_IMAGE", args.image),
-                                         ("UCM_INSTALL_WORK_ROOT", args.work_root), ("UCM_INSTALL_MODE", args.mode))
+                                         ("UCM_INSTALL_WORK_ROOT", args.work_root), ("UCM_INSTALL_MODE", args.mode),
+                                         ("UCM_INSTALL_NOTIFY", args.notify))
                        if v is not None}
             return prepare(command, **options)
     return 0

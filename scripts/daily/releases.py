@@ -19,9 +19,9 @@ REPOS = {("mooncake" if k == "plugin" else k): (repo, prefix + "-")
          for k, (repo, _, _, prefix) in builder.TARGETS.items()}
 
 
-def tags(kind):
+def tags(kind, *, get=None):
     repo, prefix = REPOS[kind]
-    records = builder.public_refs(ROOT + repo, "matching-refs/tags/" + prefix)
+    records = builder.public_refs(ROOT + repo, "matching-refs/tags/" + prefix, get=get)
     if not isinstance(records, list) or any(
             not isinstance(row, dict) or not isinstance(row.get("ref"), str)
             or not row["ref"].startswith("refs/tags/" + prefix) for row in records):
@@ -29,10 +29,10 @@ def tags(kind):
     return [row["ref"].removeprefix("refs/tags/") for row in records]
 
 
-def versions(kind):
+def versions(kind, *, get=None):
     _, prefix = REPOS[kind]
     versions = {}
-    for tag in tags(kind):
+    for tag in tags(kind, get=get):
         match = re.fullmatch(re.escape(prefix) + r"(\d+)\.(\d+)\.(\d+)rc(\d+)", tag)
         if match:
             versions[tuple(map(int, match.groups()))] = tag[len(prefix):]
@@ -44,9 +44,9 @@ def release_base(kind, version):
     return ROOT + repo + "/releases/download/" + prefix + version
 
 
-def read(kind, version, source=None, interface=None):
+def read(kind, version, source=None, interface=None, *, get=None):
     base = release_base(kind, version)
-    raw = fetch(base + "/" + kind + "-result.json")
+    raw = (get or fetch)(base + "/" + kind + "-result.json")
     data = validate(raw, base, kind == "mooncake", source, interface)
     fields = ("source_sha", "version", "filename", "sha256", "mooncake_sha")
     return dict({k: data[k] for k in fields if k in data},
@@ -90,13 +90,13 @@ def verify_local(kind, item, output):
         raise ValueError("Candidate archive, version or source mismatch")
 
 
-def stage(kind, item, output, source, interface):
+def stage(kind, item, output, source, interface, *, manifest_sha=None):
     """Download once on the host before any case is assigned a container."""
     if item["base"] != release_base(kind, item["version"]):
         raise ValueError("Unexpected repository or candidate version")
     output.mkdir()
-    download(item["base"], output, plugin=kind == "mooncake", lock=item["lock"],
-             expected_source=source, expected_mc=interface)
+    download(item["base"], output, manifest_sha=manifest_sha, plugin=kind == "mooncake",
+             lock=item["lock"], expected_source=source, expected_mc=interface)
     verify_local(kind, item, output)
 
 

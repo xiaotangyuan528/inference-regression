@@ -198,6 +198,8 @@ def check(root, config, received=(), batch=None):
         result["recovery"] = recovery(rows[1] if len(rows) > 1 else None, report, received)
     except nightly.ERRORS as exc:
         return dict(result, reason="evidence-recheck-failed", errorType=type(exc).__name__)
+    if report.get("downloadTlsVerified", True) is not True:
+        return dict(result, reason="download-tls-exception")
     if (result["timerJournal"] and result["notificationReceipt"] and result["weLinkConfirmedByOperator"]
             and result["resourcesReleased"] and result["recovery"] == "confirmed"
             and report.get("serviceExitCode") == 0):

@@ -53,17 +53,17 @@ def read_token(filename):
     return token
 
 
-def public_refs(repo, endpoint):
+def public_refs(repo, endpoint, *, get=None):
     """Read public GitHub metadata with GET only. No Git transport or repository credentials."""
     path = repo.removeprefix("https://github.com/").removesuffix(".git")
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", path):
         raise ValueError("Expected a public GitHub repository")
     url = f"https://api.github.com/repos/{path}/git/{endpoint}"
-    return json.loads(fetch(url, limit=8 * 1024 * 1024))
+    return json.loads((get or fetch)(url, limit=8 * 1024 * 1024))
 
 
-def develop():
-    data = public_refs(SDK, "ref/heads/" + BRANCH)
+def develop(*, get=None):
+    data = public_refs(SDK, "ref/heads/" + BRANCH, get=get)
     if (not isinstance(data, dict) or data.get("ref") != "refs/heads/" + BRANCH
             or not isinstance(data.get("object"), dict) or data["object"].get("type") != "commit"):
         raise ValueError("Unexpected upstream branch reference")

@@ -34,6 +34,8 @@ def fetch(url, *, target=None, options=None, plugin=False, limit=65536):
     for attempt in range(1, 4):
         try:
             with urlopen(url, timeout=45, **(options or {})) as response:
+                if options and urlsplit(getattr(response, "url", url)).scheme != "https":
+                    raise ValueError("Expected an HTTPS download")
                 length = getattr(response, "headers", {}).get("Content-Length")
                 if target is None:
                     value = response.read(limit + 1)

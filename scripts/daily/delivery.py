@@ -4,21 +4,39 @@ from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPException
 import json
 import os
+import socket
+import ssl
 from pathlib import Path
 import subprocess
 import sys
 import time
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 
 import candidates
 import matrix
 import releases
 
 
+def network_issue(exc):
+    """Keep URLs, proxy credentials, response bodies and signed queries out of reports."""
+    reason = getattr(exc, "reason", exc)
+    if isinstance(reason, socket.gaierror):
+        return ("GitHub 或代理域名解析失败。核对宿主机 DNS 及 /etc/ucm-daily/daily.env 的 "
+                "https_proxy、no_proxy。systemd 不会自动继承登录终端的代理")
+    if isinstance(reason, ssl.SSLCertVerificationError):
+        return "GitHub 证书链校验失败。请在 /etc/ucm-daily/daily.env 设置可信 UCM_CA_BUNDLE"
+    if isinstance(exc, URLError) and not isinstance(exc, HTTPError):
+        return "GitHub 连接失败。请检查 /etc/ucm-daily/daily.env 的代理和宿主机网络"
+    return None
+
+
 def problem(exc):
     # Never forward subprocess output, credential files, response bodies or signed URLs.
     if isinstance(exc, HTTPError):
         return f"GitHub HTTP {exc.code}"
+    issue = network_issue(exc)
+    if issue:
+        return issue
     if isinstance(exc, subprocess.CalledProcessError):
         return f"git exited {exc.returncode}"
     if isinstance(exc, (subprocess.TimeoutExpired, TimeoutError)):
@@ -35,9 +53,9 @@ def bump(latest):
     return f"{series}rc{int(number) + 1}"
 
 
-def _manifest(kind, version, source=None, interface=None):
+def _manifest(kind, version, source=None, interface=None, **transport):
     try:
-        return releases.read(kind, version, source, interface)
+        return releases.read(kind, version, source, interface, **transport)
     except HTTPError as exc:
         if exc.code != 404:
             raise
@@ -53,16 +71,16 @@ def _pending(marker, version, source, interface, seconds):
     return max(0, seconds - max(0, time.time() - data["started"]))
 
 
-def _one(kind, source, interface, auto, credential, archive, seconds, interval):
+def _one(kind, source, interface, auto, credential, archive, seconds, interval, transport):
     record = {"status": "incomplete", "phase": "lookup"}
     try:
         if kind == "mooncake":
             candidates.pin(interface)
         else:
             interface = None
-        versions = releases.versions(kind)
+        versions = releases.versions(kind, **transport)
         latest = versions[0] if versions else None
-        item = _manifest(kind, latest) if latest else None
+        item = _manifest(kind, latest, **transport) if latest else None
         record["latestTagVersion"] = latest
         if item:
             record["latestSource"] = item["source_sha"]
@@ -101,16 +119,19 @@ def _one(kind, source, interface, auto, credential, archive, seconds, interval):
         return dict(record, error=problem(exc)), None
 
 
-def resolve(kinds, interface, *, auto=False, credential=None, archive=None, seconds=3000, interval=30):
+def resolve(kinds, interface, *, auto=False, credential=None, archive=None, seconds=3000, interval=30, get=None):
     """Only the source lookup is shared. No implicit fallback to yesterday's release."""
     if type(seconds) is not int or not 1 <= seconds <= 7200 or not 0 < interval <= 600:
         raise ValueError("Invalid candidate wait budget")
     kinds = sorted(set(kinds))
-    source = candidates.develop()
+    if get is not None and (auto or credential):
+        raise ValueError("Custom download transport is read-only")
+    transport = {"get": get} if get is not None else {}
+    source = candidates.develop(**transport)
     print("KV_CLIENT_SOURCE=" + source, file=sys.stderr, flush=True)
     with ThreadPoolExecutor(max_workers=2) as pool:
         pending = {kind: pool.submit(_one, kind, source, interface, auto, credential,
-                                     archive, seconds, interval) for kind in kinds}
+                                     archive, seconds, interval, transport) for kind in kinds}
         outcomes = {kind: job.result() for kind, job in pending.items()}
     return {"source": source, "repositories": {k: r for k, (r, _) in outcomes.items()},
             "candidates": {k: item for k, (_, item) in outcomes.items() if item}}

@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from urllib.error import URLError
 from urllib.parse import urlsplit
 
 import delivery
@@ -21,6 +22,7 @@ import releases
 from evidence import decision_failure, document, service_context, valid_session_name, verify_decisions
 from case_evidence import verify_run
 import preflight
+import public_downloads
 import host_paths
 from case_config import resolve as resolve_case
 from criteria import phases, required_checks
@@ -44,6 +46,8 @@ def save(path, data):
 
 
 def describe(exc):
+    if isinstance(exc, URLError):
+        return delivery.problem(exc)
     if isinstance(exc, subprocess.CalledProcessError):
         return f"{Path(exc.cmd[0]).name} exited {exc.returncode}"
     if isinstance(exc, subprocess.TimeoutExpired):
@@ -267,8 +271,9 @@ def print_issues(report):
     for name, entry in report["cases"].items():
         for issue in entry.get("issues", []):
             print(f"  - {name} {issue}", file=sys.stderr)
-        if entry["phase"] == "configuration" and "error" in entry and not report.get("error"):
-            print(f"  - {entry['error']}", file=sys.stderr)
+        if (entry["phase"] == "configuration" or entry["phase"].startswith("release-")) and (
+                "error" in entry and not report.get("error")):
+            print(f"  - {name} {entry['error']}", file=sys.stderr)
 
 
 def batch(config, folder, env, check=False, *, probe_connections=False):
@@ -312,9 +317,10 @@ def batch(config, folder, env, check=False, *, probe_connections=False):
                 rows[name] = row
             except ERRORS as exc:
                 result["cases"][name] = blocked("configuration", f"{config} · {name} · {describe(exc)}")
-        if (env.get("UCM_DAILY_INSECURE_DOWNLOADS", "0") != "0"
-                or env.get("GIT_SSL_NO_VERIFY") or env.get("HARNESS_ALLOW_INSECURE_TLS") == "1"):
-            raise ValueError("Verified HTTPS required")
+        pins = public_downloads.settings(env, result["artifacts"].values())
+        result["downloadTlsVerified"] = not pins
+        if pins:
+            print("公开 GitHub 取包跳过证书校验，按站点可信清单摘要核对。该批次不用于 RC 发布。", flush=True)
         if not check and env.get("UCM_DAILY_DRILL") == "1":
             result["drill"] = "preflight"
             raise ValueError(DRILL_REASON)
@@ -358,10 +364,13 @@ def batch(config, folder, env, check=False, *, probe_connections=False):
         auto = not check and env.get("UCM_AUTO_BUILD") == "1"
         kinds = {result["artifacts"][name] for name in available}
         if kinds:
+            transport = {"get": public_downloads.public_get} if pins else {}
             result.update(delivery.resolve(
                 kinds, env["UCM_DAILY_MC_SHA"], auto=auto, archive=folder.parent,
-                credential=env.get("UCM_BUILD_TOKEN_FILE"),
-                seconds=cfg.get("build_wait_seconds", 3000), interval=cfg.get("build_poll_seconds", 30)))
+                credential=env.get("UCM_BUILD_TOKEN_FILE") if auto else None,
+                seconds=cfg.get("build_wait_seconds", 3000), interval=cfg.get("build_poll_seconds", 30),
+                **transport))
+            public_downloads.filter_selection(result, pins)
             env["UCM_DAILY_SDK_SHA"] = result["source"]
             if not check:
                 track_selection(folder, result)
@@ -373,7 +382,8 @@ def batch(config, folder, env, check=False, *, probe_connections=False):
                     repo = result["repositories"][kind]
                     try:
                         releases.stage(kind, item, Path(staging.name) / kind,
-                                       result["source"], env["UCM_DAILY_MC_SHA"])
+                                       result["source"], env["UCM_DAILY_MC_SHA"],
+                                       **({"manifest_sha": pins[kind]} if pins else {}))
                         repo["download"] = "verified"
                     except ERRORS as exc:
                         repo.update(status="incomplete", phase="download", error=delivery.problem(exc))
@@ -415,7 +425,11 @@ def batch(config, folder, env, check=False, *, probe_connections=False):
             save(target, result)
             return rc
 
-        child_env = {k: v for k, v in env.items() if k not in ("UCM_BUILD_TOKEN_FILE", "UCM_RC_TOKEN_FILE")}
+        # Downloads are staged by the host. Do not forward its exceptions, proxies or credentials.
+        host_only = {"UCM_BUILD_TOKEN_FILE", "UCM_RC_TOKEN_FILE", "UCM_XIAOLUBAN_TOKEN",
+                     "UCM_XIAOLUBAN_RECEIVER", public_downloads.SWITCH, *public_downloads.PINS.values()}
+        child_env = {k: v for k, v in env.items() if k not in host_only
+                     and k.lower() not in ("https_proxy", "http_proxy", "all_proxy")}
         code = matrix.submit(ready, child_env, runner=run, mode=mode) if ready else 2
         if code != 3 and (set(result["cases"]) != set(enabled) or set(ready) != set(enabled)):
             code = 2
@@ -425,7 +439,10 @@ def batch(config, folder, env, check=False, *, probe_connections=False):
         if not check:
             result["phase"] = "rc-gate"
             save(target, result)
-            if mode not in policy["eligible_modes"]:
+            if pins:
+                result["rc"] = dict(status="not-applicable", reason="download-tls-exception",
+                                    required=policy["wheel_required"])
+            elif mode not in policy["eligible_modes"]:
                 result["rc"] = dict(status="not-applicable", reason="mode-policy",
                                     required=policy["wheel_required"])
             elif result["missingReleaseCases"]:
@@ -443,7 +460,7 @@ def batch(config, folder, env, check=False, *, probe_connections=False):
         if not check:
             for name in enabled:
                 result["cases"].setdefault(name, blocked(result["phase"], result["error"]))
-        print(f"批次未完成，配置 {config}，{result['error']}", file=sys.stderr)
+        print(f"批次未完成，阶段 {result['phase']}，{result['error']}", file=sys.stderr)
     finally:
         if staging is not None:
             try:

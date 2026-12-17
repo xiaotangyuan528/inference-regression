@@ -29,7 +29,8 @@ class Site(unittest.TestCase):
         env_file = self.folder / "daily.env"
         env_file.write_bytes(site.TEMPLATE.read_bytes())
         env_file.chmod(0o600)
-        with (patch.object(sys.stdin, "isatty", return_value=True),
+        with (patch.dict(os.environ, UCM_INSTALL_NOTIFY="always"),
+              patch.object(sys.stdin, "isatty", return_value=True),
               patch("builtins.input", side_effect=["user", ""]) as prompts,
               patch.object(site.getpass, "getpass", return_value="example-token") as secret):
             site.configure(env_file)
@@ -43,7 +44,9 @@ class Site(unittest.TestCase):
         with patch.dict(os.environ, UCM_INSTALL_MODE="dsh"):
             self.assertEqual(site.plans.execution_mode(site.site_template()), "dsh")
 
-    def test_script_mode_keeps_notification_mandatory(self):
+    def test_enabled_notification_requires_credentials_in_script_mode(self):
+        site.validate_site({"UCM_NOTIFY_WHEN": "off"}, "script")
+        site.validate_site(dict(self.env, UCM_NOTIFY_WHEN="failure"), "script")
         values = {k: v for k, v in self.env.items() if not k.startswith("UCM_DSH_")}
         site.validate_site(values, "script")
         with self.assertRaisesRegex(ValueError, "UCM_XIAOLUBAN_TOKEN"):
@@ -51,9 +54,73 @@ class Site(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "UCM_DSH_API_KEY"):
             site.validate_site(values, "dsh")
 
+    @unittest.skipUnless(os.name == "posix", "Linux file owner and modes")
+    def test_disabled_is_default_without_secret_prompt_and_drill_requires_receipts(self):
+        config = self.folder / "nightly.json"
+        config.write_text('{"version":2, "mode":"script"}')
+        target = self.folder / "daily.env"
+        target.write_bytes(site.TEMPLATE.read_bytes())
+        target.chmod(0o600)
+        with (patch.dict(os.environ, {"UCM_NOTIFY_WHEN": "off"}, clear=True),
+              patch.object(sys.stdin, "isatty", return_value=True),
+              patch("builtins.input", return_value="") as prompts,
+              patch.object(site.getpass, "getpass") as secrets):
+            site.configure(target)
+            self.assertIn("UCM_NOTIFY_WHEN='off'", target.read_text())
+            prompts.assert_called_once()
+            secrets.assert_not_called()
+            site.verify(config, "check")
+            with patch.object(site.nightly, "expand_case"):
+                site.verify(config, "manual")
+            with self.assertRaisesRegex(ValueError, "always"):
+                site.verify(config, "drill")
+
+    @unittest.skipUnless(os.name == "posix", "Linux file owner and modes")
+    def test_site_update_is_private_repeatable_and_preserves_other_fields(self):
+        target = self.folder / "daily.env"
+        target.write_text("# keep\nUCM_XIAOLUBAN_TOKEN='secret-token'\nUCM_NOTIFY_WHEN='always'\n"
+                          "UCM_DAILY_ARCHIVE=/data/reports\nhttps_proxy=http://old.invalid:3128\n")
+        target.chmod(0o600)
+        out = io.StringIO()
+        proxy = "http://user:pass%40word@proxy.invalid:8000"
+        args = ("--notify", "off", "--import-https-proxy", "--insecure-downloads", "--wheel-manifest-sha256", "a"*64)
+        with (patch.dict(os.environ, {"HTTPS_PROXY": proxy}, clear=True), contextlib.redirect_stdout(out)):
+            site.settings(target, *args)
+            updated = target.read_text()
+            site.settings(target, *args)
+            self.assertEqual(updated, target.read_text())
+            site.settings(target, "--verify-downloads", "--notify", "failure")
+        for item in (proxy, "pass%40word", "secret-token"):
+            self.assertNotIn(item, out.getvalue())
+        self.assertEqual(updated.count("https_proxy="), 1)
+        self.assertIn("https_proxy='" + proxy + "'", updated)
+        self.assertIn("UCM_DAILY_INSECURE_DOWNLOADS='1'", updated)
+        self.assertIn("UCM_NOTIFY_WHEN='off'", updated)
+        self.assertIn("# keep\nUCM_XIAOLUBAN_TOKEN='secret-token'\nUCM_DAILY_ARCHIVE=/data/reports", updated)
+        self.assertIn("UCM_DAILY_INSECURE_DOWNLOADS='0'", target.read_text())
+        self.assertIn("UCM_NOTIFY_WHEN='failure'", target.read_text())
+        self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+
+    @unittest.skipUnless(os.name == "posix", "Linux file owner and modes")
+    def test_invalid_update_never_partially_changes_site_or_echoes_credentials(self):
+        target = self.folder / "daily.env"
+        raw = "UCM_NOTIFY_WHEN=always\n"
+        target.write_text(raw)
+        target.chmod(0o600)
+        for proxy in ("", "http://proxy.invalid:secret", "http://secret@proxy.invalid\nBAD=1", "file:///secret"):
+            with patch.dict(os.environ, {"https_proxy": proxy}, clear=True), self.assertRaises(ValueError) as exc:
+                site.settings(target, "--notify", "off", "--import-https-proxy")
+            self.assertNotIn("secret", str(exc.exception))
+        with self.assertRaises(ValueError):
+            site.settings(target, "--insecure-downloads", "--wheel-manifest-sha256", "invalid")
+        self.assertEqual(target.read_text(), raw)
+        target.chmod(0o644)
+        with self.assertRaises(ValueError):
+            site.settings(target, "--notify", "off")
+
     def test_policy_and_endpoint(self):
         site.validate_site(self.env)
-        for name, value in (("UCM_NOTIFY_WHEN", "failure"), ("UCM_XIAOLUBAN_RECEIVER", ""),
+        for name, value in (("UCM_NOTIFY_WHEN", "invalid"), ("UCM_XIAOLUBAN_RECEIVER", ""),
                             ("UCM_XIAOLUBAN_TOKEN", " "), ("UCM_RC_PUBLISH", "1"),
                             ("UCM_DSH_UPSTREAM", "https://example.invalid:example-key/v1/messages"),
                             ("UCM_DSH_UPSTREAM", "https://example.invalid/v1/chat/completions"),
@@ -70,7 +137,8 @@ class Site(unittest.TestCase):
         env_file.chmod(0o600)
         stream = io.StringIO()
         prompts = [self.env["UCM_DSH_UPSTREAM"], "example", "user", ""]
-        with (patch.object(sys.stdin, "isatty", return_value=True),
+        with (patch.dict(os.environ, UCM_INSTALL_NOTIFY="always"),
+              patch.object(sys.stdin, "isatty", return_value=True),
               patch("builtins.input", side_effect=prompts),
               patch.object(site.getpass, "getpass", side_effect=["example-key", "example-token"]),
               contextlib.redirect_stdout(stream)):

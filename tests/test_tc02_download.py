@@ -32,9 +32,10 @@ cp "$FIXTURE/$2" "$2"
         self.sums = self.root / "tc02-a2.tar.sha256"
         self.sums.write_text(hashlib.sha256(self.data.read_bytes()).hexdigest() + "  tc02-a2.tar\n")
 
-    def run_script(self, flag="--download-only"):
+    def run_script(self, flag="--download-only", **overrides):
         env = {"PATH": str(self.root) + ":" + os.environ["PATH"], "FIXTURE": str(self.root),
                "UCM_CA_BUNDLE": "/etc/trusted-site.pem"}
+        env.update(overrides)
         return subprocess.run(["bash", str(SCRIPT), flag], cwd=self.root, env=env,
                               capture_output=True, text=True, timeout=20)
 
@@ -48,6 +49,19 @@ cp "$FIXTURE/$2" "$2"
         for request in requests:
             self.assertIn("--proto =https --proto-redir =https", request)
             self.assertIn("--cacert /etc/trusted-site.pem", request)
+
+    def test_tls_exception_keeps_integrity_check_without_fetching_untrusted_checksum(self):
+        opts = dict(UCM_DAILY_INSECURE_DOWNLOADS="1")
+        self.assertNotEqual(self.run_script(**opts).returncode, 0)
+        self.assertFalse((self.root / "requests").exists())
+        opts["UCM_INSTALL_ARCHIVE_SHA256"] = hashlib.sha256(self.data.read_bytes()).hexdigest()
+        self.assertEqual(self.run_script(**opts).returncode, 0)
+        request, = (self.root / "requests").read_text().splitlines()
+        self.assertIn("--insecure", request)
+        self.assertNotIn(".tar.sha256", request)
+        self.assertNotIn("--cacert", request)
+        self.data.write_bytes(b"wrong")
+        self.assertNotEqual(self.run_script(**opts).returncode, 0)
 
     def test_rejects_corruption(self):
         self.data.write_bytes(b"wrong")
