@@ -10,6 +10,7 @@ import time
 from urllib.error import HTTPError
 
 import candidates
+import matrix
 import releases
 
 
@@ -119,7 +120,7 @@ if __name__ == "__main__":
     parser.add_argument("--config", type=Path, default=Path(__file__).resolve().parents[2] / "examples/nightly.json")
     args = parser.parse_args()
     cfg = json.loads(args.config.read_text(encoding="utf-8"))
-    plan = resolve(releases.REPOS, cfg["mooncake_sha"])
+    plan = resolve({matrix.artifact(name) for name in matrix.enabled_cases(cfg)}, cfg.get("mooncake_sha", ""))
     print(json.dumps(plan, indent=2))
     sys.exit(0 if all(r["status"] == "ready" or r["phase"] == "build-required"
                       for r in plan["repositories"].values()) else 2)

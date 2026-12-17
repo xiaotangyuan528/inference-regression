@@ -1,7 +1,9 @@
 {
+  "enabled_cases": ["TC-02"],
   "mooncake_sha": "80cfb69d8e04fc5a1c0c3ddcda628b95fbc1fb1c",
   "build_wait_seconds": 3000,
   "images": {
+    "minimax": "REPLACE_FIXED_MINIMAX_IMAGE_ID",
     "sglang": "REPLACE_SGLANG_IMAGE_ID",
     "vllm": "REPLACE_VLLM_ASCEND_IMAGE_ID"
   },
@@ -20,7 +22,7 @@
       "model": "/data/models/DeepSeek-V4.1-Flash"
     },
     "TC-02": {
-      "image": "vllm",
+      "image": "minimax",
       "model": "/data/models/MiniMax-M2.7",
       "variant": "fp8"
     },

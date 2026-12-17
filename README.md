@@ -1,9 +1,9 @@
 # 推理回归测试框架原型
 
 控制层按 Workflow 协调环境和任务，支持确定性编排与受约束的 Agent 决策。
-五组 KV Client＋FAKE 用例共用每日入口。宿主机按官方 develop 提交协调双仓构建，逐组运行 Docker＋DSH，并复核 UCM Wheel 的周级 RC 条件。GitHub 写入默认关闭，目标环境的端到端验收尚未完成。
+每日看护使用固定 Docker 镜像和 DSH。首次部署只启用 TC-02，宿主机按上游 develop 提交选包、下载并核验 Wheel。其余四组独立验证后逐组加入。部分用例通过不会触发周级 RC。GitHub 写入默认关闭，A2 定时全流程待验收。
 
-正式每日看护见[五组 Docker＋DSH 部署说明](docs/nightly.md)。无卡开发可运行[离线回归和候选包校验](docs/nightly.md#5-无卡复测)。下方快速开始用于框架原型测试。
+正式每日看护见[从 A2 单组运行到蓝区多组部署](docs/nightly.md)。无卡开发可运行[离线回归和候选包校验](docs/nightly.md#5-无卡复测)。下方快速开始用于框架原型测试。
 
 ## 快速开始
 

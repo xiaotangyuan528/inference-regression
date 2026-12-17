@@ -9,6 +9,7 @@ import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch, Mock
+from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/daily"))
 import nightly
@@ -34,6 +35,8 @@ class Nightly(unittest.TestCase):
         self.folder.mkdir()
         self.path = self.root / "nightly.json"
         cfg = json.loads((ROOT / "examples/nightly.json").read_text())
+        # Historical configurations without a rollout list must still run all five cases.
+        self.assertEqual(cfg.pop("enabled_cases"), ["TC-02"])
         for key in cfg["images"]:
             cfg["images"][key] = "sha256:" + "a" * 64
         for row in cfg["cases"].values():
@@ -45,15 +48,36 @@ class Nightly(unittest.TestCase):
                          source_sha="a" * 40, mooncake_sha=cfg["mooncake_sha"])
         self.choice = {"wheel": self.item, "mooncake": self.item}
         self.resources = dict(image=cfg["images"]["vllm"])
-        self.wheel_bytes = b"fixture-wheel"
+        package = io.BytesIO()
+        with ZipFile(package, "w") as wheel:
+            for lib in sorted(download.LIBRARIES):
+                wheel.writestr("ucm/" + lib, b"test")
+        self.wheel_bytes = package.getvalue()
         self.manifest = dict(version="0.1.0rc6", runtime="ascend", backend="FAKE",
                              source_sha="a"*40, sha256=hashlib.sha256(self.wheel_bytes).hexdigest(),
                              filename="uc_manager_kvclient_fake-0.1.0rc6-cp312-cp312-linux_aarch64.whl")
         self.wheel = dict(self.manifest, base=releases.release_base("wheel", self.manifest["version"]),
                           lock=hashlib.sha256(json.dumps(self.manifest).encode()).hexdigest())
-        self.plugin_raw = b"{}"
+        self.plugin_bytes = b"test plugin"
+        self.plugin = dict(version="0.1.0rc2", runtime="ascend", backend="FAKE", platform="linux_aarch64",
+                           source_sha=self.wheel["source_sha"], mooncake_sha=self.item["mooncake_sha"],
+                           filename="kvclient-mooncake-0.1.0rc2-linux-aarch64.tar.gz",
+                           sha256=hashlib.sha256(self.plugin_bytes).hexdigest())
+        self.plugin_raw = json.dumps(self.plugin).encode()
+        self.item.update(self.plugin, base=releases.release_base("mooncake", self.plugin["version"]),
+                         lock=hashlib.sha256(self.plugin_raw).hexdigest())
+        remote = patch.object(download, "fetch", side_effect=self.fetch)
+        self.fetcher = remote.start()
+        self.addCleanup(remote.stop)
         self.plan = dict(source="a"*40, candidates=dict(wheel=self.wheel, mooncake=self.item),
                          repositories={kind: dict(status="ready", phase="reuse") for kind in self.choice})
+
+    def fetch(self, url, target=None, options=None, plugin=False):
+        if target is None:
+            return self.plugin_raw if url.endswith("/mooncake-result.json") else json.dumps(self.manifest).encode()
+        payload = self.plugin_bytes if plugin else self.wheel_bytes
+        target.write_bytes(payload)
+        return hashlib.sha256(payload).hexdigest()
 
     def test_matching(self):
         old = dict(self.item, source_sha="b" * 40)
@@ -119,6 +143,43 @@ class Nightly(unittest.TestCase):
         (self.root / "two").write_bytes(b"bb")
         self.assertEqual(preflight.check_weights(self.root), 3)
 
+    def test_fresh_deployment_requires_fixed_tools_and_fp8_and_preserves_existing_config(self):
+        path = self.folder / "nightly.json"
+        image = "sha256:" + "8"*64
+        cfg = {"model_type": "minimax_m2", "quantization_config": {"quant_method": "fp8"}}
+        nightly.save(self.root / "config.json", cfg)
+        with self.assertRaisesRegex(ValueError, "weights"):
+            preflight.init_tc02(path, image, str(self.root))
+        (self.root / "weights.safetensors").write_bytes(b"fixture")
+        with self.assertRaisesRegex(ValueError, "complete local"):
+            preflight.init_tc02(path, "untrusted:latest", str(self.root))
+        self.assertFalse(path.exists())
+        info = {"Config": {"Labels": {"kvclient.daily.node": "v24.22.3", "kvclient.daily.dsh": "0.2.2-rc.1"}}}
+        with (patch.object(images, "image_metadata", return_value=info),
+              patch.object(images, "dependencies") as probe):
+            preflight.init_tc02(path, image, str(self.root))
+            probe.assert_called_once()
+        config = json.loads(path.read_text())
+        self.assertEqual(config["enabled_cases"], ["TC-02"])
+        self.assertEqual(len(config["cases"]), 5)
+        self.assertEqual(config["images"]["minimax"], image)
+        self.assertEqual(config["cases"]["TC-02"]["model"], str(self.root))
+        with self.assertRaisesRegex(ValueError, "untouched"):
+            preflight.init_tc02(path, "sha256:" + "9"*64, str(self.root))
+        self.assertEqual(json.loads(path.read_text()), config)
+
+    def test_tc02_dsh_unavailable_never_switches_to_script(self):
+        self.enable(["TC-02"])
+        del self.env["UCM_DSH_API_KEY"]
+        with patch.object(nightly.subprocess, "run") as cli:
+            self.assertEqual(nightly.batch(self.path, self.folder, self.env), 2)
+            cli.assert_not_called()
+        summary = json.loads((self.folder / "summary.json").read_text())
+        self.assertEqual(list(summary["cases"]), ["TC-02"])
+        self.assertEqual(summary["mode"], "dsh")
+        self.assertEqual(summary["status"], "incomplete")
+        self.assertIn("UCM_DSH_API_KEY", summary["error"])
+
     @staticmethod
     def decisions(folder):
         workflow = json.loads((ROOT / "workflows/daily-wheel.json").read_text())
@@ -153,20 +214,28 @@ class Nightly(unittest.TestCase):
         (session / "exit-code").write_text("0")
         (session / "mode").write_text("dsh")
         (session / "image-id.txt").write_text(env["UCM_DAILY_IMAGE"])
+        (session / "physical-npus.txt").write_text(env["UCM_TEST_NPU"])
+        (session / "framework-commit.txt").write_text("d"*40)
         output = session / run / "output"
-        if kind == "wheel":
-            (output / "wheel-result.json").write_bytes(json.dumps(self.manifest).encode())
-            (output / "ucm-commit.txt").write_text(self.wheel["source_sha"])
-            (output / "dist").mkdir()
-            (output / "dist" / self.wheel["filename"]).write_bytes(self.wheel_bytes)
-        else:
-            (output / "mooncake-result.json").write_bytes(self.plugin_raw)
+        with patch.object(download, "fetch", side_effect=AssertionError("container re-downloaded package")):
+            download.download(env["UCM_DAILY_" + kind.upper() + "_BASE"], output,
+                              plugin=kind == "mooncake", expected_source=env["UCM_DAILY_SDK_SHA"],
+                              expected_mc=env.get("UCM_DAILY_MC_SHA"), lock=env["UCM_RELEASE_LOCK"],
+                              staged=env["UCM_STAGED_CANDIDATE"])
         for task in ("write", "readback"):
             checks = dict.fromkeys(required_checks(name, task), True)
             (output / task).mkdir()
             nightly.save(output / task / "test-report.json", dict(case_id=name, checks=checks,
                          checked=len(checks), passed=len(checks), failed=0, skipped=0))
-        nightly.save(session / "case.json", json.loads((ROOT / "tasks/daily/cases" / (name + ".json")).read_text()))
+        case = json.loads((ROOT / "tasks/daily/cases" / (name + ".json")).read_text())
+        model = dict(model_type=case["model_type"])
+        if env["UCM_DAILY_MODEL_VARIANT"] == "fp8":
+            model.update(quantization_config=dict(quant_method="fp8"))
+        nightly.save(Path(env["UCM_MODEL"]) / "config.json", model)
+        profile = nightly.resolve_case(name, env["UCM_MODEL"], env["UCM_TEST_NPU"],
+                                       variant=env["UCM_DAILY_MODEL_VARIANT"])
+        profile["model_path"] = "/models/daily"
+        nightly.save(session / "case.json", profile)
         nightly.save(session / "daily-result.json", dict(runId=run, mode="dsh", exitCode=0,
                                                          status="passed", phase="passed"))
         return Mock(returncode=0)
@@ -197,11 +266,7 @@ class Nightly(unittest.TestCase):
         token.write_text("test-only")
         token.chmod(0o600)
         self.env.update(UCM_AUTO_BUILD="1", UCM_RC_PUBLISH="1", UCM_RC_TOKEN_FILE=str(token))
-        plugin = dict(version="0.1.0rc2", runtime="ascend", backend="FAKE", platform="linux_aarch64",
-                      source_sha=self.wheel["source_sha"], mooncake_sha=self.item["mooncake_sha"],
-                      filename="kvclient-mooncake-0.1.0rc2-linux-aarch64.tar.gz", sha256="f"*64)
-        self.plugin_raw = json.dumps(plugin).encode()
-        self.item["lock"] = hashlib.sha256(self.plugin_raw).hexdigest()
+        plugin = self.plugin
         uploaded = {}
         tag = self.wheel["base"].split("/")[-1]
         release = dict(id=123, tag_name=tag, name=tag, prerelease=True, draft=False, body="",
@@ -432,6 +497,123 @@ class Nightly(unittest.TestCase):
         self.assertEqual(report["cases"]["TC-05"]["status"], "passed")
         self.assertEqual(report["rc"]["status"], "blocked")
 
+    def enable(self, names):
+        cfg = json.loads(self.path.read_text())
+        cfg["enabled_cases"] = names
+        nightly.save(self.path, cfg)
+        return cfg
+
+    def test_tc02_daily_uses_only_one_host_wheel_and_never_promotes(self):
+        cfg = self.enable(["TC-02"])
+        del cfg["mooncake_sha"], cfg["cases"]["TC-03"], cfg["images"]["sglang"]
+        nightly.save(self.path, cfg)
+        self.env.update(UCM_AUTO_BUILD="1", UCM_RC_PUBLISH="1")
+        self.plan["candidates"].pop("mooncake")
+        self.plan["repositories"].pop("mooncake")
+        with (patch.object(delivery, "resolve", return_value=self.plan) as resolve,
+              patch.object(preflight, "inspect", return_value=self.resources),
+              patch.object(nightly.subprocess, "run", side_effect=self.fake) as docker,
+              patch.object(promotion, "evaluate") as gate):
+            self.assertEqual(nightly.batch(self.path, self.folder, self.env), 0)
+            self.assertEqual(resolve.call_args.args[0], {"wheel"})
+            self.assertTrue(resolve.call_args.kwargs["auto"])
+            gate.assert_not_called()
+            docker.assert_called_once()
+            child = docker.call_args.kwargs["env"]
+            self.assertEqual(child["UCM_DAILY_MODEL_VARIANT"], "fp8")
+            self.assertEqual(child["UCM_TEST_NPU"], "0,1,2,3,4,5,6,7")
+            self.assertNotIn("UCM_DAILY_MOONCAKE_BASE", child)
+            self.assertFalse(Path(child["UCM_STAGED_CANDIDATE"]).exists())
+        report = json.loads((self.folder / "summary.json").read_text())
+        self.assertEqual(report["status"], "passed")
+        self.assertEqual(report["enabledCases"], ["TC-02"])
+        self.assertEqual(report["inactiveCases"], ["TC-01", "TC-03", "TC-04", "TC-05"])
+        self.assertEqual(list(report["cases"]), ["TC-02"])
+        self.assertEqual(report["cases"]["TC-02"]["decisionCount"], 8)
+        self.assertEqual(report["cases"]["TC-02"]["frameworkCommit"], "d"*40)
+        self.assertEqual(report["repositories"]["wheel"]["download"], "verified")
+        self.assertEqual(report["rc"]["status"], "not-applicable")
+        self.assertEqual(self.fetcher.call_count, 2)
+
+    def test_two_wheel_cases_share_one_download_but_have_separate_sessions(self):
+        self.enable(["TC-05", "TC-02"])
+        self.plan["candidates"].pop("mooncake")
+        with (patch.object(delivery, "resolve", return_value=self.plan),
+              patch.object(preflight, "inspect", return_value=self.resources),
+              patch.object(nightly.subprocess, "run", side_effect=self.fake)):
+            self.assertEqual(nightly.batch(self.path, self.folder, self.env), 0)
+        report = json.loads((self.folder / "summary.json").read_text())
+        self.assertEqual(list(report["cases"]), ["TC-02", "TC-05"])
+        self.assertNotEqual(*[row["runId"] for row in report["cases"].values()])
+        self.assertEqual(self.fetcher.call_count, 2)
+
+    def test_enabled_cases_fail_closed_before_network(self):
+        for names in ([], ["TC-02", "TC-02"], ["TC-09"], [True], "TC-02", None):
+            self.enable(names)
+            with patch.object(delivery, "resolve") as remote:
+                self.assertEqual(nightly.batch(self.path, self.folder, self.env), 2)
+                remote.assert_not_called()
+        cfg = self.enable(["TC-02"])
+        del cfg["cases"]["TC-02"]
+        nightly.save(self.path, cfg)
+        for check in (True, False):
+            with patch.object(delivery, "resolve") as remote:
+                self.assertEqual(nightly.batch(self.path, self.folder, self.env, check), 2)
+                remote.assert_not_called()
+
+    def test_broken_host_download_does_not_launch_affected_container(self):
+        self.enable(["TC-02", "TC-04"])
+        self.wheel_bytes = b"tampered"
+        with (patch.object(delivery, "resolve", return_value=self.plan),
+              patch.object(preflight, "inspect", return_value=self.resources),
+              patch.object(nightly.subprocess, "run", side_effect=self.fake) as docker):
+            self.assertEqual(nightly.batch(self.path, self.folder, self.env), 2)
+            docker.assert_called_once()
+        report = json.loads((self.folder / "summary.json").read_text())
+        self.assertEqual(report["cases"]["TC-02"]["phase"], "release-download")
+        self.assertEqual(report["cases"]["TC-04"]["status"], "passed")
+
+    def test_tc02_corrupt_stage_is_not_replaced_with_another_download(self):
+        self.enable(["TC-02"])
+        def corrupt(cmd, env):
+            (Path(env["UCM_STAGED_CANDIDATE"]) / "dist" / self.wheel["filename"]).write_bytes(b"wrong")
+            return self.fake(cmd, env)
+        with (patch.object(delivery, "resolve", return_value=self.plan),
+              patch.object(preflight, "inspect", return_value=self.resources),
+              patch.object(nightly.subprocess, "run", side_effect=corrupt)):
+            self.assertEqual(nightly.batch(self.path, self.folder, self.env), 2)
+        self.assertEqual(self.fetcher.call_count, 2)
+
+    def test_tc02_without_readback_evidence_cannot_pass(self):
+        self.enable(["TC-02"])
+        def missing(cmd, env):
+            proc = self.fake(cmd, env)
+            file = next(self.root.glob("daily-dsh.*/*/output/readback/test-report.json"))
+            file.unlink()
+            return proc
+        with (patch.object(delivery, "resolve", return_value=self.plan),
+              patch.object(preflight, "inspect", return_value=self.resources),
+              patch.object(nightly.subprocess, "run", side_effect=missing)):
+            self.assertEqual(nightly.batch(self.path, self.folder, self.env), 2)
+        report = json.loads((self.folder / "summary.json").read_text())
+        self.assertEqual(report["cases"]["TC-02"]["status"], "incomplete")
+        self.assertEqual(report["cases"]["TC-02"]["phase"], "report-validation")
+
+    def test_tc02_environment_drift_blocks_even_when_the_rc_gate_is_off(self):
+        self.enable(["TC-02"])
+        def drift(cmd, env):
+            proc = self.fake(cmd, env)
+            profile = next(self.root.glob("daily-dsh.*/case.json"))
+            nightly.save(profile, dict(json.loads(profile.read_text()), layerwise=False))
+            return proc
+        with (patch.object(delivery, "resolve", return_value=self.plan),
+              patch.object(preflight, "inspect", return_value=self.resources),
+              patch.object(nightly.subprocess, "run", side_effect=drift)):
+            self.assertEqual(nightly.batch(self.path, self.folder, self.env), 2)
+        report = json.loads((self.folder / "summary.json").read_text())
+        self.assertEqual(report["cases"]["TC-02"]["phase"], "report-validation")
+        self.assertIn("model profile", report["cases"]["TC-02"]["error"])
+
     def test_reject_script_and_wrong_candidate(self):
         self.simulate()
         path = self.root / "daily-dsh.00000001"
@@ -530,6 +712,36 @@ class Nightly(unittest.TestCase):
             nightly.notify(self.folder, 2, dict(self.env, UCM_NOTIFY_WHEN="failure"))
             self.assertNotIn("UCM_DSH_API_KEY", send.call_args.kwargs["env"])
             send.assert_called_once()
+
+    def test_notification_requires_an_explicit_receipt_and_preserves_case_verdict(self):
+        config = dict(self.env, UCM_NOTIFY_WHEN="always", UCM_XIAOLUBAN_TOKEN="secret",
+                      UCM_XIAOLUBAN_RECEIVER="fixture", UCM_BUILD_TOKEN_FILE="unused", UCM_RC_TOKEN_FILE="unused")
+        path = self.folder / "summary.json"
+        for state, code, expected in [("confirmed", 0, 0), ("unknown", 0, 2), ("unknown", 1, 1),
+                                      ("unknown", 3, 3), ("confirmed", 2, 2)]:
+            status = {0: "passed", 1: "failed", 2: "incomplete", 3: "workflow_error"}[code]
+            nightly.save(path, dict(batch=self.folder.name, status=status, caseStatus=status,
+                                    exitCode=code, finished=time.time()))
+            nightly.save(self.folder / "notification.json", dict(state=state))
+            with patch.object(nightly.subprocess, "run", return_value=Mock(returncode=0)) as send:
+                self.assertEqual(nightly.finish_delivery(self.folder, code, config), expected)
+                send.assert_called_once()
+                self.assertEqual(send.call_args.kwargs["env"], {k: v for k, v in config.items()
+                                                                 if k.startswith("UCM_XIAOLUBAN_")})
+            report = json.loads(path.read_text())
+            self.assertEqual((report["caseStatus"], report["exitCode"]), (status, code))
+            self.assertEqual(report["serviceExitCode"], expected)
+            self.assertEqual(report["notification"]["state"], state)
+            self.assertEqual(len(list(audit.pending(self.root))), int(state == "unknown"))
+            self.assertNotIn("secret", path.read_text())
+
+    def test_notification_exception_cannot_be_mistaken_for_confirmation(self):
+        path = self.folder / "summary.json"
+        nightly.save(path, dict(batch=self.folder.name, status="passed", exitCode=0))
+        with patch.object(nightly, "notify", side_effect=OSError("secret")):
+            self.assertEqual(nightly.finish_delivery(self.folder, 0, self.env), 2)
+        self.assertEqual(json.loads(path.read_text())["notification"]["state"], "unknown")
+        self.assertNotIn("secret", path.read_text())
 
     def test_master_config(self):
         cfg = self.root / "mc.json"

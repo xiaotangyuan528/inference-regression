@@ -4,6 +4,7 @@ from http.client import IncompleteRead, RemoteDisconnected
 import json
 import os
 import re
+import shutil
 import ssl
 import sys
 import time
@@ -12,7 +13,7 @@ from tempfile import TemporaryDirectory
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import urlopen
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZipFile
 
 LIBRARIES = {"libasustore.so", "libkv_client.so", "libkv_transport.so"}
 
@@ -95,7 +96,16 @@ def validate(raw, base, plugin=False, expected_source=None, expected_mc=None):
     return manifest
 
 
-def download(base, output, manifest_sha=None, *, plugin=False, expected_source=None, expected_mc=None, lock=None):
+def file_sha256(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def download(base, output, manifest_sha=None, *, plugin=False, expected_source=None, expected_mc=None,
+             lock=None, staged=None):
     label = "mooncake" if plugin else "wheel"
     options = {}
     if manifest_sha is not None:
@@ -107,7 +117,15 @@ def download(base, output, manifest_sha=None, *, plugin=False, expected_source=N
             or url.query or url.fragment):
         raise ValueError("Provide an HTTPS candidate asset directory without credentials, query or fragment")
     base = base.rstrip("/")
-    raw = fetch(base + f"/{label}-result.json", options=options)
+    if staged is None:
+        raw = fetch(base + f"/{label}-result.json", options=options)
+    else:
+        if manifest_sha is not None or not lock or not expected_source or (plugin and not expected_mc):
+            raise ValueError("Staged candidate requires the verified manifest and source pins")
+        path = Path(staged) / f"{label}-result.json"
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > 65536:
+            raise ValueError("Invalid staged candidate manifest")
+        raw = path.read_bytes()
     if lock is not None and hashlib.sha256(raw).hexdigest() != lock:
         raise ValueError("Release manifest changed since selection")
     if manifest_sha is not None and hashlib.sha256(raw).hexdigest() != manifest_sha:
@@ -116,14 +134,26 @@ def download(base, output, manifest_sha=None, *, plugin=False, expected_source=N
     filename, digest, commit = (manifest[k] for k in ("filename", "sha256", "source_sha"))
     with TemporaryDirectory(dir=output) as directory:
         candidate = Path(directory) / filename
-        print("Downloading " + filename, file=sys.stderr, flush=True)
-        actual = fetch(base + "/" + filename, target=candidate, options=options, plugin=plugin)
+        if staged is None:
+            print("Downloading " + filename, file=sys.stderr, flush=True)
+            actual = fetch(base + "/" + filename, target=candidate, options=options, plugin=plugin)
+        else:
+            print("Verifying batch candidate " + filename, file=sys.stderr, flush=True)
+            source = Path(staged) / "dist" / filename
+            if (source.is_symlink() or source.parent.is_symlink() or not source.is_file()
+                    or (plugin and source.stat().st_size > 128 * 1024 * 1024)):
+                raise ValueError("Invalid staged candidate file")
+            shutil.copyfile(source, candidate)
+            actual = file_sha256(candidate)
         if actual != digest:
             raise ValueError("Candidate Wheel SHA-256 mismatch" if not plugin else "Plugin SHA-256 mismatch")
         if not plugin:
-            with ZipFile(candidate) as wheel:
-                if not LIBRARIES.issubset(name.rsplit("/", 1)[-1] for name in wheel.namelist()):
-                    raise ValueError("Candidate Wheel is missing required native libraries")
+            try:
+                with ZipFile(candidate) as wheel:
+                    if not LIBRARIES.issubset(name.rsplit("/", 1)[-1] for name in wheel.namelist()):
+                        raise ValueError("Candidate Wheel is missing required native libraries")
+            except BadZipFile as exc:
+                raise ValueError("Invalid candidate Wheel archive") from exc
         dist = output / "dist"
         dist.mkdir()
         candidate.replace(dist / filename)
@@ -141,7 +171,11 @@ if __name__ == "__main__":
         if plugin and bypass:
             raise ValueError("Plugin downloads require verified TLS")
         base = os.environ["UCM_DAILY_MOONCAKE_BASE" if plugin else "UCM_DAILY_WHEEL_BASE"]
+        staged = os.getenv("UCM_STAGED_CANDIDATE")
+        if os.getenv("UCM_DAILY_FIXED_IMAGE") == "1" and not staged:
+            raise ValueError("Missing read-only batch candidate")
         download(base, Path(os.environ["RUN_OUTPUT"]), pin, plugin=plugin, lock=os.getenv("UCM_RELEASE_LOCK"),
+                 staged=staged,
                  expected_source=os.getenv("UCM_DAILY_SDK_SHA"), expected_mc=os.getenv("UCM_DAILY_MC_SHA"))
     except (OSError, ValueError, KeyError) as error:
         print(f"Candidate download failed: {error}", file=sys.stderr)

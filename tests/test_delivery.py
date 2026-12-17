@@ -205,10 +205,15 @@ class Delivery(unittest.TestCase):
 
 
 class ImageHandling(unittest.TestCase):
+    @staticmethod
+    def fixed():
+        return {"Config": {"Labels": {"kvclient.daily.node": "v24.22.3", "kvclient.daily.dsh": "0.2.2-rc.1",
+                                      "kvclient.mooncake.commit": MC}}}
+
     def test_missing_shared_image_fails_only_once(self):
         cache = images.Catalog()
         case = {"engine":"sglang", "connector":"ucm"}
-        with (patch.object(images, "image_metadata", side_effect=[ValueError("bad image"), {"Config": {}}]) as get,
+        with (patch.object(images, "image_metadata", side_effect=[ValueError("bad image"), self.fixed()]) as get,
               patch.object(images, "dependencies") as probe):
             for _ in range(2):
                 with self.assertRaisesRegex(ValueError, "bad image"):
@@ -218,10 +223,24 @@ class ImageHandling(unittest.TestCase):
             self.assertEqual(get.call_count, 2)
             probe.assert_called_once()
 
+    def test_raw_engine_or_mismatched_dsh_rejected_before_the_probe(self):
+        for key in ("kvclient.daily.node", "kvclient.daily.dsh"):
+            info = self.fixed()
+            info["Config"]["Labels"][key] = "wrong"
+            with (patch.object(images, "image_metadata", return_value=info),
+                  patch.object(images, "dependencies") as probe, self.assertRaisesRegex(ValueError, "prepared")):
+                images.Catalog().prepare("id", None, {"engine": "vllm_ascend", "connector": "ucm"}, None)
+            probe.assert_not_called()
+
+    def test_inactive_mooncake_does_not_start_master(self):
+        with (patch.object(images, "prepare_case") as prepare, self.assertRaises(ValueError)):
+            images.master_image({"enabled_cases": ["TC-02"]}, images.Catalog())
+        prepare.assert_not_called()
+
     def test_mooncake_mismatch_does_not_poison_ucm(self):
         cache = images.Catalog()
         case = {"engine":"sglang", "connector":"mooncake"}
-        info = {"Config":{"Labels":{"kvclient.mooncake.commit": MC}}}
+        info = self.fixed()
         with (patch.object(images, "image_metadata", return_value=info) as get,
               patch.object(images, "dependencies", side_effect=[ValueError("missing store"), None]) as probe):
             with self.assertRaisesRegex(ValueError, "revision"):
@@ -237,7 +256,7 @@ class ImageHandling(unittest.TestCase):
         source = "registry.example.org/team/image@sha256:"+"b"*64
         cfg = dict(images={"common":dict(id=identity,source=source)},mooncake_sha=MC,
                    cases={"TC-03":dict(image="common")})
-        with (patch.object(images, "image_metadata", return_value={"Config":{"Labels":{"kvclient.mooncake.commit":MC}}}) as get,
+        with (patch.object(images, "image_metadata", return_value=self.fixed()) as get,
               patch.object(images, "dependencies")):
             self.assertEqual(images.prepare_case(cfg, "TC-03", images.Catalog()), identity)
             get.assert_called_once_with(identity, source)

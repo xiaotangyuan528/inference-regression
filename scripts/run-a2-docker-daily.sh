@@ -32,6 +32,7 @@ if [[ -n ${UCM_SESSION_INDEX:-} ]]; then
      $(basename "$(dirname "$UCM_SESSION_INDEX")") == batch.* &&
      $(basename "$UCM_SESSION_INDEX") == "$UCM_DAILY_CASE" ]]
   (set -C; printf '%s\n' "$session" > "$UCM_SESSION_INDEX")
+  [[ $mode == dsh ]] || { echo 'Daily batches require DSH' >&2; exit 2; }
 fi
 phase=lock
 # Use physical-card locks so a multi-card job cannot overlap a single-card job.
@@ -45,21 +46,39 @@ if [[ -n ${UCM_DAILY_CASE:-} ]]; then
   : "${UCM_DAILY_IMAGE:?Set the validated image for this case}"
   : "${UCM_MODEL:?Set the local model directory for this case}"
 fi
+if [[ $mode == dsh && ! ${UCM_DAILY_IMAGE:-} =~ ^sha256:[a-f0-9]{64}$ ]]; then
+  echo 'DSH requires the complete ID of a prepared daily image' >&2
+  exit 2
+fi
 image=$(timeout 30s docker image inspect "${UCM_DAILY_IMAGE:-quay.io/ascend/vllm-ascend:v0.23.0}" --format '{{.Id}}')
+if [[ $mode == dsh && $image != "$UCM_DAILY_IMAGE" ]]; then
+  echo 'Docker image ID changed' >&2
+  exit 2
+fi
 model=${UCM_MODEL:-/data/models/Qwen3-4B}
 test -s "$model/config.json"
 printf '%s\n' "$image" > "$session/image-id.txt"
-tools=${HARNESS_TOOLS_ROOT:-$root/.dsh-tools}
-mkdir -p "$tools"
-tools=$(cd "$tools" && pwd)
 printf 'NPU mapping: host=%s container logical=%s\n' "$UCM_TEST_NPU" "$logical_devices"
 printf '%s\n' "$UCM_TEST_NPU" > "$session/physical-npus.txt"
 args=(--rm --network host --shm-size "${UCM_SHM_SIZE:-2g}" --name "ucm-daily-$id"
   "${device_args[@]}" --device /dev/davinci_manager --device /dev/hisi_hdc
-  -v "$repo:$repo:ro" -v "$archive:$archive" -v "$tools:$tools" -v "$model:/models/daily:ro"
+  -v "$repo:$repo:ro" -v "$session:$session" -v "$archive/locks:$archive/locks" -v "$model:/models/daily:ro"
   -v /usr/local/Ascend/driver:/usr/local/Ascend/driver:ro -w "$repo"
   -e "UCM_TEST_NPU=$logical_devices" -e UCM_RESOURCE_KEY -e "UCM_PARENT_SESSION=$session" -e "UCM_DAILY_ARCHIVE=$archive"
-  -e "HARNESS_TOOLS_ROOT=$tools" -e UCM_MODEL=/models/daily)
+  -e UCM_MODEL=/models/daily)
+if [[ -n ${UCM_SESSION_INDEX:-} ]]; then
+  staged=$(realpath -e "${UCM_STAGED_CANDIDATE:?Missing host download}")
+  [[ -d $staged/dist && $staged == "$(dirname "$UCM_SESSION_INDEX")"/inputs.*/* &&
+     ${UCM_RELEASE_LOCK:-} =~ ^[0-9a-f]{64}$ ]] || { echo 'Invalid batch candidate' >&2; exit 2; }
+  args+=(-v "$staged:/opt/ucm-daily-input:ro" -e UCM_STAGED_CANDIDATE=/opt/ucm-daily-input
+    -e UCM_DAILY_FIXED_IMAGE=1)
+fi
+if [[ $mode == script ]]; then
+  tools=${HARNESS_TOOLS_ROOT:-$root/.dsh-tools}
+  mkdir -p "$tools"
+  tools=$(cd "$tools" && pwd)
+  args+=(-v "$tools:$tools" -e "HARNESS_TOOLS_ROOT=$tools")
+fi
 if [[ -n ${UCM_MOONCAKE_CONFIG:-} ]]; then
   mc_config=$(realpath -e "$UCM_MOONCAKE_CONFIG")
   test -s "$mc_config"
@@ -107,19 +126,16 @@ fi
     if [[ -r /usr/local/Ascend/nnal/atb/set_env.sh ]]; then source /usr/local/Ascend/nnal/atb/set_env.sh --cxx_abi=1; fi
     set -u
   fi
-  if [[ -n ${UCM_PREPARED_TOOLS:-} ]]; then
+  if [[ $1 == dsh ]]; then
+    source scripts/daily/fixed-tools.sh
+  elif [[ -n ${UCM_PREPARED_TOOLS:-} ]]; then
     source "$UCM_PREPARED_TOOLS/env.sh"
     test "$(node --version)" = v24.22.3
-    if [[ $1 == dsh ]]; then test "$(dsh --version)" = 0.2.2-rc.1; fi
   elif [[ -r "$HARNESS_TOOLS_ROOT/env.sh" ]]; then
     source "$HARNESS_TOOLS_ROOT/env.sh"
   fi
-  if ! command -v node >/dev/null || { [[ $1 == dsh ]] && ! command -v dsh >/dev/null; }; then
-    if [[ $1 == script ]]; then
-      bash scripts/restore-daily-tools.sh --node-only
-    else
-      bash scripts/restore-daily-tools.sh
-    fi
+  if [[ $1 == script ]] && ! command -v node >/dev/null; then
+    bash scripts/restore-daily-tools.sh --node-only
     source "$HARNESS_TOOLS_ROOT/env.sh"
   fi
   exec bash scripts/run-daily.sh "$1"

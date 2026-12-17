@@ -27,11 +27,14 @@ stop_engine() {
   read -r pid < "$pidfile"
   [[ $pid =~ ^[1-9][0-9]*$ ]] || return 2
   if kill -0 -- "-$pid" 2>/dev/null; then
-    local owned=false member
+    local owned=false member field
     while read -r member; do
-      if grep -azFxq "RUN_ID=$RUN_ID" "/proc/$member/environ" 2>/dev/null; then owned=true; break; fi
+      # /proc environ is NUL-delimited. Some minimal Docker images lack GNU grep -z.
+      while IFS= read -r -d '' field; do
+        if [[ $field == "RUN_ID=$RUN_ID" ]]; then owned=true; break 2; fi
+      done 2>/dev/null < "/proc/$member/environ" || continue
     done < <(ps -eo pid=,pgid= | awk -v group="$pid" '$2 == group {print $1}')
-    "$owned" || return 2
+    "$owned" || { echo 'Cannot verify engine process group for this run' >&2; return 2; }
     kill -TERM -- "-$pid" 2>/dev/null || true
     for ((i=0;i<15;i++)); do
       kill -0 -- "-$pid" 2>/dev/null || break

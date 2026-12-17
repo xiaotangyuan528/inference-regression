@@ -2,7 +2,7 @@
 
 每日看护由 A2 宿主机运行 Docker。默认通过模型网关启动 DSH headless，脚本模式用于独立排障。
 
-A2 宿主机入口为 `bash scripts/run-a2-docker-daily.sh [dsh|script]`。先设置已分配的 `UCM_TEST_NPU`、本机模型目录 `UCM_MODEL`。默认工作盘为 /data/zsx，基础镜像为本地 vllm-ascend:v0.23.0。工作盘挂载到同一绝对路径。多执行器使用同一报告盘及同一个代表物理设备的 UCM_RESOURCE_KEY。宿主机需具备 Docker、Python 3 和可访问的工具与构建依赖，工具缓存可预置到 HARNESS_TOOLS_ROOT。DSH 模式还需模型地址、模型名和 API Key。[正式定时器](nightly.md)调用 nightly.py，后者通过 matrix.py 为每组调用此入口。
+正式每日看护使用[同一套部署和定时入口](nightly.md)。主机按已启用组锁定源码并下载、校验候选。`nightly.py` 经 `matrix.py` 调用 `scripts/run-a2-docker-daily.sh dsh`，每组使用固定成品镜像 ID，模型和候选目录只读挂载。DSH 在容器中复核包并驱动安装、推理、写入、重启和回读。主机保存报告并汇总通知。`script` 仅用于明确指定的排障或对照。
 
 | 调整内容 | 修改位置 |
 |---|---|
@@ -18,7 +18,7 @@ A2 宿主机入口为 `bash scripts/run-a2-docker-daily.sh [dsh|script]`。先�
 
 每次启动预分配运行 ID。任务在该运行的 output 目录交接源码 SHA、Wheel 和校验文件、安装环境和引擎记录。写入和回读使用同一运行 ID。引擎跨步骤存活，清理前检查进程组的运行归属。各步记录、决策及 result.json 位于会话目录的运行 ID 子目录。daily-result.json 提供模式、异常阶段、退出码、清理结果和产物索引。脚本模式旧的两个子运行合并为一个；test-run-ids.txt 对应这一条真实运行。
 
-配置 UCM_XIAOLUBAN_TOKEN 和 UCM_XIAOLUBAN_RECEIVER 后，失败触发通知。Docker 模式由宿主机发送。notification.json 记录发送状态；业务退出码独立保留。补发命令为 `python3 scripts/daily/notify.py "$session"`。对 sending 或 unknown，先核对实际送达，再按需添加 --retry-unknown。
+配置 UCM_XIAOLUBAN_TOKEN 和 UCM_XIAOLUBAN_RECEIVER 后，按批次策略通知。Docker 模式由宿主机发送。notification.json 记录发送状态；业务退出码独立保留。补发命令为 `python3 scripts/daily/notify.py "$session"`。对 sending 或 unknown，先核对实际送达，再按需添加 --retry-unknown。
 
 资源冲突由共享目录中的锁拒绝。若控制进程被强杀，保留原记录，在原 PID 命名空间核对残留资源，使用已有 cli.mjs cleanup 接口并检查 recovery.json。宿主机失电后的外部定时巡检需由部署平台接入。
 
@@ -30,26 +30,13 @@ A2 宿主机入口为 `bash scripts/run-a2-docker-daily.sh [dsh|script]`。先�
 
 Docker 宿主机拥有最终归档和通知；容器只回传退出码、工作阶段及核心结果。DSH 每次决策得到可运行步骤、可读日志和剩余决策数。
 
-通知策略由 UCM_NOTIFY_WHEN 控制。failure 仅通知异常（默认），always 同时通知成功，off 关闭自动发送。显式补发仍按会话检查送达记录。
+通知策略由 UCM_NOTIFY_WHEN 控制。failure 仅通知异常（未指定策略时的默认值），always 同时通知成功（新部署模板），off 关闭自动发送。显式补发仍按会话检查送达记录。
 
 调度侧可用 `python3 scripts/daily/audit.py "$UCM_DAILY_ARCHIVE"` 列出未收尾的运行，其中也可能有正在执行的任务。该命令只读；释放设备前需核实原控制器及容器状态。
 
 ## TC-02 单机 A2 逐层用例
 
-在已获得 8 张空闲 NPU 的 A2 宿主机执行。从实际分配中填写物理卡号，镜像使用已准备好的 vLLM-Ascend MiniMax-M2.7 镜像，模型目录指向完整的 W8A8 QuaRot 权重。环境中先配置 DSH 的模型地址、名称和 API Key。路径和镜像对应当前宿主机。
-
-```bash
-cd /data/zsx/code/inference-regression
-export UCM_TEST_NPU=0,1,2,3,4,5,6,7
-export UCM_DAILY_CASE=TC-02
-export UCM_DAILY_SOURCE_REF=refs/heads/main
-export UCM_MODEL=/data/models/MiniMax-M2.7-w8a8-QuaRot
-: "${UCM_DAILY_IMAGE:?Set the local MiniMax image}"
-export UCM_DAILY_IMAGE
-bash scripts/run-a2-docker-daily.sh dsh
-```
-
-用例配置位于 `tasks/daily/cases/TC-02.json`。容器启动时对卡号去重校验并映射设备，执行入口核对容器内可见卡数与用例 TP。DSH 经 `run-daily.sh` 加载 `workflows/daily.json`，每个步骤仍通过 `tasks/daily/dispatch.sh` 独立执行。未指定用例时继续执行原有每日场景。
+首次部署在 `nightly.json` 设置 `"enabled_cases": ["TC-02"]`，为这组固定成品镜像，配置真实的 MiniMax-M2.7 FP8 权重目录与 8 张物理卡。`variant=fp8` 让引擎读取权重内的量化配置。容器按逻辑卡号校验 TP8，通过 `workflows/daily-wheel.json` 执行已下载的候选 Wheel。A2 验收与蓝区运行均从 `kvclient-daily.service` 进入。固定版本调试和源码构建另行使用，不能代替定时验收。
 
 归档包含 `case.json`、物理卡号、镜像 ID、Wheel 校验值、两次请求与回答、指标快照及引擎日志。通过要求两次回答分别符合参考答案，逐层写入产生新的 FAKE 文件，重启后外部命中且逐层加载完成。UCM 的阶段指标结合原生 ASU 的 FAKE 路径日志确认缓存来源，需要的指标或日志缺失时记录为未完成。
 

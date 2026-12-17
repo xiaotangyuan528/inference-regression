@@ -16,8 +16,11 @@ import delivery
 import images
 import matrix
 import promotion
+import releases
 from evidence import decision_failure, document, verify_decisions
 import preflight
+from case_config import resolve as resolve_case
+from criteria import valid_report
 
 ERRORS = (HTTPException, OverflowError, ValueError, TypeError, OSError, KeyError, IndexError, subprocess.SubprocessError)
 
@@ -84,14 +87,35 @@ def collect(session, name, rc, lock):
     verified = {}
     if rc == 0:
         kind = matrix.artifact(name)
-        manifest = (session / run / "output" / (kind + "-result.json")).read_bytes()
+        output = session / run / "output"
+        manifest = (output / (kind + "-result.json")).read_bytes()
         if (record["status"] != "passed" or record["phase"] != "passed"
                 or hashlib.sha256(manifest).hexdigest() != lock
                 or document(session / "case.json")["id"] != name):
             raise ValueError("Candidate or case does not match batch")
         verified["decisionCount"] = verify_decisions(session / run)
+        for phase in ("write", "readback"):
+            if not valid_report(document(output / phase / "test-report.json"), name, phase):
+                raise ValueError(f"Invalid {phase} assertions")
     return dict(runId=run, status=record["status"], phase=record["phase"], **verified,
                 report=str(session / "daily-result.json"))
+
+
+def verify_runtime(session, name, row):
+    """Validate recorded Docker, hardware and model choices even when the RC gate is inactive."""
+    if (session / "image-id.txt").read_text().strip() != row["image"]:
+        raise ValueError("Running image differs from deployment configuration")
+    if (session / "physical-npus.txt").read_text().strip() != row["devices"]:
+        raise ValueError("Physical devices differ from deployment configuration")
+    framework = (session / "framework-commit.txt").read_text().strip()
+    if not re.fullmatch("[0-9a-f]{40}", framework):
+        raise ValueError("Missing framework revision")
+    logical = ",".join(str(i) for i in range(len(row["devices"].split(","))))
+    expected = resolve_case(name, row["model"], logical, variant=row.get("variant", "default"))
+    expected["model_path"] = "/models/daily"
+    if document(session / "case.json") != expected:
+        raise ValueError("Running model profile differs from the selected case")
+    return framework
 
 
 def execute(name, row, cmd, env, folder, entry, check, catalog=None):
@@ -115,7 +139,11 @@ def execute(name, row, cmd, env, folder, entry, check, catalog=None):
         raise ValueError("Unexpected session path")
     entry["session"] = str(session)
     entry["phase"] = "report-validation"
-    entry.update(collect(session, name, actual, row["manifest_lock"]))
+    evidence = collect(session, name, actual, row["manifest_lock"])
+    if not actual:
+        entry["frameworkCommit"] = verify_runtime(session, name, row)
+        releases.verify_local(matrix.artifact(name), row["candidate"], session / evidence["runId"] / "output")
+    entry.update(evidence)
     if actual:
         if actual == 124:
             entry["error"] = "Workflow timeout"
@@ -158,6 +186,8 @@ def batch(config, folder, env, check=False):
               "status": "incomplete", "phase": "configuration", "started": time.time(), "cases": {}}
     target = folder / "summary.json"
     code = 2
+    enabled = ()
+    staging = None
     try:
         raw = config.read_bytes()
         result["configurationSha256"] = hashlib.sha256(raw).hexdigest()
@@ -166,15 +196,17 @@ def batch(config, folder, env, check=False):
             raise ValueError("Expected JSON configuration with a cases mapping")
         if not cfg["cases"] or set(cfg["cases"]) - set(matrix.IDS):
             raise ValueError("Unknown or empty case list")
-        result["configured"] = sorted(cfg["cases"])
+        enabled = matrix.enabled_cases(cfg)
+        result["enabledCases"] = list(enabled)
+        result["inactiveCases"] = sorted(set(matrix.IDS) - set(enabled))
+        result["configured"] = sorted(set(enabled) & cfg["cases"].keys())
         for flag in ("UCM_AUTO_BUILD", "UCM_RC_PUBLISH"):
             if env.get(flag, "0") not in ("0", "1"):
                 raise ValueError(f"Invalid {flag}")
         rows = {}
-        for name in matrix.IDS:
+        for name in enabled:
             if name not in cfg["cases"]:
-                if not check:
-                    result["cases"][name] = blocked("configuration", "Missing mandatory daily case")
+                result["cases"][name] = blocked("configuration", "Missing mandatory daily case")
                 continue
             try:
                 rows[name] = expand_case(cfg, name)
@@ -197,7 +229,8 @@ def batch(config, folder, env, check=False):
                     or endpoint.username is not None or endpoint.password is not None
                     or endpoint.query or endpoint.fragment or endpoint.path != "/v1/messages"):
                 raise ValueError("Use an HTTP(S) DSH endpoint ending in /v1/messages without credentials")
-        for key in ("UCM_DAILY_WHEEL_BASE", "UCM_DAILY_MOONCAKE_BASE", "UCM_RELEASE_LOCK"):
+        for key in ("UCM_DAILY_WHEEL_BASE", "UCM_DAILY_MOONCAKE_BASE", "UCM_RELEASE_LOCK",
+                    "UCM_STAGED_CANDIDATE"):
             env.pop(key, None)
         env["UCM_DAILY_MC_SHA"] = cfg.get("mooncake_sha", "")
         if not check and env.get("UCM_KEEP_DAYS"):
@@ -216,6 +249,19 @@ def batch(config, folder, env, check=False):
             env["UCM_DAILY_SDK_SHA"] = result["source"]
             if not check:
                 track_selection(folder, result)
+                result["phase"] = "candidate-download"
+                save(target, result)
+                staging = tempfile.TemporaryDirectory(dir=folder, prefix="inputs.")
+                for kind in sorted(kinds & result["candidates"].keys()):
+                    item = result["candidates"][kind]
+                    repo = result["repositories"][kind]
+                    try:
+                        releases.stage(kind, item, Path(staging.name) / kind,
+                                       result["source"], env["UCM_DAILY_MC_SHA"])
+                        repo["download"] = "verified"
+                    except ERRORS as exc:
+                        repo.update(status="incomplete", phase="download", error=delivery.problem(exc))
+                        del result["candidates"][kind]
         ready = {}
         catalog = images.Catalog()
         for name, row in rows.items():
@@ -233,6 +279,7 @@ def batch(config, folder, env, check=False):
                 result["cases"][name] = entry
                 continue
             row["manifest_lock"] = item["lock"]
+            row["candidate"] = item
             env["UCM_DAILY_" + kind.upper() + "_BASE"] = item["base"]
             ready[name] = row
         result["phase"] = "cases"
@@ -242,6 +289,8 @@ def batch(config, folder, env, check=False):
             entry = result["cases"][name] = dict(status="incomplete", phase="preflight")
             save(target, result)
             try:
+                if not check:
+                    child["UCM_STAGED_CANDIDATE"] = str(Path(staging.name) / matrix.artifact(name))
                 rc = execute(name, rows[name], cmd, child, folder, entry, check, catalog)
             except ERRORS as exc:
                 entry["status"] = "incomplete"
@@ -253,7 +302,7 @@ def batch(config, folder, env, check=False):
 
         child_env = {k: v for k, v in env.items() if k not in ("UCM_BUILD_TOKEN_FILE", "UCM_RC_TOKEN_FILE")}
         code = matrix.submit(ready, child_env, runner=run) if ready else 2
-        if code != 3 and (set(result["cases"]) != set(ready) or not ready):
+        if code != 3 and (set(result["cases"]) != set(enabled) or set(ready) != set(enabled)):
             code = 2
         result["status"] = {0: "ready" if check else "passed", 1: "failed",
                             2: "incomplete", 3: "workflow_error"}[code]
@@ -261,7 +310,11 @@ def batch(config, folder, env, check=False):
         if not check:
             result["phase"] = "rc-gate"
             save(target, result)
-            result["rc"] = promotion.evaluate(folder, result, env)
+            if result["inactiveCases"]:
+                result["rc"] = dict(status="not-applicable", reason="partial-scope",
+                                    required=list(promotion.REQUIRED))
+            else:
+                result["rc"] = promotion.evaluate(folder, result, env)
             if result["rc"]["status"] in {"error", "blocked"} and code == 0:
                 code, result["status"] = 2, "incomplete"
         result["phase"] = "finished"
@@ -270,10 +323,15 @@ def batch(config, folder, env, check=False):
         result["error"] = describe(exc)
         result["status"] = "incomplete"
         if not check:
-            for name in matrix.IDS:
+            for name in enabled:
                 result["cases"].setdefault(name, blocked(result["phase"], result["error"]))
         print("Batch error:", result["error"], file=sys.stderr)
     finally:
+        if staging is not None:
+            try:
+                staging.cleanup()
+            except OSError:
+                result["cleanupWarning"] = "Could not remove temporary input directory"
         result.update(exitCode=code, finished=time.time())
         save(target, result)
     return code
@@ -282,14 +340,36 @@ def batch(config, folder, env, check=False):
 def notify(folder, code, env):
     when = env.get("UCM_NOTIFY_WHEN", "failure")
     if when not in ("failure", "always") or (when == "failure" and code == 0):
-        return
+        return "disabled" if when == "off" else "not-required"
     (folder / "run-id").write_text(folder.name)
     (folder / "mode").write_text("dsh")
     (folder / "exit-code").write_text(str(code))
-    env = {k: v for k, v in env.items() if k != "UCM_DSH_API_KEY"}
+    env = {k: v for k, v in env.items() if not k.startswith("UCM_") or k.startswith("UCM_XIAOLUBAN_")}
     with (folder / "notification.log").open("w") as log:
-        subprocess.run([sys.executable, str(Path(__file__).with_name("notify.py")), str(folder)],
-                       env=env, stdout=log, stderr=subprocess.STDOUT)
+        sent = subprocess.run([sys.executable, str(Path(__file__).with_name("notify.py")), str(folder)],
+                              env=env, stdout=log, stderr=subprocess.STDOUT, timeout=35)
+    receipt = folder / "notification.json"
+    if sent.returncode == 0 and receipt.is_file() and document(receipt)["state"] == "confirmed":
+        return "confirmed"
+    return "unknown"
+
+
+def finish_delivery(folder, code, env):
+    """Preserve the case verdict. A missing required receipt fails the service separately."""
+    path = folder / "summary.json"
+    report = document(path)
+    report["notification"] = {"state": "pending", "policy": env.get("UCM_NOTIFY_WHEN", "failure")}
+    save(path, report)
+    try:
+        state = notify(folder, code, env)
+    except ERRORS:
+        state = "unknown"
+    report["notification"]["state"] = state
+    report["serviceExitCode"] = code or (2 if state == "unknown" else 0)
+    report["deliveryFinished"] = time.time()
+    save(path, report)
+    print(f"DAILY_STATUS={report['status']} NOTIFICATION={state} SERVICE_EXIT={report['serviceExitCode']}")
+    return report["serviceExitCode"]
 
 
 def main():
@@ -314,9 +394,7 @@ def main():
         folder = Path(tempfile.mkdtemp(prefix="batch.", dir=archive))
         print("BATCH_REPORT=" + str(folder / "summary.json"), flush=True)
         code = batch(args.config, folder, env, args.check)
-        if not args.check:
-            notify(folder, code, env)
-        return code
+        return code if args.check else finish_delivery(folder, code, env)
 
 
 if __name__ == "__main__":

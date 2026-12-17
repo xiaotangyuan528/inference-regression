@@ -12,7 +12,7 @@ import candidates as builder
 import matrix
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tasks/daily"))
-from download import download, fetch, validate
+from download import download, fetch, file_sha256, validate
 
 ROOT = builder.OWNER
 REPOS = {("mooncake" if k == "plugin" else k): (repo, prefix + "-")
@@ -75,6 +75,27 @@ def select(names, mc_sha):
     return result
 
 
+def verify_local(kind, item, output):
+    """Re-check the exact bytes admitted to a case, including partial daily batches."""
+    raw = (output / f"{kind}-result.json").read_bytes()
+    data = validate(raw, item["base"], kind == "mooncake", item["source_sha"], item.get("mooncake_sha"))
+    if (hashlib.sha256(raw).hexdigest() != item["lock"]
+            or any(data[k] != item[k] for k in ("version", "sha256", "filename"))
+            or (output / "ucm-commit.txt").read_text().strip() != item["source_sha"]
+            or file_sha256(output / "dist" / data["filename"]) != data["sha256"]):
+        raise ValueError("Candidate archive, version or source mismatch")
+
+
+def stage(kind, item, output, source, interface):
+    """Download once on the host before any case is assigned a container."""
+    if item["base"] != release_base(kind, item["version"]):
+        raise ValueError("Unexpected repository or candidate version")
+    output.mkdir()
+    download(item["base"], output, plugin=kind == "mooncake", lock=item["lock"],
+             expected_source=source, expected_mc=interface)
+    verify_local(kind, item, output)
+
+
 def verify_packages(selection):
     """Validate both archives in isolation, without loading ARM64 libraries."""
     import plugin
@@ -95,7 +116,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if os.environ.get("UCM_CA_BUNDLE"):
         os.environ["GIT_SSL_CAINFO"] = os.environ["SSL_CERT_FILE"] = os.environ["UCM_CA_BUNDLE"]
-    selected = select(matrix.IDS, json.loads(args.config.read_text())["mooncake_sha"])
+    cfg = json.loads(args.config.read_text())
+    selected = select(matrix.enabled_cases(cfg), cfg.get("mooncake_sha", ""))
     print(json.dumps(selected, indent=2))
     if args.verify:
         verify_packages(selected)

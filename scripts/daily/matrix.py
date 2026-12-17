@@ -15,6 +15,18 @@ PROFILES = ENTRY.parents[1] / "tasks" / "daily" / "cases"
 IDS = tuple(RULES)
 
 
+def enabled_cases(cfg):
+    """Changing scope requires an explicit nonempty list. Legacy batches still require all cases."""
+    if "enabled_cases" not in cfg:
+        return IDS
+    selected = cfg["enabled_cases"]
+    if (not isinstance(selected, list) or not selected
+            or any(not isinstance(name, str) or name not in IDS for name in selected)
+            or len(set(selected)) != len(selected)):
+        raise ValueError("enabled_cases must list distinct IDs from TC-01 through TC-05")
+    return tuple(name for name in IDS if name in selected)
+
+
 def artifact(name):
     if name not in IDS:
         raise ValueError("Unknown case ID")

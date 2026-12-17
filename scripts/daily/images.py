@@ -8,6 +8,8 @@ import sys
 
 import matrix
 
+FIXED_TOOLS = Path(__file__).with_name("fixed-tools.sh")
+
 
 def dependencies(image, case, interface):
     modules = ["torch", "torch_npu", "yaml", "venv", "pip"]
@@ -32,8 +34,10 @@ missing += [name for name in ("bash", "git", "timeout", "curl", "sha256sum", "fl
 if missing:
     sys.exit("Missing dependencies: " + ", ".join(missing))
 """
-    subprocess.run(["docker", "run", "--rm", "--network", "none", "--entrypoint", "python",
-                    image, "-c", probe, interface or "", *modules], timeout=60, check=True, stdout=sys.stderr)
+    check = FIXED_TOOLS.read_text(encoding="utf-8") + '\nexec python "$@"'
+    subprocess.run(["docker", "run", "--rm", "--network", "none", "--entrypoint", "/bin/bash",
+                    image, "-euc", check, "probe", "-c", probe, interface or "", *modules],
+                   timeout=60, check=True, stdout=sys.stderr)
 
 
 def image_spec(spec):
@@ -89,10 +93,12 @@ class Catalog:
 
     def prepare(self, image, source, case, interface):
         metadata = self.once(("image", image, source), image_metadata, image, source)
+        labels = metadata["Config"].get("Labels") or {}
+        if (not isinstance(labels, dict) or labels.get("kvclient.daily.node") != "v24.22.3"
+                or labels.get("kvclient.daily.dsh") != "0.2.2-rc.1"):
+            raise ValueError("Expected a prepared daily image. Check the pinned Node and DSH labels.")
         if case["connector"] == "mooncake":
-            labels = metadata["Config"].get("Labels") or {}
-            if (not interface or not isinstance(labels, dict)
-                    or labels.get("kvclient.mooncake.commit") != interface):
+            if not interface or labels.get("kvclient.mooncake.commit") != interface:
                 raise ValueError("Image Mooncake revision mismatch")
         else:
             interface = None
@@ -110,6 +116,8 @@ def prepare_case(cfg, name, catalog):
 
 def master_image(cfg, catalog):
     for name in ("TC-03", "TC-04"):
+        if name not in matrix.enabled_cases(cfg):
+            continue
         try:
             image = prepare_case(cfg, name, catalog)
             probe = ('import os, sys, sysconfig; sys.exit(0 if os.access('
@@ -133,7 +141,7 @@ def main():
         print(master_image(cfg, catalog))
         return 0
     result = {}
-    for name in matrix.IDS:
+    for name in matrix.enabled_cases(cfg):
         try:
             image = prepare_case(cfg, name, catalog)
             result[name] = dict(status="ready", image=image)

@@ -1,6 +1,5 @@
 """Authorize one already-tested UCM Wheel. No rebuilding, retagging or stable release."""
 from datetime import datetime
-import hashlib
 from http.client import HTTPException
 import json
 from pathlib import Path
@@ -56,19 +55,7 @@ def _verify_case(folder, name, row, wheel):
     for task in ("write", "readback"):
         if not valid_report(document(output / task / "test-report.json"), name, task):
             raise ValueError(f"Invalid {task} assertions")
-    manifest = (output / "wheel-result.json").read_bytes()
-    if hashlib.sha256(manifest).hexdigest() != wheel["lock"]:
-        raise ValueError("Run used a different candidate manifest")
-    data = releases.validate(manifest, wheel["base"], expected_source=wheel["source_sha"])
-    if (any(data[k] != wheel[k] for k in ("version", "sha256", "filename"))
-            or (output / "ucm-commit.txt").read_text().strip() != wheel["source_sha"]):
-        raise ValueError("Mismatched Wheel identity")
-    digest = hashlib.sha256()
-    with (output / "dist" / data["filename"]).open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    if digest.hexdigest() != wheel["sha256"]:
-        raise ValueError("Installed Wheel archive changed")
+    releases.verify_local("wheel", wheel, output)
     return identifier
 
 
@@ -135,6 +122,7 @@ def evaluate(folder, report, env):
     gate = dict(status="blocked", required=list(REQUIRED), friday=due, verified={})
     try:
         if (report["mode"] != "dsh" or report["phase"] != "rc-gate" or folder.name != report["batch"]
+                or report.get("inactiveCases") or set(report.get("enabledCases", matrix.IDS)) != set(matrix.IDS)
                 or set(report["cases"]) != set(matrix.IDS) or report["configured"] != sorted(matrix.IDS)):
             raise ValueError("Full DSH batch required")
         wheel = report["candidates"].get("wheel")

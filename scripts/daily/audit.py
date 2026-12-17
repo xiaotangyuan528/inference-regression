@@ -11,6 +11,9 @@ def pending(archive):
         try:
             data = json.loads((folder / "summary.json").read_text())
             if isinstance(data, dict) and data.get("batch") == folder.name and data.get("finished"):
+                notice = data.get("notification")
+                if isinstance(notice, dict) and notice.get("state") in ("pending", "unknown"):
+                    yield {"batch": folder.name, "status": "notification-" + notice["state"]}
                 continue
         except (OSError, ValueError):
             pass

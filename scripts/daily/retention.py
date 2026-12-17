@@ -19,7 +19,9 @@ def expire(root, days):
             if (data["batch"] != batch.name or data["mode"] != "dsh" or data["status"] != "passed"
                     or data["exitCode"] != 0 or not 0 < data["finished"] < cutoff):
                 continue
-            if not isinstance(data["cases"], dict):
+            notice = data.get("notification", {})
+            if (not isinstance(data["cases"], dict) or data.get("serviceExitCode", 0) != 0
+                    or not isinstance(notice, dict) or notice.get("state") in ("pending", "unknown")):
                 continue
             for key, case in data["cases"].items():
                 if not re.fullmatch("TC-[0-9]{2}", key):

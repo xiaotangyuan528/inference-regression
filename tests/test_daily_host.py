@@ -19,6 +19,8 @@ class DockerHost(unittest.TestCase):
         self.archive = self.root / "archive"
         self.index = self.archive / "batch.fixture" / "TC-02"
         self.index.parent.mkdir(parents=True)
+        self.staged = self.index.parent / "inputs.host" / "wheel"
+        (self.staged / "dist").mkdir(parents=True)
         (self.root / "config.json").write_text("{}")
         self.stub("docker", """
 if [[ $1 == image ]]; then echo "$UCM_DAILY_IMAGE"; exit 0; fi
@@ -30,6 +32,7 @@ exit 125
                         UCM_TEST_NPU="2,4", UCM_SESSION_INDEX=str(self.index), UCM_DAILY_CASE="TC-02",
                         UCM_DAILY_ARCHIVE=str(self.archive), UCM_DOCKER_WORK_ROOT=str(self.root),
                         UCM_DAILY_IMAGE="sha256:" + "a"*64, UCM_MODEL=str(self.root),
+                        UCM_STAGED_CANDIDATE=str(self.staged),
                         UCM_NOTIFY_WHEN="off", UCM_RELEASE_LOCK="1"*64,
                         UCM_DSH_API_KEY="fixture-key", UCM_XIAOLUBAN_TOKEN="fixture-token")
 
@@ -39,6 +42,8 @@ exit 125
         exe.chmod(0o700)
 
     def invoke(self, expected):
+        self.env["UCM_STAGED_CANDIDATE"] = str(self.index.parent / "inputs.host" / "wheel")
+        (Path(self.env["UCM_STAGED_CANDIDATE"]) / "dist").mkdir(parents=True, exist_ok=True)
         job = subprocess.run(["bash", str(ROOT / "scripts/run-a2-docker-daily.sh"), "dsh"],
                              capture_output=True, text=True, env=self.env, timeout=15)
         self.assertEqual(job.returncode, expected, job.stdout + job.stderr)
@@ -80,8 +85,97 @@ esac
         for item in ("/dev/davinci2", "/dev/davinci4", "UCM_TEST_NPU=0,1", "UCM_RELEASE_LOCK",
                      "UCM_DSH_API_KEY", str(self.root) + ":/models/daily:ro"):
             self.assertIn(item, args)
-        for item in ("fixture-key", "fixture-token", "UCM_XIAOLUBAN_TOKEN"):
+        self.assertIn(str(self.staged) + ":/opt/ucm-daily-input:ro", args)
+        self.assertIn("UCM_DAILY_FIXED_IMAGE=1", args)
+        self.assertIn("UCM_STAGED_CANDIDATE=/opt/ucm-daily-input", args)
+        self.assertIn("source scripts/daily/fixed-tools.sh", "\n".join(args))
+        for item in ("fixture-key", "fixture-token", "UCM_XIAOLUBAN_TOKEN", ".dsh-tools",
+                     str(self.archive) + ":" + str(self.archive)):
             self.assertNotIn(item, " ".join(args))
+        self.assertFalse((self.root / ".dsh-tools").exists())
+
+    def test_fixed_tool_probe_fails_without_baked_runtime(self):
+        # A host PATH containing Node/DSH is not a replacement for the image tools.
+        command = ["bash", "-euc", 'source "$1"; echo probe-ok', "bash",
+                   str(ROOT / "scripts/daily/fixed-tools.sh")]
+        run = subprocess.run(command, env=dict(self.env, UCM_PREPARED_TOOLS=str(self.root)),
+                             capture_output=True, timeout=5)
+        self.assertEqual(run.returncode, 2)
+        self.assertNotIn(b"probe-ok", run.stdout)
+
+    def test_build_from_local_arm64_only_accepts_matching_layers(self):
+        self.stub("docker", """
+case "$1 $2" in
+  "image tag") touch "$HOME/tagged" ;;
+  "image inspect")
+    if [[ $3 == "$ENGINE_IMAGE" && $4 == --format ]]; then
+      echo "$ENGINE_IMAGE linux/arm64"
+    elif [[ $3 == "$ENGINE_IMAGE" ]]; then
+      printf '[{"RootFS":{"Layers":["base"]}},{"RootFS":{"Layers":["%s","daily"]}}]' "$FIRST_LAYER"
+    elif [[ $3 == "$OUTPUT_IMAGE" ]]; then
+      echo "$UCM_DAILY_IMAGE"
+    else
+      test -e "$HOME/tagged" || exit 1
+      echo "$ENGINE_IMAGE"
+    fi ;;
+  "build -f") cat >/dev/null; printf '%s\\n' "$@" > "$HOME/build" ;;
+  "run --rm") exit 0 ;;
+  *) exit 78 ;;
+esac
+""")
+        cmd = ["bash", str(ROOT / "scripts/build-daily-image.sh")]
+        base = "sha256:" + "b"*64
+        env = dict(self.env, ENGINE_IMAGE=base, OUTPUT_IMAGE="fixture:daily", FIRST_LAYER="base")
+        result = subprocess.run(cmd, env=env, check=True, capture_output=True, text=True, timeout=10)
+        self.assertIn("DAILY_IMAGE=" + self.env["UCM_DAILY_IMAGE"], result.stdout)
+        self.assertIn("kvclient.daily.base=" + base, (self.root / "build").read_text())
+        env["FIRST_LAYER"] = "other"
+        bad = subprocess.run(cmd, env=env, capture_output=True, timeout=10)
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertNotIn(b"DAILY_IMAGE=", bad.stdout)
+
+    def test_tag_cannot_replace_a_pinned_daily_image(self):
+        self.env["UCM_DAILY_IMAGE"] = "example/engine:latest"
+        self.invoke(2)
+        self.assertFalse((self.root / "args").exists())
+
+    def test_host_refuses_changed_docker_id(self):
+        self.stub("docker", 'if [[ $1 == image ]]; then echo "sha256:' + "b"*64 + '"; else exit 72; fi')
+        self.invoke(2)
+
+    def test_no_script_fallback_in_batch(self):
+        run = subprocess.run(["bash", str(ROOT / "scripts/run-a2-docker-daily.sh"), "script"],
+                             env=self.env, capture_output=True, timeout=15)
+        self.assertEqual(run.returncode, 2)
+        self.assertIn(b"require DSH", run.stderr)
+        self.assertFalse((self.root / "args").exists())
+
+    def test_engine_cleanup_checks_exact_run_id_even_without_gnu_grep(self):
+        # The real entry must reject a matching substring elsewhere in /proc and never log it.
+        self.stub("grep", "exit 2\n")
+        cleanup = ["bash", str(ROOT / "examples/existing-vllm/managed-task.sh"), "cleanup"]
+        pidfile = self.root / "engine.pid"
+        env = dict(self.env, RUN_OUTPUT=str(self.root), RUN_ID="test-run", NOTE="RUN_ID=other")
+        with subprocess.Popen(["sleep", "60"], env=env, start_new_session=True) as owned:
+            try:
+                pidfile.write_text(str(owned.pid) + "\n")
+                wrong = subprocess.run(cleanup, env=dict(env, RUN_ID="other"), capture_output=True, timeout=10)
+                self.assertEqual(wrong.returncode, 2)
+                self.assertIsNone(owned.poll())
+                self.assertTrue(pidfile.is_file())
+                self.assertNotIn(b"fixture-key", wrong.stdout + wrong.stderr)
+                with subprocess.Popen(cleanup, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as task:
+                    try:
+                        self.assertEqual(owned.wait(timeout=8), -15)
+                        out, error = task.communicate(timeout=8)
+                        self.assertEqual(task.returncode, 0, out + error)
+                    finally:
+                        if task.poll() is None:
+                            task.terminate()
+                self.assertFalse(pidfile.exists())
+            finally:
+                if owned.poll() is None:
+                    owned.terminate()
 
     def test_overlap_index_and_recovery(self):
         import fcntl
