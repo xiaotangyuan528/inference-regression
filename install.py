@@ -23,11 +23,11 @@ from urllib.request import Request, urlopen
 
 TAG = "tc02-a2-20261217.6"
 # The release builder pins the standalone copy after it has the final Git bundle and tar digest.
-COMMIT = "bed332b77644f45ef4c22ad8f13b4181e0cdba06"
+COMMIT = "2c080d326fd1281f77affcc3f320ea13f463f2f5"
 ARCHIVE = "tc02-a2.tar"
 URL = f"https://github.com/xiaotangyuan528/inference-regression/releases/download/{TAG}/{ARCHIVE}"
-SIZE = 236492800
-SHA256 = "fa65cecf096cbe0cab67f0e19e7114dab4b592833a156207594d5ba112990f87"
+SIZE = 236513280
+SHA256 = "ec5842aed21a2a69d8c3b9bf92e6f01db55c97ad5c2ccfc8771394b00b3bd9cd"
 PARSER_SHA256 = "a39839e08cdc76f859303c6eed20e83b44c83cf5b81e7b6cef71d91abf31a416"
 CHUNK = 4 * 1024 * 1024
 ROOT = Path("/opt/inference-regression")
