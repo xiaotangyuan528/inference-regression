@@ -11,7 +11,7 @@ root=/opt/inference-regression
 python=/usr/bin/python3
 [[ $(uname -s) == Linux && $(uname -m) == aarch64 && $EUID == 0 && $(pwd -P) == "$root" ]] ||
   { echo "需要在 A2 宿主机以 root 从 $root 运行" >&2; exit 2; }
-"$python" -c 'import sys; sys.exit(0 if sys.version_info >= (3,10) else "需要 /usr/bin/python3 3.10 或更新版本")'
+"$python" -c 'import sys; sys.exit(0 if sys.version_info >= (3,9) else "需要 /usr/bin/python3 3.9 或更新版本")'
 if [[ $action == prepare ]]; then
   if [[ ! -e $config && ! -L $config ]]; then
     : "${UCM_MODEL:?Set UCM_MODEL to the enabled model directory}"

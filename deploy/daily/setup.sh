@@ -3,7 +3,7 @@ set -euo pipefail
 umask 077
 cd "$(dirname "$0")/../.."
 [[ $(pwd -P) == /opt/inference-regression ]] || { echo 'Deploy checkout at /opt/inference-regression'; exit 2; }
-python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 2)'
+/usr/bin/python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else "需要 /usr/bin/python3 3.9 或更新版本")'
 dir=/etc/ucm-daily
 install -d -m 700 "$dir"
 seed() {
@@ -12,7 +12,7 @@ seed() {
 if [[ -n ${UCM_DAILY_IMAGE:-} || -n ${UCM_MODEL:-} ]]; then
   : "${UCM_DAILY_IMAGE:?Supply the full ID of the prepared daily image}"
   : "${UCM_MODEL:?Supply the absolute path to the enabled model directory}"
-  python3 scripts/daily/tc02_site.py init "$dir/nightly.json" "$UCM_DAILY_IMAGE" "$UCM_MODEL"
+  /usr/bin/python3 scripts/daily/tc02_site.py init "$dir/nightly.json" "$UCM_DAILY_IMAGE" "$UCM_MODEL"
 else
   seed examples/nightly.json nightly.json
 fi

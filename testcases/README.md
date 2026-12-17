@@ -12,7 +12,7 @@
 
 ## 先看计划，再跑服务
 
-从仓库根目录执行。离线部署包自带 YAML 解析器。源码开发环境需要 Python 3.10+ 和 [PyYAML](../requirements-daily.txt)。
+从仓库根目录执行。离线部署包自带 YAML 解析器。源码开发环境需要 Python 3.9+ 和 [PyYAML](../requirements-daily.txt)。
 
 ```bash
 python3 scripts/daily/nightly.py --plan

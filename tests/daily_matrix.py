@@ -77,7 +77,9 @@ class Matrix(unittest.TestCase):
                 "UCM_DAILY_SDK_SHA": "a" * 40, "UCM_DAILY_MC_SHA": "b" * 40,
             }), 2)
             self.assertEqual(run.call_count, 5)
-            for call, name in zip(run.call_args_list, matrix.catalog({}), strict=True):
+            catalog = matrix.catalog({})
+            self.assertEqual(run.call_count, len(catalog))
+            for call, name in zip(run.call_args_list, catalog):
                 self.assertEqual(call.args[0][-1], "dsh")
                 self.assertEqual(call.kwargs["env"]["UCM_DAILY_CASE"], name)
                 self.assertEqual("UCM_DAILY_WHEEL_BASE" in call.kwargs["env"], name not in {"TC-03", "TC-04"})

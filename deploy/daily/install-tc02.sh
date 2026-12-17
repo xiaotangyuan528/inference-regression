@@ -14,7 +14,7 @@ sha256sum -c SHA256SUMS
 for command in git docker systemd-run systemctl npu-smi journalctl; do
   command -v "$command" >/dev/null || { echo "找不到 $command" >&2; exit 2; }
 done
-/usr/bin/python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3,10) else "需要 /usr/bin/python3 3.10 或更新版本")'
+/usr/bin/python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3,9) else "需要 /usr/bin/python3 3.9 或更新版本")'
 test -d /run/systemd/system || { echo '需要宿主机 systemd' >&2; exit 2; }
 expected=$(cat framework-commit.txt)
 [[ $expected =~ ^[0-9a-f]{40}$ && ! -L $root && ! -L $site ]] || exit 2

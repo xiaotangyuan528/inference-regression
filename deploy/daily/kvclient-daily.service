@@ -1,5 +1,5 @@
 [Unit]
-Description=KV Client daily Docker DSH regression
+Description=KV Client daily Docker regression
 Wants=network-online.target
 After=network-online.target docker.service
 Requires=docker.service

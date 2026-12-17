@@ -915,6 +915,18 @@ class Nightly(unittest.TestCase):
         with self.assertRaises(ValueError):
             nightly.collect(path, "TC-01", 0, self.wheel["lock"])
 
+    def test_manifest_must_include_exactly_the_workflow_steps(self):
+        folder = self.root / "run"
+        folder.mkdir()
+        self.decisions(folder)
+        manifest = json.loads((folder / "manifest.json").read_text())
+        original = manifest["workflow"]
+        for invalid in (original[:-1], original + [original[-1]], original[::-1]):
+            with self.subTest(length=len(invalid)):
+                nightly.save(folder / "manifest.json", dict(manifest, workflow=invalid))
+                with self.assertRaisesRegex(ValueError, "Unexpected (candidate )?workflow"):
+                    nightly.verify_decisions(folder)
+
     def test_decision_history_required(self):
         folder = self.root / "run"
         folder.mkdir()

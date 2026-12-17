@@ -17,13 +17,13 @@
 
 [仓库与候选来源](../config/sources.json) 统一管理上游、Fork、出包分支、工作流和标签。调整触发时刻使用 `systemctl edit kvclient-daily.timer`，在 `[Timer]` 下先写空的 `OnCalendar=` 清除原时刻，再设置新的 `OnCalendar=`。重载并重启计时器后核对触发时间。
 
-Linux ARM64 宿主机需要 Python 3.10+、Git、Docker、systemd、Ascend 驱动和 npu-smi。使用独立 Git 克隆，部署到 `/opt/inference-regression`。宿主机访问 GitHub、镜像仓库和小鲁班，仅 dsh 模式下容器需访问 DSH 模型服务。正式运行不依赖宿主机的 Node、DSH 或 Python 包缓存。凭据放在受控的宿主机配置中。
+Linux ARM64 宿主机需要 Python 3.9+、Git、Docker、systemd、Ascend 驱动和 npu-smi。使用独立 Git 克隆，部署到 `/opt/inference-regression`。宿主机访问 GitHub、镜像仓库和小鲁班，仅 dsh 模式下容器需访问 DSH 模型服务。正式运行不依赖宿主机的 Node、DSH 或 Python 包缓存。凭据放在受控的宿主机配置中。
 
 ### A2 验收操作
 
-**首次部署优先使用 [install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261217.4/install.py)。** 在 A2 宿主机以 root 运行 `python3 install.py`，按提示提供本地镜像和站点信息。默认在 `/data/models` 下核对 MiniMax-M2.7，改地址见[主机检查与修改位置](tc02-download.md#主机检查与修改位置)。仅转移文件可先在下载机执行 `python3 install.py --download-only`。详见[首次部署](tc02-download.md#1-首次部署)。安装成功后直接进入下方异常演练和定时运行，无需再解包或运行其他安装器。
+**首次部署优先使用 [install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261217.5/install.py)。** 在 A2 宿主机以 root 运行 `python3 install.py`，按提示提供本地镜像和站点信息。默认在 `/data/models` 下核对 MiniMax-M2.7，改地址见[主机检查与修改位置](tc02-download.md#主机检查与修改位置)。仅转移文件可先在下载机执行 `python3 install.py --download-only`。详见[首次部署](tc02-download.md#1-首次部署)。安装成功后直接进入下方异常演练和定时运行，无需再解包或运行其他安装器。
 
-如需手动部署，从 [TC-02 下载页](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261217.4) 获取安装包和校验文件，或使用[一行下载命令](tc02-download.md)。绿区只使用 HTTPS 读取官方 develop 提交、候选标签及 Release 文件。Git 只在本地读取包内的 Git bundle。保持 `UCM_AUTO_BUILD=0` 和 `UCM_RC_PUBLISH=0`，不要在绿区配置 GitHub 写入凭据。
+如需手动部署，从 [TC-02 下载页](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261217.5) 获取安装包和校验文件，或使用[一行下载命令](tc02-download.md)。绿区只使用 HTTPS 读取官方 develop 提交、候选标签及 Release 文件。Git 只在本地读取包内的 Git bundle。保持 `UCM_AUTO_BUILD=0` 和 `UCM_RC_PUBLISH=0`，不要在绿区配置 GitHub 写入凭据。
 
 在 A2 宿主机上准备一份经过核对的推理基础镜像、MiniMax-M2.7 FP8 权重、8 张已分配的空闲 910B3 。只有 dsh 模式需要可用的模型网关。只在首次部署时配置这些信息。宿主机需要能校验 GitHub HTTPS 证书并访问小鲁班。
 
@@ -228,7 +228,7 @@ systemctl list-timers kvclient-daily.timer
 
 ## 5. 无卡复测
 
-Linux 下用 Python 3.10+ 和 Node 22+ 运行基础测试。离线安装包已提供 PyYAML 6.0.3。源码开发环境先执行 `python3 -m pip install -r requirements-daily.txt`。可选项 `--docker` 需要可用 Docker 及已准备的本地 CPU 测试镜像，镜像包含 /bin/sh、awk、sleep 和 python3，默认名为 ucm-cpu-validation:v2，可通过 REGRESSION_IMAGE 指定。可选项 `--dsh` 需要 PATH 中的 dsh 0.2.2-rc.1。一次运行可同时选择两项。
+Linux 下用 Python 3.9+ 和 Node 22+ 运行基础测试。离线安装包已提供 PyYAML 6.0.3。源码开发环境先执行 `python3 -m pip install -r requirements-daily.txt`。可选项 `--docker` 需要可用 Docker 及已准备的本地 CPU 测试镜像，镜像包含 /bin/sh、awk、sleep 和 python3，默认名为 ucm-cpu-validation:v2，可通过 REGRESSION_IMAGE 指定。可选项 `--dsh` 需要 PATH 中的 dsh 0.2.2-rc.1。一次运行可同时选择两项。
 
 ```bash
 bash scripts/check-daily-offline.sh --docker --dsh

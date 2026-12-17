@@ -55,7 +55,8 @@ def fetch(url, *, target=None, options=None, plugin=False, limit=65536):
                     raise IncompleteRead(b"", int(length) - size)
                 return value
         except (OSError, IncompleteRead) as exc:
-            if isinstance(exc, HTTPError):
+            # Python 3.9 HTTPError has no closeable wrapper when the response body is absent.
+            if isinstance(exc, HTTPError) and exc.fp is not None:
                 exc.close()
             if attempt == 3 or not transient(exc):
                 raise

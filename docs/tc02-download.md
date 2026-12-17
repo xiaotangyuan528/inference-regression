@@ -1,12 +1,14 @@
 # TC-02 在 A2 上的下载和验收
 
-[打开本版下载页](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261217.4) · [框架代码](https://github.com/xiaotangyuan528/inference-regression/tree/tc02-a2-20261217.4) · [候选 Wheel 列表](https://github.com/xiaotangyuan528/unified-cache-management/releases)
+[打开本版下载页](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261217.5) · [框架代码](https://github.com/xiaotangyuan528/inference-regression/tree/tc02-a2-20261217.5) · [候选 Wheel 列表](https://github.com/xiaotangyuan528/unified-cache-management/releases)
 
 **这次只验收 TC-02。** 在 A2 上用固定 Docker 镜像和脚本编排，验证 MiniMax-M2.7 FP8 通过 vLLM-Ascend、UCM Connector、KV Client 逐层写入 FAKE，重启引擎后回读。其他四组保持关闭。
 
 ## 1. 首次部署
 
-**在 A2 上只需一个入口。** [下载 install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261217.4/install.py) 到空目录，以 root 进入该目录执行。
+**宿主机支持 Python 3.9.9。** 服务使用 `/usr/bin/python3`。推理容器使用 CPython 3.12 安装 `cp312` 候选包，宿主机无需安装该 Wheel。已有 3.9.9 的机器请使用本页的 .5 安装器及同版部署包，.4 及更早安装器要求 Python 3.10 或以上。
+
+**在 A2 上只需一个入口。** [下载 install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261217.5/install.py) 到空目录，以 root 进入该目录执行。
 
 ```bash
 python3 install.py --mode script
@@ -20,7 +22,7 @@ bash /opt/inference-regression/deploy/daily/tc02.sh manual
 
 已安装本版后，只需修改 `/etc/ucm-daily/nightly.json` 顶层的 `"mode": "script"` 或 `"mode": "dsh"`。保留同文件的镜像、模型等字段。再执行 `bash /opt/inference-regression/deploy/daily/tc02.sh check`。下一个批次自动读取新配置，不重建镜像，不切换正在运行的任务。旧版需要先升级代码。已部署的配置未填写 mode 时兼容原来的 dsh 行为。切换到 dsh 前按下表补齐网关参数。
 
-脚本只用 Python 标准库。首次调用自动下载并校验固定版本 `tc02-a2-20261217.4`，从包内 Git bundle 还原框架到 `/opt/inference-regression`，沿用原有安装器制作固定 Docker 镜像、填写站点配置、安装服务单元并预检。部署前请备好第 2 节的本机资源。小鲁班 Token 在终端隐藏输入，只有选择 DSH 才需要模型网关 Key，勿写入命令或仓库。
+脚本只用 Python 标准库。首次调用自动下载并校验固定版本 `tc02-a2-20261217.5`，从包内 Git bundle 还原框架到 `/opt/inference-regression`，沿用原有安装器制作固定 Docker 镜像、填写站点配置、安装服务单元并预检。部署前请备好第 2 节的本机资源。小鲁班 Token 在终端隐藏输入，只有选择 DSH 才需要模型网关 Key，勿写入命令或仓库。
 
 | 使用场景 | 操作 |
 |---|---|
@@ -65,7 +67,7 @@ bash /opt/inference-regression/deploy/daily/tc02.sh manual
 
 ### 备用下载方式
 
-**方法一，浏览器下载。** 下载 [tc02-a2.tar](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261217.4/tc02-a2.tar) 和 [tc02-a2.tar.sha256](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261217.4/tc02-a2.tar.sha256)，将两个文件放到 A2 的同一个空目录。在该目录以 root 执行下面一行。GitHub 自动生成的 Source code 压缩包缺少离线工具。
+**方法一，浏览器下载。** 下载 [tc02-a2.tar](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261217.5/tc02-a2.tar) 和 [tc02-a2.tar.sha256](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261217.5/tc02-a2.tar.sha256)，将两个文件放到 A2 的同一个空目录。在该目录以 root 执行下面一行。GitHub 自动生成的 Source code 压缩包缺少离线工具。
 
 ```bash
 sha256sum -c tc02-a2.tar.sha256 && tar -xf tc02-a2.tar && bash tc02-a2/install-tc02.sh
@@ -74,7 +76,7 @@ sha256sum -c tc02-a2.tar.sha256 && tar -xf tc02-a2.tar && bash tc02-a2/install-t
 **方法二，A2 能直接下载时。** 在空目录执行下面一行。脚本会新建独立目录，下载并校验上述两个文件，然后调用同一个安装入口。只想取文件时，在末尾加 ` --download-only`。
 
 ```bash
-curl -q -fLsS --proto '=https' --proto-redir '=https' -o download-tc02.sh https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261217.4/download-tc02.sh && bash download-tc02.sh
+curl -q -fLsS --proto '=https' --proto-redir '=https' -o download-tc02.sh https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261217.5/download-tc02.sh && bash download-tc02.sh
 ```
 
 首次下载若遇到证书错误，使用站点提供的可信 CA。curl 可通过 `CURL_CA_BUNDLE` 指定文件，下载脚本也支持 `UCM_CA_BUNDLE`。部署时按提示输入 CA 绝对路径，定时服务会按该配置访问 GitHub。
@@ -83,7 +85,7 @@ curl -q -fLsS --proto '=https' --proto-redir '=https' -o download-tc02.sh https:
 
 | 准备项 | 在哪里准备 |
 |---|---|
-| 主机环境 | Linux ARM64、systemd、Docker、Git、/usr/bin/python3 3.10+、npu-smi、已分配的 8 张 910B3。Git 只从包内的 framework.bundle 创建本地副本。 |
+| 主机环境 | Linux ARM64、systemd、Docker、Git、/usr/bin/python3 3.9+、npu-smi、已分配的 8 张 910B3。Git 只从包内的 framework.bundle 创建本地副本。 |
 | 镜像与模型 | 使用已经在这台机器跑通过 FP8 推理的 vLLM-Ascend 基础镜像和 MiniMax-M2.7 FP8 权重目录。两者均留在服务器上。 |
 | 运行依赖 | 包中已带宿主机 PyYAML 6.0.3、ARM64 Node.js 24.22.3、DSH 0.2.2-rc.1 和 wrapt 1.17.2。安装器从本地基础镜像制作固定镜像，记录完整镜像 ID。 |
 | 服务与通知 | 仅在服务器填写小鲁班接收人和 Token。选择 DSH 还须填写 `/v1/messages` 地址、模型名和 Key。配置保存在 `/etc/ucm-daily/daily.env`，权限 0600。 |
@@ -93,14 +95,14 @@ curl -q -fLsS --proto '=https' --proto-redir '=https' -o download-tc02.sh https:
 
 **只有下载权限就够用。** 每批从官方 develop 获取一次源码提交，在 UCM Fork 选择对应候选并核对下载摘要。绿区默认关闭出包和发布权限。若出现 `release-build-required`，请在蓝区生成匹配的新候选，再执行 `bash /opt/inference-regression/deploy/daily/tc02.sh check`。框架无需为新 Wheel 重装。若服务器仅能接收人工搬运的文件，安装包仍可用，但定时服务必须能在线选包才能完成验收。
 
-本版由[套件清单](https://github.com/xiaotangyuan528/inference-regression/blob/tc02-a2-20261217.4/testcases/kvclient/suite.yaml)选择用例。首次安装只启用 TC-02。预览站点执行计划时使用下面的命令，确认 `enabledCases` 只有 TC-02，`errors` 为空。
+本版由[套件清单](https://github.com/xiaotangyuan528/inference-regression/blob/tc02-a2-20261217.5/testcases/kvclient/suite.yaml)选择用例。首次安装只启用 TC-02。预览站点执行计划时使用下面的命令，确认 `enabledCases` 只有 TC-02，`errors` 为空。
 
 ```bash
 cd /opt/inference-regression
 python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 ```
 
-如已有旧版代码和站点配置，先在停机窗口保留旧目录与站点备份，核对新目录和配置后再切换。旧版 `cases` 仍按原清单执行，切换方式见[启用范围和异常处理](https://github.com/xiaotangyuan528/inference-regression/blob/tc02-a2-20261217.4/docs/nightly.md#启用范围和异常处理)。
+如已有旧版代码和站点配置，先在停机窗口保留旧目录与站点备份，核对新目录和配置后再切换。旧版 `cases` 仍按原清单执行，切换方式见[启用范围和异常处理](https://github.com/xiaotangyuan528/inference-regression/blob/tc02-a2-20261217.5/docs/nightly.md#启用范围和异常处理)。
 
 ## 3. 启动定时验收
 
@@ -128,4 +130,4 @@ bash /opt/inference-regression/deploy/daily/tc02.sh report
 bash /opt/inference-regression/deploy/daily/tc02.sh report --received batch.异常批次 batch.成功批次
 ```
 
-以 `tc02-acceptance.json` 为准。部署成功、预检通过和单次推理成功均不能单独证明整条流水线已通过。更多细节见[正式部署说明](https://github.com/xiaotangyuan528/inference-regression/blob/tc02-a2-20261217.4/docs/nightly.md)。
+以 `tc02-acceptance.json` 为准。部署成功、预检通过和单次推理成功均不能单独证明整条流水线已通过。更多细节见[正式部署说明](https://github.com/xiaotangyuan528/inference-regression/blob/tc02-a2-20261217.5/docs/nightly.md)。

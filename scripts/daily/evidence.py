@@ -44,7 +44,7 @@ def verify_decisions(run, workflow=None, *, mode="dsh"):
         raise ValueError(f"Inconsistent {mode} result")
     if not isinstance(manifest["workflow"], list) or len(manifest["workflow"]) != len(steps):
         raise ValueError("Unexpected workflow length")
-    for spec, entry in zip(expected, manifest["workflow"], strict=True):
+    for spec, entry in zip(expected, manifest["workflow"]):
         if not isinstance(entry, dict) or any(entry.get(k) != v for k, v in spec.items()):
             raise ValueError("Unexpected candidate workflow")
         step = spec["id"]

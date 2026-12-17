@@ -21,7 +21,7 @@ import time
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
-TAG = "tc02-a2-20261217.4"
+TAG = "tc02-a2-20261217.5"
 # The release builder pins the standalone copy after it has the final Git bundle and tar digest.
 COMMIT = "67b63830decbda20af37f84686a5e0ba0bf6fae1"
 ARCHIVE = "tc02-a2.tar"
@@ -135,7 +135,7 @@ def obtain(cache, source, ca):
 
 
 def unpack(archive):
-    """Extract only regular members of this pinned kit, including on Python 3.10."""
+    """Extract only regular members of this pinned kit, including on Python 3.9."""
     root = archive.parent / "tc02-a2"
     root.mkdir(mode=0o700)
     (root / "tools").mkdir(mode=0o700)
@@ -178,7 +178,7 @@ def check_host(*, check_only=False):
     if not Path("/run/systemd/system").is_dir():
         raise ValueError("当前环境没有运行 systemd，请在宿主机执行")
     subprocess.run(["/usr/bin/python3", "-I", "-c",
-                    "import sys; sys.exit(0 if sys.version_info >= (3,10) else '需要 Python 3.10+')"],
+                    "import sys; sys.exit(0 if sys.version_info >= (3,9) else '需要 Python 3.9+')"],
                    check=True)
     subprocess.run(["docker", "info"], stdout=subprocess.DEVNULL, check=True, timeout=30)
     for path in (ROOT, SITE, SITE / "daily.env", SITE / "nightly.json", ROOT / ".daily-deps"):

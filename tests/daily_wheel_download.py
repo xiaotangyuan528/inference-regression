@@ -73,6 +73,15 @@ class DownloadTests(unittest.TestCase):
         self.assertEqual(wait.call_count, 2)
         self.assertEqual(get.call_count, 3)
 
+    def test_close_http_error_body_without_changing_original_error(self):
+        body = io.BytesIO(b"missing")
+        error = HTTPError(self.base, 404, "missing", {}, body)
+        with tempfile.TemporaryDirectory() as root, patch("download.urlopen", side_effect=error):
+            with self.assertRaises(HTTPError) as raised:
+                download(self.base, Path(root))
+        self.assertIs(raised.exception, error)
+        self.assertTrue(body.closed)
+
     def test_http_service_error_retries(self):
         wheel, metadata = self.artifact()
         replies = [HTTPError(self.base, 503, "temporary", {"Retry-After": "3"}, None),
