@@ -8,6 +8,14 @@
 | **进展** | 两个 Fork 已独立出包并验证下载。已实现按同一源码提交自动选包和触发构建、逐组隔离异常、校验镜像、汇总五组结果和判定周级 RC。新流程通过离线联调，两项 GitHub 写入默认关闭。 |
 | **下一步计划** | 在目标机配置镜像、权重和 DSH，先联调双仓自动出包与 TC-02，再跑齐五组。核对周五 RC 判定和发布权限后启用写入，验收定时运行和失败恢复。 |
 
+### A2 单机 GLM 验证（2026-12-17）
+
+- **同事已有的实测**。GLM-5.2 W4A8C8 在 8 张 910B3 上用 TP8 和专家并行跑通推理。vLLM-Ascend v0.30.0 经 Mooncake、KV Client 逐层写入文件型 FAKE，清空本地前缀缓存后读回。实测每卡权重约 46.89 GiB、KV Cache 约 7.85 GiB。原记录使用配套运行包，服务进程未重启。
+- **本次实现**。[A2 单机预检](a2-model-probe.md)支持模型独立启动，提供同一版本的配套运行包时还可验证清缓存回读。两次请求分别检查答案，关联本轮写入对象的 Linux 读取事件和当前请求的日志。预检使用独立 Docker 诊断入口，结果不写入每日门禁。
+- **当前边界**。TC-03 规划的 GLM-5.3-Flash 逐层模式与[该版本 KV Client 模型规格](https://github.com/ModelEngine-Group/unified-cache-management/blob/5e724b99cc4bdfeafbc208b05eea5b5c44465150/kv_semantics/docs/zh/guide/kv-client-user-guide.md#L339-L358)有冲突。同事的 Flash W4A8 单机 TP4 记录使用 bulk。评审前保留五组原始判据，建议对 Flash 验证 bulk，单独用 GLM-5.2 覆盖逐层。当前候选插件和引擎重启回读待目标机验证。
+- **本地验证**。Linux x86_64 上通过 110 项 Python、17 项 Node、16 项 Docker 测试。另在隔离 Docker 中用模拟推理、模拟运行包验证两个入口的启动、请求、文件读取和容器清理。DSH 真实客户端连接模拟网关的主机回环 ID 为 `fe9ffae3-9136-4879-8b85-6fd33520992d`，容器回环 ID 为 `47991d07-a0ba-4285-a521-cc5736e89481`。本地索引在 `runs/a2-probe-check/`。上述结果没有使用 A2 卡。
+- **正式调用链**。`kvclient-daily.service` → `nightly.py` → `matrix.py` → `run-a2-docker-daily.sh dsh` → `run-daily.sh` → `run-dsh.mjs` → `cli.mjs run dsh`，候选包任务由 `workflows/daily-wheel.json` 定义。正式环境仍需使用当轮候选包和真实模型服务验收。
+
 ### 自动出包与发布门禁（2026-12-15）
 
 - [每日入口](../scripts/daily/nightly.py) 每批锁定一次官方 develop 的提交。[双仓协调](../scripts/daily/delivery.py) 对比两个 Fork 的最新清单。匹配就复用，缺包时可分别触发新版本并限时等待。单仓失败只阻断依赖该仓的组，不用旧包代替。缺少共同源码或 DSH 配置会阻断整批。

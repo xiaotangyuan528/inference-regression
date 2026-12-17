@@ -31,6 +31,8 @@
 
 ### TC-03 独立判据
 
+> 2026-12-17 复核发现，当前 KV Client 的模型规格将 GLM-5.3-Flash 限定为 vLLM bulk 模式。下列逐层条件是原评审目标，尚无通过记录。[GLM-5.2 单机复现](a2-model-probe.md)仅用于验证逐层链路可行性，不能替代 TC-03。
+
 - 使用目标 GLM-5.3-Flash 权重和镜像，按匹配版本部署 vLLM-Ascend 的 Mooncake Store。若基于指南的 v0.30.0 `AscendStoreConnector`，核对独立 Transfer Engine 分支已启用，记录缓冲区通过 Mooncake 注册的证据。检查 GLM-5.3-Flash 的镜像和 UCM 组合限制。 [缓冲区注册要求](https://github.com/ModelEngine-Group/unified-cache-management/blob/develop/kv_semantics/docs/zh/guide/mooncake-deployment.md#52-vllm-ascend-v0300-显存缓冲区注册要求) · [GLM-5.3-Flash 部署指南](https://docs.vllm.ai/projects/ascend/en/v0.32.0rc/tutorials/models/GLM5.3-Flash.html) · [UCM 发布说明](https://github.com/ModelEngine-Group/unified-cache-management/releases)
 - 本轮请求须有逐层写入和重启后逐层读取完成的证据，且相应 FAKE 文件在写入阶段新增。仅有 Mooncake Put 成功或总命中数增加时，关键证据不足。
 
