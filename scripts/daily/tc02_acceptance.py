@@ -153,6 +153,8 @@ def check(root, config, received=(), batch=None):
     mode = plans.execution_mode(cfg)
     result["mode"] = mode
     selected = nightly.matrix.enabled_cases(cfg)
+    if report.get("exclusive", True) is not True or not cfg["defaults"].get("exclusive", True):
+        return dict(result, reason="shared-npu")
     if not matching_scope(report, plans.configuration_digest(cfg, raw), mode, selected):
         return dict(result, reason="missing-or-conflicting-daily-scope")
     if len(selected) == 1:

@@ -90,6 +90,9 @@ if [[ $fixed == 0 ]]; then
   tools=$(cd "$tools" && pwd)
   args+=(-v "$tools:$tools" -e "HARNESS_TOOLS_ROOT=$tools")
 fi
+if [[ -n ${UCM_DAILY_NPU_POLICY:-} && -z ${UCM_CASE_PLAN:-} ]]; then
+  args+=(-e UCM_DAILY_NPU_POLICY)
+fi
 if [[ -n ${UCM_MOONCAKE_CONFIG:-} ]]; then
   mc_config=$(realpath -e "$UCM_MOONCAKE_CONFIG")
   test -s "$mc_config"

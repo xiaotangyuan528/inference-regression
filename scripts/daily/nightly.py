@@ -27,6 +27,7 @@ import host_paths
 from case_config import resolve as resolve_case
 from criteria import phases, required_checks
 import plans
+import npu_policy
 
 DRILL_REASON = "Daily preflight failure drill"
 ERRORS = (HTTPException, OverflowError, ValueError, TypeError, OSError, KeyError, IndexError, subprocess.SubprocessError)
@@ -61,7 +62,7 @@ def expand_case(cfg, name, *, diagnose=False):
         raise ValueError("Expected a case mapping")
     row = {**cfg["defaults"], **spec, "mode": plans.execution_mode(cfg)}
     if cfg.get("version") != 2:
-        row["profile"] = plans.definition(name)
+        row["profile"] = npu_policy.bind(plans.definition(name), row)
     alias = row["image_alias"] = row["image"]
     row["legacy"] = cfg.get("version") != 2
     try:
@@ -139,6 +140,14 @@ def verify_runtime(session, name, row):
     expected["model_path"] = "/models/daily"
     if document(session / "case.json") != expected:
         raise ValueError("Running model profile differs from the selected case")
+    memory = npu_policy.arguments(expected)
+    if memory:
+        run = (session / "run-id").read_text().strip()
+        for phase in ("write-engine", "readback-engine"):
+            args = json.loads((session / run / "output" / (phase + "-argv.json")).read_text())
+            if (not isinstance(args, list) or args.count(memory[0]) != 1
+                    or args[args.index(memory[0]):args.index(memory[0]) + 2] != memory):
+                raise ValueError(f"{phase} 显存参数与站点配置不符")
     return framework
 
 
@@ -276,7 +285,7 @@ def print_issues(report):
             print(f"  - {name} {entry['error']}", file=sys.stderr)
 
 
-def batch(config, folder, env, check=False, *, probe_connections=False):
+def batch(config, folder, env, check=False, *, probe_connections=False, shared=False, replay_wheel=None):
     env = dict(env)
     result = {"batch": folder.name, "mode": "check" if check else "unknown",
               "status": "incomplete", "phase": "configuration", "started": time.time(), "cases": {}}
@@ -288,13 +297,22 @@ def batch(config, folder, env, check=False, *, probe_connections=False):
     staging = None
     try:
         raw = config.read_bytes()
-        cfg = plans.load(config, raw)
+        cfg = plans.load(config, raw, shared=shared)
         mode = plans.execution_mode(cfg)
         if check:
             result["executionMode"] = mode
         else:
             result["mode"] = mode
         print(f"DAILY_MODE={mode}", flush=True)
+        result["exclusive"] = cfg["defaults"].get("exclusive", True)
+        if not result["exclusive"]:
+            print("NPU_POLICY=shared 共享联调，不用于正式验收和 RC 放行。", flush=True)
+        if replay_wheel is not None:
+            if not shared or env.get("UCM_AUTO_BUILD", "0") != "0" or env.get("UCM_RC_PUBLISH", "0") != "0":
+                raise ValueError("指定版本复跑仅允许 --shared 只读联调")
+            if matrix.kinds(cfg) != {"wheel"}:
+                raise ValueError("指定 Wheel 复跑要求已启用的用例均使用 Wheel")
+            result["replayWheel"] = replay_wheel
         policy = plans.rules()
         result["configurationSha256"] = plans.configuration_digest(cfg, raw, policy)
         enabled = matrix.enabled_cases(cfg)
@@ -365,15 +383,19 @@ def batch(config, folder, env, check=False, *, probe_connections=False):
         kinds = {result["artifacts"][name] for name in available}
         if kinds:
             transport = {"get": public_downloads.public_get} if pins else {}
-            result.update(delivery.resolve(
-                kinds, env["UCM_DAILY_MC_SHA"], auto=auto, archive=folder.parent,
-                credential=env.get("UCM_BUILD_TOKEN_FILE") if auto else None,
-                seconds=cfg.get("build_wait_seconds", 3000), interval=cfg.get("build_poll_seconds", 30),
-                **transport))
+            if replay_wheel is not None:
+                result.update(delivery.replay_wheel(replay_wheel, **transport))
+            else:
+                result.update(delivery.resolve(
+                    kinds, env["UCM_DAILY_MC_SHA"], auto=auto, archive=folder.parent,
+                    credential=env.get("UCM_BUILD_TOKEN_FILE") if auto else None,
+                    seconds=cfg.get("build_wait_seconds", 3000), interval=cfg.get("build_poll_seconds", 30),
+                    **transport))
             public_downloads.filter_selection(result, pins)
             env["UCM_DAILY_SDK_SHA"] = result["source"]
             if not check:
-                track_selection(folder, result)
+                if replay_wheel is None:
+                    track_selection(folder, result)
                 result["phase"] = "candidate-download"
                 save(target, result)
                 staging = tempfile.TemporaryDirectory(dir=folder, prefix="inputs.")
@@ -419,8 +441,12 @@ def batch(config, folder, env, check=False, *, probe_connections=False):
                 if isinstance(exc, host_paths.Problems):
                     entry["issues"] = exc.issues
                 rc = 2
-            if not check and "invocationId" in result["host"] and entry.get("runId"):
-                entry["release"] = preflight.release_state(entry["runId"], rows[name])
+            if not check and entry.get("runId") and ("invocationId" in result["host"] or not result["exclusive"]):
+                entry["release"] = preflight.release_state(entry["runId"], rows[name], entry.get("resources"))
+                if not result["exclusive"] and entry["release"]["status"] != "observed" and rc == 0:
+                    entry.update(workflowStatus=entry["status"], status="incomplete", phase="resource-release",
+                                 error="共享卡资源释放未确认，未终止其他进程")
+                    rc = 2
             entry["exitCode"] = rc
             save(target, result)
             return rc
@@ -439,7 +465,9 @@ def batch(config, folder, env, check=False, *, probe_connections=False):
         if not check:
             result["phase"] = "rc-gate"
             save(target, result)
-            if pins:
+            if not result["exclusive"]:
+                result["rc"] = dict(status="not-applicable", reason="shared-npu", required=policy["wheel_required"])
+            elif pins:
                 result["rc"] = dict(status="not-applicable", reason="download-tls-exception",
                                     required=policy["wheel_required"])
             elif mode not in policy["eligible_modes"]:
@@ -527,9 +555,9 @@ def describe_check(folder, env):
     print(f"CHECK_RESULT={report['status']} 预检不计入正式验收。")
 
 
-def preview(config):
+def preview(config, *, shared=False):
     raw = config.read_bytes()
-    cfg = plans.load(config, raw)
+    cfg = plans.load(config, raw, shared=shared)
     selected = matrix.enabled_cases(cfg)
     overview = dict(mode=plans.execution_mode(cfg), enabledCases=list(selected), cases={},
                     configurationSha256=plans.configuration_digest(cfg, raw),
@@ -544,6 +572,9 @@ def preview(config):
             overview["cases"][name] = dict(
                 enabled=name in selected, image=row["image"], model=row["model"],
                 devices=row.get("devices", cfg["defaults"]["devices"]),
+                exclusive=cfg["defaults"].get("exclusive", True),
+                minFreeHBMmb=cfg["defaults"]["min_free_hbm_mb"],
+                engineMemoryArgs=npu_policy.arguments(profile),
                 cardModel=cfg["defaults"].get("card_model"),
                 variant=row.get("variant", "default"), scenario=profile["scenario"],
                 dataset=profile["dataset"], backend=profile["backend"],
@@ -561,13 +592,15 @@ def preview(config):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("config", type=Path, nargs="?", default=plans.DEFAULT)
+    parser.add_argument("--shared", action="store_true", help="本轮允许共用已分配的 NPU，不写回站点配置")
+    parser.add_argument("--replay-wheel", help="仅在 --shared 联调时显式指定复跑的 Wheel 版本")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true")
     mode.add_argument("--plan", action="store_true", help="Inspect the suite offline, without Docker or credentials")
     args = parser.parse_args()
     if args.plan:
         try:
-            return preview(args.config)
+            return preview(args.config, shared=args.shared)
         except ERRORS as exc:
             print("Invalid plan:", describe(exc), file=sys.stderr)
             return 2
@@ -593,7 +626,8 @@ def main():
             return 2
         folder = Path(tempfile.mkdtemp(prefix="batch.", dir=archive))
         print("BATCH_REPORT=" + str(folder / "summary.json"), flush=True)
-        code = batch(args.config, folder, env, args.check, probe_connections=args.check)
+        code = batch(args.config, folder, env, args.check, probe_connections=args.check,
+                     shared=args.shared, replay_wheel=args.replay_wheel)
         if args.check:
             describe_check(folder, env)
             return code

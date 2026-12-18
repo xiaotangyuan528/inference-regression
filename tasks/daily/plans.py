@@ -6,6 +6,7 @@ import re
 import sys
 
 from criteria import adapter_checks
+import npu_policy
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT = ROOT / "config/nightly.yaml"
@@ -272,7 +273,9 @@ def site_config(overrides):
     env = read(env_path)
     keys(env, {"model_root", "models", "mooncake", "resources", "images"}, "environment")
     resources = {**env["resources"], **cfg.get("resources", {})}
-    keys(resources, {"devices", "min_disk_gib", "min_free_hbm_mb", "shm_size", "card_model"}, "resources")
+    keys(resources, {"devices", "min_disk_gib", "min_free_hbm_mb", "shm_size", "card_model"}
+         | npu_policy.FIELDS, "resources")
+    npu_policy.validate(resources)
     if "card_model" in resources and (not isinstance(resources["card_model"], str)
                                       or not NAME.fullmatch(resources["card_model"])):
         raise ValueError("resources.card_model 需填写 npu-smi info 中的卡型号")
@@ -302,6 +305,7 @@ def site_config(overrides):
     for name, suite in catalog.items():
         try:
             profile = compile_case(root, suite, name, suite_defaults[suite])
+            profile = npu_policy.bind(profile, resources)
             model = profile["model"]
             model_path = models.get(model, str(model_root / model))
             if not isinstance(model_path, str) or not PurePosixPath(model_path).is_absolute():
@@ -325,8 +329,12 @@ def site_config(overrides):
     return result
 
 
-def load(path=DEFAULT, raw=None):
+def load(path=DEFAULT, raw=None, *, shared=False):
     data = read(path, raw)
+    if shared:
+        if data.get("version") != 2:
+            raise ValueError("--shared 需要版本 2 的站点配置")
+        data = dict(data, resources={**data.get("resources", {}), "exclusive": False})
     if "version" not in data and "cases" in data:
         # Legacy sites keep their original selection, model paths and pins.
         keys(data, {"mode", "enabled_cases", "cases", "images", "defaults", "mooncake_sha",

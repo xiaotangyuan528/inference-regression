@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 import plans
+import npu_policy
 
 
 def resolve(case_id, model, devices, visible_count=None, variant="default", profile=None):
@@ -59,6 +60,7 @@ def engine_args(case):
         args.extend(("--quantization", case["quantization"]))
     if case["expert_parallel"]:
         args.append("--enable-expert-parallel")
+    args.extend(npu_policy.arguments(case))
     return args
 
 
@@ -70,6 +72,9 @@ def main(argv):
     variant = os.environ.get("UCM_DAILY_MODEL_VARIANT", "default")
     plan = os.environ.get("UCM_CASE_PLAN")
     profile = plans.read(Path(plan)) if plan else plans.definition(case_id)
+    if not plan and os.environ.get("UCM_DAILY_NPU_POLICY"):
+        profile["npu_policy"] = json.loads(os.environ["UCM_DAILY_NPU_POLICY"])
+        npu_policy.arguments(profile)
     resolve(case_id, model, devices, variant=variant, profile=profile)
     os.environ["ASCEND_RT_VISIBLE_DEVICES"] = devices
     import torch

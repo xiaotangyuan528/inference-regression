@@ -1,5 +1,6 @@
-"""Host checks for exclusive Ascend Docker jobs. No inference or model API calls."""
+"""Host checks for assigned Ascend devices. No inference or model API calls."""
 import json
+import math
 import re
 import socket
 import subprocess
@@ -9,6 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tasks/daily"))
 from case_config import resolve
+import npu_policy
 from images import Catalog
 from host_paths import ENV_FILE, SITE, Problems, check_space, mount_dir
 
@@ -95,23 +97,58 @@ def check_model(row, name, hint):
     return case, size
 
 
-def cards(info, ids, minimum):
+def snapshot(info, ids, minimum, policy=None):
+    """Read free HBM and host PIDs from the same npu-smi sample, including the 26.x PID column."""
+    policy = policy or {}
+    npu_policy.validate(policy)
+    exclusive = policy.get("exclusive", True)
+    fraction = max(policy.get(field, 0) for field, _ in npu_policy.BUDGETS.values())
     idle = set(re.findall(r"No running processes found in NPU\s+(\d+)\b", info))
+    pids = {device: set() for device in ids}
     stats = {}
     current = None
     for line in info.splitlines():
-        head = re.match(r"\|\s*(\d+)\s+\S+\s*\|\s*OK\b", line)
+        proc = re.match(r"\|\s*(\d+)\s+\d+\s*\|\s*([1-9]\d*)\s*\|\s*[^|]+\|\s*\d+\s*\|", line)
+        if proc:
+            if proc[1] in pids:
+                pids[proc[1]].add(int(proc[2]))
+            current = None
+            continue
+        head = re.match(r"\|\s*(\d+)\s+[\w.-]+\s*\|\s*(\S+)", line)
         if head:
-            current = head[1]
+            current = head[1] if head[2] == "OK" else None
         elif current is not None:
             hbm = re.search(r"(\d+)\s*/\s*(\d+)\s*\|\s*$", line)
             if hbm:
-                stats[current] = int(hbm[2]) - int(hbm[1])
+                total, used = int(hbm[2]), int(hbm[1])
+                if current in ids and (current in stats or not 0 <= used < total):
+                    raise ValueError(f"NPU {current} HBM 数据无效或重复")
+                stats[current] = (total - used, total)
                 current = None
+    free = {}
+    problems = []
     for device in ids:
-        if device not in idle or stats.get(device, -1) < minimum:
-            raise ValueError(f"NPU {device} busy, unhealthy, insufficient HBM or unknown npu-smi format")
-    return {i: stats[i] for i in ids}
+        if device not in stats:
+            problems.append(f"NPU {device} 健康异常或 HBM 信息缺失")
+            continue
+        free[device], total = stats[device]
+        # A conservative admission check. The engine measures its own usable memory at startup.
+        required = max(minimum, math.ceil(total * fraction))
+        if free[device] < required:
+            problems.append(f"NPU {device} 剩余 {free[device]} MB，需要 {required} MB")
+        if (device in idle) == bool(pids[device]):
+            problems.append(f"NPU {device} 进程表缺失或冲突")
+        elif exclusive and pids[device]:
+            problems.append(f"NPU {device} 有 {len(pids[device])} 个进程，独占模式要求空闲")
+    if problems:
+        raise ValueError("；".join(problems))
+    return dict(freeHBMmb=free, cardModels=card_models(info, ids), exclusive=exclusive,
+                devicePids={device: sorted(values) for device, values in pids.items()})
+
+
+def cards(info, ids, minimum):
+    """Legacy model probes always require idle devices."""
+    return snapshot(info, ids, minimum)["freeHBMmb"]
 
 
 def card_models(info, ids):
@@ -119,7 +156,19 @@ def card_models(info, ids):
     return {i: models.get(i, "unknown") for i in ids}
 
 
-def release_state(run, row):
+def device_snapshot(info, row):
+    policy = row.get("profile", {}).get("npu_policy", {})
+    if row.get("exclusive", True) is not policy.get("exclusive", True):
+        raise ValueError("站点与用例的 NPU 共享策略不一致")
+    ids = row["devices"].split(",")
+    data = snapshot(info, ids, row["min_free_hbm_mb"], policy)
+    expected = row.get("card_model")
+    if expected and any(model != expected for model in data["cardModels"].values()):
+        raise ValueError(f"分配卡型号与 {expected} 不一致，请核对 resources.card_model")
+    return data
+
+
+def release_state(run, row, before=None):
     """Observe the labelled --rm container and assigned cards after exit. Never stop another task."""
     if not re.fullmatch(r"[a-f0-9-]{36}", run):
         return {"status": "unverified"}
@@ -136,13 +185,20 @@ def release_state(run, row):
                 continue
             info = subprocess.check_output(["npu-smi", "info"], text=True, timeout=30,
                                            stderr=subprocess.DEVNULL)
-            free = cards(info, ids, row["min_free_hbm_mb"])
-            return dict(status="observed", containerRemoved=True, freeHBMmb=free,
-                        cardModels=card_models(info, ids))
+            observed = device_snapshot(info, row)
+            if not observed["exclusive"]:
+                previous = (before or {}).get("devicePids", {})
+                if not all(device in previous for device in ids):
+                    return {"status": "missing-process-baseline"}
+                # Existing processes may finish. Never kill or assume ownership of unfamiliar PIDs.
+                if any(set(observed["devicePids"][i]) - set(previous[i]) for i in ids):
+                    state = "unverified-new-processes"
+                    continue
+            return dict(status="observed", containerRemoved=True, **observed)
         except (OSError, subprocess.SubprocessError):
             state = "unverified"
         except ValueError:
-            state = "cards-not-confirmed-idle"
+            state = "cards-not-confirmed-idle" if row.get("exclusive", True) else "shared-cards-unverified"
     return {"status": state}
 
 
@@ -179,14 +235,11 @@ def hardware(row, archive):
         issues.append(f"驱动目录 {driver} 不存在、不可读或为空。请在宿主机恢复该固定挂载源")
     try:
         info = subprocess.check_output(["npu-smi", "info"], text=True, timeout=30, stderr=subprocess.DEVNULL)
-        free = cards(info, ids, row["min_free_hbm_mb"])
-        expected = row.get("card_model")
-        if expected and any(model != expected for model in card_models(info, ids).values()):
-            issues.append(f"分配卡型号与 {expected} 不一致，请检查 {site} 的 {keys}.card_model 和 {keys}.devices")
+        data = device_snapshot(info, row)
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
         reason = str(exc) if isinstance(exc, ValueError) else "无法执行 npu-smi info"
-        issues.append(f"{reason}。检查卡是否空闲、驱动是否正常及 {site} 的 "
-                      f"{keys}.devices 和 {keys}.min_free_hbm_mb")
+        issues.append(f"{reason}。检查驱动及 {site} 的 {keys}.devices、{keys}.exclusive、"
+                      f"{keys}.min_free_hbm_mb 和引擎显存比例")
     try:
         with socket.socket() as sock:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -195,7 +248,7 @@ def hardware(row, archive):
         issues.append(f"端口 127.0.0.1:{row['port']} 不可用。检查占用或修改 {site} 的 defaults.port")
     if issues:
         raise Problems(issues)
-    return dict(freeHBMmb=free, cardModels=card_models(info, ids))
+    return data
 
 
 def inspect(row, name, env, archive, catalog=None):

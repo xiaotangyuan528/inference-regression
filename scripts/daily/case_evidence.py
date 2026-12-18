@@ -44,7 +44,7 @@ def verify_case(folder, name, row, candidate, *, kind, mode):
             or profile["id"] != name or profile["connector"] != expected["connector"]
             or any(profile.get(key) != expected.get(key)
                    for key in ("engine", "model", "layerwise", "transfer_mode", "workflow", "acceptance",
-                               "prompt", "verifier_sha256", "suite"))
+                               "prompt", "verifier_sha256", "suite", "npu_policy"))
             or not re.fullmatch("sha256:[0-9a-f]{64}", image)
             or (session / "image-id.txt").read_text().strip() != image):
         raise ValueError("Case or pinned image mismatch")

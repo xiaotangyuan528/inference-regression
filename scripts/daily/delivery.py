@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPException
 import json
 import os
+import re
 import socket
 import ssl
 from pathlib import Path
@@ -51,6 +52,15 @@ def bump(latest):
         return candidates.SOURCES["initial_version"]
     series, number = latest.rsplit("rc", 1)
     return f"{series}rc{int(number) + 1}"
+
+
+def replay_wheel(version, *, get=None):
+    """An explicitly requested trial never falls back from a failed develop selection."""
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+rc[0-9]+", version):
+        raise ValueError("Invalid replay Wheel version")
+    item = releases.read("wheel", version, get=get)
+    return dict(source=item["source_sha"], candidates={"wheel": item},
+                repositories={"wheel": dict(status="ready", phase="replay", version=version)})
 
 
 def _manifest(kind, version, source=None, interface=None, **transport):

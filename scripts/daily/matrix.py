@@ -68,6 +68,11 @@ def submit(config, environ, runner=None, *, mode="dsh"):
                    UCM_DAILY_MODEL_VARIANT=row.get("variant", "default"))
         env.pop("UCM_MOONCAKE_CONFIG", None)
         env.pop("UCM_RELEASE_LOCK", None)
+        # Normal batches use the frozen read-only plan. A standalone submission has no plan mount.
+        env.pop("UCM_DAILY_NPU_POLICY", None)
+        policy = row.get("profile", {}).get("npu_policy")
+        if runner is None and policy:
+            env["UCM_DAILY_NPU_POLICY"] = json.dumps(policy)
         if name in moon:
             env.pop("UCM_DAILY_WHEEL_BASE", None)
             env["UCM_MOONCAKE_CONFIG"] = row["mooncake"]

@@ -7,6 +7,7 @@ from pathlib import Path
 
 from case_config import engine_args
 from criteria import native_layerwise
+import npu_policy
 
 
 def configure_mooncake(case, session, env):
@@ -72,6 +73,7 @@ def command(case, session, port, transfer, env):
         *address, "--served-model-name", case["model"], "--device", "npu",
         "--tp-size", str(case["tensor_parallel_size"]), "--context-length", str(case["max_model_len"]),
         "--enable-metrics",
+        *npu_policy.arguments(case),
     ]
     if not moon:
         if case.get("transfer_mode") != "direct_batch_write_layer_load":
