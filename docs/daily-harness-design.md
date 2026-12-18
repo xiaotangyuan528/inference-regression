@@ -152,6 +152,12 @@ python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 - Linux Python 3.9.9 与 3.12 各通过同一套 249 项 Python 测试。模拟站点使用实际打包文件验证了首次安装、预检失败后修正模型路径、.5 和 .6 升级、同版复检和转交正式服务。升级前后核对了模型及镜像配置、服务单元、定时器和 YAML 依赖的摘要。系统服务、网络和设备为模拟，未修改 A2。
 - 重新跑隔离 Docker 失败恢复演练。首次启动失败运行 `3d067667-bf65-4402-b255-0052540b1175`，耗时 4.091 秒，报告定位到缓存块分配失败。下一轮 `076a01d6-5455-46e6-97d5-bee9127c9b41` 复用同一测试环境，六步通过。两轮均观测到容器及模拟设备已释放。实际 A2 上请先核对两次启动的 KV 空间、逐层写入、外部命中与回读结果。
 
+### 发布文件回读 · 2026-12-18
+
+- 从 [A2 部署预发布页](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261218.7)匿名下载全部 6 个文件并核对 SHA-256。[安装器 3fd3c6b](https://github.com/xiaotangyuan528/inference-regression/commit/3fd3c6bff29fd33c99cdf0fdf9d38276d1ebd475)在线下载及离线校验均通过。使用回读文件在 Python 3.9.9 隔离环境复跑了首次安装、.5 和 .6 更新及同版重入，服务、设备和网络为模拟，未开启定时器。
+- 工作站以公开下载例外和随包清单摘要 `b39e17d89184ad0fe65be03cce8a9a4e641d58aff2a2afc438fc458c0c44981e` 实际选中 rc9 并核对 Wheel。使用错误摘要复测，在启动容器前阻断。共享卡脚本演练在保留旧锁时通过。正式入口仍以独占 8 卡的 TC-02 为准，现场通知关闭。
+- 后续在 A2 宿主机从 [更新说明](tc02-download.md#从-5-或-6-更新已有站点)进入同一正式服务。以该机 `BATCH_REPORT` 指向的报告确认业务结果和资源回收。若上游提交或清单已变化，按新候选复核，禁止沿用旧摘要强行启动。
+
 ### 框架回归与历史实机结果
 
 当前部署包见 [tc02-a2-20261218.7](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261218.7)。离线环境为 Linux x86_64、Python 3.12、Node.js 24、Docker 和 DSH。使用真实 Docker 和 DSH 程序，模型网关由本地模拟服务响应。设备、候选包、业务推理、缓存观测和通知由测试数据模拟。
