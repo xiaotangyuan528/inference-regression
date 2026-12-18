@@ -38,6 +38,21 @@ flowchart TB
     J --> L["独立核对 RC 条件"]
 ```
 
+### 手工运行和批次查询
+
+已安装的 A2 在框架目录执行 `python3 daily.py check` 检查站点，`python3 daily.py run` 启动与定时器相同的服务。安装、更新默认不启动推理。更新器显式选择 `--run` 时，服务在本批次只解析一次候选版本，每组启动容器前复查设备。单独执行的预检与下一次实际运行各自选择当时的最新候选。
+
+| 操作 | 命令或约束 |
+|---|---|
+| 查看本轮计划 | `python3 daily.py plan --case TC-02 --version 0.1.0rc9`。部署前可通过 `--config` 指定配置，未配置时预览 A2 示例。 |
+| 单次复跑 | `python3 daily.py run --case TC-02 --version 0.1.0rc9`。仅查询该版本的清单和包，保留站点独占策略。已分配共享设备时另加 `--shared`。 |
+| 本地候选 | `python3 daily.py run --case TC-02 --local /data/candidates/rc9 --manifest-sha256 <可信清单摘要>`。清单与同名制品放在该目录，制品也可放在其 dist 子目录。摘要可从站点可信配置读取。仍会检查源码、版本、内容摘要和包结构。 |
+| 查看进度 | `python3 daily.py status`、`python3 daily.py logs --case TC-02 -f`、`python3 daily.py report`。默认选择最近的实际运行，跟随时固定批次。可指定 `--batch batch.XXXXXXXX` 查看预检或历史记录。 |
+
+单次指定用例、版本、本地目录或共享卡时使用独立的只读联调入口，沿用相同的站点、执行器与判据，不更新正式候选记录，不发布 RC，不计入定时和故障恢复验收。默认上游查询失败保留原始失败原因，不回退到旧包。
+
+**P0 离线证据**　2026-12-18，Linux x86_64 隔离环境下 `bash scripts/check-daily-offline.sh` 通过 254 项 Python 与 17 项 Node 测试。覆盖指定版本独占复跑、下载后资源变化、离线包篡改和报告定位。Script 和 DSH 的编排路径已核对，设备与外部模型未实跑。
+
 ### 模块分工与修改范围
 
 | 变更需求 | 维护入口 | 运行时如何使用 |

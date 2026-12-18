@@ -61,7 +61,7 @@ def history(root):
             continue
         try:
             report = document(folder / "summary.json")
-            if report.get("mode") == "check":
+            if report.get("mode") == "check" or report.get("trial") or report.get("replayWheel") is not None:
                 continue
             if report["batch"] != folder.name or not isinstance(report["started"], (int, float)):
                 raise ValueError("Unidentified batch")
@@ -73,7 +73,8 @@ def history(root):
 
 def matching_scope(report, digest, mode, selected):
     host = report.get("host") or {}
-    return (report.get("mode") == mode and report.get("enabledCases") == list(selected)
+    return (not report.get("trial") and report.get("replayWheel") is None
+            and report.get("mode") == mode and report.get("enabledCases") == list(selected)
             and set(report.get("cases", {})) == set(selected)
             and report.get("configurationSha256") == digest
             and host.get("os") == "Linux" and host.get("architecture") in {"arm64", "aarch64"})

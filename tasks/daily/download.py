@@ -111,7 +111,7 @@ def file_sha256(path):
 
 
 def download(base, output, manifest_sha=None, *, plugin=False, expected_source=None, expected_mc=None,
-             lock=None, staged=None):
+             lock=None, staged=None, allow_flat=False):
     label = "mooncake" if plugin else "wheel"
     options = {}
     if manifest_sha is not None:
@@ -146,6 +146,8 @@ def download(base, output, manifest_sha=None, *, plugin=False, expected_source=N
         else:
             print("Verifying batch candidate " + filename, file=sys.stderr, flush=True)
             source = Path(staged) / "dist" / filename
+            if allow_flat and not source.parent.exists():
+                source = Path(staged) / filename
             if (source.is_symlink() or source.parent.is_symlink() or not source.is_file()
                     or (plugin and source.stat().st_size > 128 * 1024 * 1024)):
                 raise ValueError("Invalid staged candidate file")

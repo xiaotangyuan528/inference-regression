@@ -69,7 +69,7 @@ class Upgrade(unittest.TestCase):
         changed, commands = self.invoke(["--notify", "off", "--import-https-proxy", "--insecure-downloads", "--run"])
         self.assertTrue(changed)
         self.assertEqual(commands, [["settings", "--notify", "off", "--import-https-proxy", "--insecure-downloads",
-                                     "--wheel-manifest-sha256", "a"*64], ["check"], ["manual"]])
+                                     "--wheel-manifest-sha256", "a"*64], ["manual"]])
 
     def test_builder_accepts_manifest_pin_before_parsing_arguments(self):
         usage = subprocess.check_output(

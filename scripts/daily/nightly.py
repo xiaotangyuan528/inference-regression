@@ -14,6 +14,8 @@ from urllib.error import URLError
 from urllib.parse import urlsplit
 
 import delivery
+import candidate_inputs
+import run_options
 from candidates import read_token
 import images
 import matrix
@@ -281,7 +283,9 @@ def print_issues(report):
             print(f"  - {name} {entry['error']}", file=sys.stderr)
 
 
-def batch(config, folder, env, check=False, *, probe_connections=False, shared=False, replay_wheel=None):
+def batch(config, folder, env, check=False, *, probe_connections=False, shared=False,
+          replay_wheel=None, options=None):
+    options = options or run_options.Selection(shared=shared, version=replay_wheel or "", wheel_only=bool(replay_wheel))
     env = dict(env)
     result = {"batch": folder.name, "mode": "check" if check else "unknown",
               "status": "incomplete", "phase": "configuration", "started": time.time(), "cases": {}}
@@ -293,7 +297,8 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
     staging = None
     try:
         raw = config.read_bytes()
-        cfg = plans.load(config, raw, shared=shared)
+        result.update(trial=options.trial, selection=options.describe())
+        cfg = options.configure(config, raw)
         mode = plans.execution_mode(cfg)
         if check:
             result["executionMode"] = mode
@@ -303,12 +308,12 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
         result["exclusive"] = cfg["defaults"].get("exclusive", True)
         if not result["exclusive"]:
             print("NPU_POLICY=shared 共享联调，不用于正式验收和 RC 放行。", flush=True)
-        if replay_wheel is not None:
-            if not shared or env.get("UCM_AUTO_BUILD", "0") != "0" or env.get("UCM_RC_PUBLISH", "0") != "0":
-                raise ValueError("指定版本复跑仅允许 --shared 只读联调")
-            if matrix.kinds(cfg) != {"wheel"}:
-                raise ValueError("指定 Wheel 复跑要求已启用的用例均使用 Wheel")
-            result["replayWheel"] = replay_wheel
+        if options.trial:
+            if env.get("UCM_AUTO_BUILD", "0") != "0" or env.get("UCM_RC_PUBLISH", "0") != "0":
+                raise ValueError("单次联调仅支持只读模式，请关闭自动构建和 RC 发布")
+            env.pop("UCM_KEEP_DAYS", None)
+            if options.version and matrix.kinds(cfg) == {"wheel"}:
+                result["replayWheel"] = options.version
         policy = plans.rules()
         result["configurationSha256"] = plans.configuration_digest(cfg, raw, policy)
         enabled = matrix.enabled_cases(cfg)
@@ -331,8 +336,8 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
                 rows[name] = row
             except ERRORS as exc:
                 result["cases"][name] = blocked("configuration", f"{config} · {name} · {describe(exc)}")
-        pins = public_downloads.settings(env, result["artifacts"].values())
-        result["downloadTlsVerified"] = not pins
+        pins = {} if options.local else public_downloads.settings(env, result["artifacts"].values())
+        result["downloadTlsVerified"] = not pins and not options.local
         if pins:
             print("公开 GitHub 取包跳过证书校验，按站点可信清单摘要核对。该批次不用于 RC 发布。", flush=True)
         if not check and env.get("UCM_DAILY_DRILL") == "1":
@@ -375,22 +380,13 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
             raise ValueError(f"请检查 {host_paths.ENV_FILE}，共有 {len(problems)} 项配置异常")
         result["phase"] = "release-selection"
         save(target, result)
-        auto = not check and env.get("UCM_AUTO_BUILD") == "1"
         kinds = {result["artifacts"][name] for name in available}
         if kinds:
-            transport = {"get": public_downloads.public_get} if pins else {}
-            if replay_wheel is not None:
-                result.update(delivery.replay_wheel(replay_wheel, **transport))
-            else:
-                result.update(delivery.resolve(
-                    kinds, env["UCM_DAILY_MC_SHA"], auto=auto, archive=folder.parent,
-                    credential=env.get("UCM_BUILD_TOKEN_FILE") if auto else None,
-                    seconds=cfg.get("build_wait_seconds", 3000), interval=cfg.get("build_poll_seconds", 30),
-                    **transport))
+            result.update(candidate_inputs.select(options, kinds, env, folder, cfg, check, pins))
             public_downloads.filter_selection(result, pins)
             env["UCM_DAILY_SDK_SHA"] = result["source"]
             if not check:
-                if replay_wheel is None:
+                if not options.trial:
                     track_selection(folder, result)
                 result["phase"] = "candidate-download"
                 save(target, result)
@@ -402,7 +398,8 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
                     try:
                         releases.stage(kind, item, Path(staging.name) / kind,
                                        result["source"], env["UCM_DAILY_MC_SHA"],
-                                       **({"manifest_sha": pins[kind]} if pins else {}))
+                                       **({"manifest_sha": pins[kind]} if pins else {}),
+                                       **({"staged": Path(options.local)} if options.local else {}))
                         repo["download"] = "verified"
                     except ERRORS as exc:
                         repo.update(status="incomplete", phase="download", error=delivery.problem(exc))
@@ -481,6 +478,8 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
             save(target, result)
             if not result["exclusive"]:
                 result["rc"] = dict(status="not-applicable", reason="shared-npu", required=policy["wheel_required"])
+            elif options.trial:
+                result["rc"] = dict(status="not-applicable", reason="trial", required=policy["wheel_required"])
             elif pins:
                 result["rc"] = dict(status="not-applicable", reason="download-tls-exception",
                                     required=policy["wheel_required"])
@@ -569,11 +568,12 @@ def describe_check(folder, env):
     print(f"CHECK_RESULT={report['status']} 预检不计入正式验收。")
 
 
-def preview(config, *, shared=False):
+def preview(config, *, shared=False, options=None):
     raw = config.read_bytes()
-    cfg = plans.load(config, raw, shared=shared)
+    options = options or run_options.Selection(shared=shared)
+    cfg = options.configure(config, raw)
     selected = matrix.enabled_cases(cfg)
-    overview = dict(mode=plans.execution_mode(cfg), enabledCases=list(selected), cases={},
+    overview = dict(trial=options.trial, selection=options.describe(), mode=plans.execution_mode(cfg), enabledCases=list(selected), cases={},
                     configurationSha256=plans.configuration_digest(cfg, raw),
                     missingReleaseCases=sorted(set(plans.rules()["wheel_required"]) - set(selected)))
     errors = {}
@@ -607,15 +607,18 @@ def preview(config, *, shared=False):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("config", type=Path, nargs="?", default=plans.DEFAULT)
-    parser.add_argument("--shared", action="store_true", help="本轮允许共用已分配的 NPU，不写回站点配置")
-    parser.add_argument("--replay-wheel", help="仅在 --shared 联调时显式指定复跑的 Wheel 版本")
+    run_options.arguments(parser)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true")
     mode.add_argument("--plan", action="store_true", help="Inspect the suite offline, without Docker or credentials")
     args = parser.parse_args()
+    try:
+        options = run_options.parse(args)
+    except ValueError as exc:
+        parser.error(str(exc))
     if args.plan:
         try:
-            return preview(args.config, shared=args.shared)
+            return preview(args.config, options=options)
         except ERRORS as exc:
             print("Invalid plan:", describe(exc), file=sys.stderr)
             return 2
@@ -642,7 +645,7 @@ def main():
         folder = Path(tempfile.mkdtemp(prefix="batch.", dir=archive))
         print("BATCH_REPORT=" + str(folder / "summary.json"), flush=True)
         code = batch(args.config, folder, env, args.check, probe_connections=args.check,
-                     shared=args.shared, replay_wheel=args.replay_wheel)
+                     options=options)
         if args.check:
             describe_check(folder, env)
             return code

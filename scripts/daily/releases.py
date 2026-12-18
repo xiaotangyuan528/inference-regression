@@ -53,9 +53,13 @@ def read(kind, version, source=None, interface=None, *, get=None):
     base = release_base(kind, version)
     raw = (get or fetch)(base + "/" + kind + "-result.json")
     data = validate(raw, base, kind == "mooncake", source, interface)
+    return selection(data, base, hashlib.sha256(raw).hexdigest())
+
+
+def selection(data, base, lock):
     fields = ("source_sha", "version", "filename", "sha256", "mooncake_sha")
     return dict({k: data[k] for k in fields if k in data},
-                base=base, lock=hashlib.sha256(raw).hexdigest())
+                base=base, lock=lock)
 
 
 def candidates(kind):
@@ -95,13 +99,14 @@ def verify_local(kind, item, output):
         raise ValueError("Candidate archive, version or source mismatch")
 
 
-def stage(kind, item, output, source, interface, *, manifest_sha=None):
+def stage(kind, item, output, source, interface, *, manifest_sha=None, staged=None):
     """Download once on the host before any case is assigned a container."""
     if item["base"] != release_base(kind, item["version"]):
         raise ValueError("Unexpected repository or candidate version")
     output.mkdir()
     download(item["base"], output, manifest_sha=manifest_sha, plugin=kind == "mooncake",
-             lock=item["lock"], expected_source=source, expected_mc=interface)
+             lock=item["lock"], expected_source=source, expected_mc=interface,
+             **({"staged": staged, "allow_flat": True} if staged else {}))
     verify_local(kind, item, output)
 
 

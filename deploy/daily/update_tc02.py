@@ -14,7 +14,8 @@ from zipfile import ZipFile, BadZipFile
 ROOT = Path("/opt/inference-regression")
 SITE = Path("/etc/ucm-daily")
 BASES = {"bed332b77644f45ef4c22ad8f13b4181e0cdba06",  # .5
-         "2c080d326fd1281f77affcc3f320ea13f463f2f5"}  # .6
+         "2c080d326fd1281f77affcc3f320ea13f463f2f5",  # .6
+         "68e8d2bba8a3d98b3b9eceaf863f954c17811069"}  # .7
 PARSER = "a39839e08cdc76f859303c6eed20e83b44c83cf5b81e7b6cef71d91abf31a416"
 
 
@@ -58,9 +59,9 @@ def upgrade(root, target, data):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="A2 .5/.6 代码更新，默认只更新，不触发推理。", allow_abbrev=False)
+    parser = argparse.ArgumentParser(description="A2 .5/.6/.7 代码更新，默认只更新，不触发推理。", allow_abbrev=False)
     parser.add_argument("--verify-only", action="store_true", help="校验升级文件，不修改站点")
-    parser.add_argument("--run", action="store_true", help="更新后预检并手动启动同一正式服务")
+    parser.add_argument("--run", action="store_true", help="更新后手动启动同一正式服务，批次内完成预检")
     parser.add_argument("--notify", choices=("off",), help="仅显式指定 off 时关闭站点通知")
     parser.add_argument("--import-https-proxy", action="store_true")
     parser.add_argument("--insecure-downloads", action="store_true", help="仅限公开下载，固定清单摘要")
@@ -97,7 +98,7 @@ def main(argv=None):
     if options:
         subprocess.run([*cli, "settings", *options], check=True)
     if args.run:
-        subprocess.run([*cli, "check"], check=True)
+        # The service performs its own preflight and resolves one immutable candidate per batch.
         return subprocess.run([*cli, "manual"]).returncode
     return 0
 
