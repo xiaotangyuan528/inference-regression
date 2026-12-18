@@ -28,12 +28,12 @@ def transient(error):
     return isinstance(error, (TimeoutError, ConnectionError, IncompleteRead, RemoteDisconnected))
 
 
-def fetch(url, *, target=None, options=None, plugin=False, limit=65536):
+def fetch(url, *, target=None, options=None, plugin=False, limit=65536, opener=None):
     """GET a fixed release asset. Discard partial bytes before a bounded retry."""
     name = url.rsplit("/", 1)[-1]
     for attempt in range(1, 4):
         try:
-            with urlopen(url, timeout=45, **(options or {})) as response:
+            with (opener or urlopen)(url, timeout=45, **(options or {})) as response:
                 if options and urlsplit(getattr(response, "url", url)).scheme != "https":
                     raise ValueError("Expected an HTTPS download")
                 length = getattr(response, "headers", {}).get("Content-Length")
@@ -111,7 +111,8 @@ def file_sha256(path):
 
 
 def download(base, output, manifest_sha=None, *, plugin=False, expected_source=None, expected_mc=None,
-             lock=None, staged=None, allow_flat=False):
+             lock=None, staged=None, allow_flat=False, fetcher=None):
+    get = fetcher or fetch
     label = "mooncake" if plugin else "wheel"
     options = {}
     if manifest_sha is not None:
@@ -124,7 +125,7 @@ def download(base, output, manifest_sha=None, *, plugin=False, expected_source=N
         raise ValueError("Provide an HTTPS candidate asset directory without credentials, query or fragment")
     base = base.rstrip("/")
     if staged is None:
-        raw = fetch(base + f"/{label}-result.json", options=options)
+        raw = get(base + f"/{label}-result.json", options=options)
     else:
         if manifest_sha is not None or not lock or not expected_source or (plugin and not expected_mc):
             raise ValueError("Staged candidate requires the verified manifest and source pins")
@@ -142,7 +143,7 @@ def download(base, output, manifest_sha=None, *, plugin=False, expected_source=N
         candidate = Path(directory) / filename
         if staged is None:
             print("Downloading " + filename, file=sys.stderr, flush=True)
-            actual = fetch(base + "/" + filename, target=candidate, options=options, plugin=plugin)
+            actual = get(base + "/" + filename, target=candidate, options=options, plugin=plugin)
         else:
             print("Verifying batch candidate " + filename, file=sys.stderr, flush=True)
             source = Path(staged) / "dist" / filename

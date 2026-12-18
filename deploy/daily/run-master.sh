@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Optional dedicated local Master. External Masters do not use this unit.
 set -euo pipefail
-config=${1:-/etc/ucm-daily/nightly.json}
 repo=$(cd "$(dirname "$0")/../.." && pwd)
+config=${1:-$(python3 "$repo/scripts/daily/site_layout.py" site)/nightly.json}
 image=$(python3 "$repo/scripts/daily/images.py" "$config" --master-image)
 [[ $image =~ ^sha256:[a-f0-9]{64}$ ]] || exit 2
 exec docker run --rm --name ucm-daily-master --network host --entrypoint /bin/bash "$image" -ec '

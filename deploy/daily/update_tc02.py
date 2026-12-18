@@ -65,6 +65,7 @@ def main(argv=None):
     parser.add_argument("--notify", choices=("off",), help="仅显式指定 off 时关闭站点通知")
     parser.add_argument("--import-https-proxy", action="store_true")
     parser.add_argument("--insecure-downloads", action="store_true", help="仅限公开下载，固定清单摘要")
+    parser.add_argument("--install-root", type=Path, help="首次安装时使用的框架绝对路径")
     args = parser.parse_args(argv)
     if args.verify_only and (args.run or args.notify or args.import_https_proxy or args.insecure_downloads):
         raise ValueError("--verify-only 仅校验更新包，请单独使用")
@@ -74,9 +75,26 @@ def main(argv=None):
         return 0
     if platform.system() != "Linux" or platform.machine() != "aarch64" or os.geteuid() != 0:
         raise ValueError("请在 A2 宿主机上以 root 运行")
-    parser_zip = ROOT / ".daily-deps/pyyaml.zip"
-    if (SITE.is_symlink() or parser_zip.parent.is_symlink()
-            or any(p.is_symlink() or not p.is_file() for p in (SITE / "nightly.json", SITE / "daily.env", parser_zip))
+    root = args.install_root or ROOT
+    site = SITE
+    marker = root / ".daily-deps/layout.json"
+    if not root.is_absolute() or root.resolve() != root or marker.is_symlink() or marker.parent.is_symlink():
+        raise ValueError("请使用原安装目录的真实绝对路径")
+    if marker.exists():
+        if not marker.is_file() or marker.stat().st_size > 4096:
+            raise ValueError("请检查原安装路径文件")
+        binding = json.loads(marker.read_bytes())
+        if (not isinstance(binding, dict) or binding.get("root") != str(root)
+                or not isinstance(binding.get("site"), str)):
+            raise ValueError("请核对原安装路径")
+        site = Path(binding["site"])
+        if not site.is_absolute() or site.resolve() != site:
+            raise ValueError("请核对原配置目录")
+    elif root != ROOT:
+        raise ValueError("非默认部署缺少 .daily-deps/layout.json")
+    parser_zip = root / ".daily-deps/pyyaml.zip"
+    if (site.is_symlink() or parser_zip.parent.is_symlink()
+            or any(p.is_symlink() or not p.is_file() for p in (site / "nightly.json", site / "daily.env", parser_zip))
             or sha256(parser_zip.read_bytes()).hexdigest() != PARSER):
         raise ValueError("原站点文件或 YAML 依赖缺失、变更，请核对已有部署")
     state = subprocess.check_output(["systemctl", "show", "-p", "ActiveState", "--value",
@@ -92,9 +110,9 @@ def main(argv=None):
         if not pins.get("wheel"):
             raise ValueError("此更新包未提供可信 Wheel 清单摘要，需使用可信 CA")
         options += ["--insecure-downloads", "--wheel-manifest-sha256", pins["wheel"]]
-    upgrade(ROOT, pins["target"], data)
+    upgrade(root, pins["target"], data)
     print("代码已核对，沿用现有模型、固定镜像及服务单元。", flush=True)
-    cli = ["bash", str(ROOT / "deploy/daily/tc02.sh")]
+    cli = ["bash", str(root / "deploy/daily/tc02.sh")]
     if options:
         subprocess.run([*cli, "settings", *options], check=True)
     if args.run:

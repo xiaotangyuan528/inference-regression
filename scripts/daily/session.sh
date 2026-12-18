@@ -4,7 +4,7 @@ case "$mode" in
   script) prefix=daily; label=DAILY_RUN ;;
   *) echo "Expected dsh or script" >&2; exit 64 ;;
 esac
-archive=${UCM_DAILY_ARCHIVE:-/data/zsx/reports/ucm-daily}
+archive=${UCM_DAILY_ARCHIVE:-${UCM_DOCKER_WORK_ROOT:-/data/zsx}/reports/ucm-daily}
 mkdir -p "$archive/locks"
 archive=$(cd "$archive" && pwd)
 if [[ -n ${UCM_PARENT_SESSION:-} ]]; then
@@ -45,7 +45,7 @@ finish_daily() {
     failure) if [[ $rc -ne 0 ]]; then notify=true; fi ;;
     off) ;;
   esac
-  if [[ $notify == true && -n $notification_receiver$notification_token ]]; then
+  if [[ $notify == true && ( -n $notification_receiver$notification_token || ${UCM_NOTIFY_CHANNEL:-} == outbox ) ]]; then
     UCM_XIAOLUBAN_TOKEN="$notification_token" UCM_XIAOLUBAN_RECEIVER="$notification_receiver" \
       "${daily_python:-python}" "$repo/scripts/daily/notify.py" "$session" "$rc" > "$session/notification.log" 2>&1 ||
       echo "通知未确认，见 $session/notification.log" >&2

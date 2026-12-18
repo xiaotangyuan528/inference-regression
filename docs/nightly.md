@@ -11,6 +11,31 @@ python3 install.py --site /data/kvclient/nightly.json --notify off
 
 全部启用项通过检查后才安装。该入口不接收单镜像覆盖参数。常规每日运行时，各用例独立检查，一条坏配置不会阻止其他组。操作命令和复跑限制见[每日入口说明](daily-harness-design.md#手工运行和批次查询)。
 
+## 站点与公共服务
+
+| 配置 | 默认值和作用 |
+|---|---|
+| `install.py --install-root`、`--site-dir` | 首次部署分别采用 `/opt/inference-regression` 和 `/etc/ucm-daily`。自定义路径记录在部署目录的 `.daily-deps/layout.json`，后续手动、定时和验收入口共用。已有部署不自动迁移。 |
+| `daily.env` 的 `UCM_DOCKER_WORK_ROOT`、`UCM_DAILY_ARCHIVE` | 工作盘和报告盘，首次部署可用 `--work-root` 设置。模型由 `nightly.json` 的 `models` 或 `model_root` 指定。 |
+| `UCM_NOTIFY_WHEN`、`UCM_NOTIFY_CHANNEL` | 发送策略可选 off、failure、always。A2 新装默认 off。渠道默认 xiaoluban。用 outbox 可离线核对消息，写入 `outbox.json`，状态为 recorded。它不能满足收件验收。 |
+| `UCM_CANDIDATE_MIRROR` | 默认不填写，按 GitHub 最新公开候选选包。可填只读 HTTPS 根地址，需开启证书校验并关闭自动出包与 RC 发布。不得包含凭据、参数或跳转。 |
+
+制品站在根目录提供一次性读取的 `latest.json`。示例字段中的省略值必须换为实际完整摘要。两个制品可以各自使用不同版本，共用同一 KV Client 源码提交。缺少一个制品时，另一组仍能继续。
+
+```json
+{
+  "source_sha": "40位源码提交号",
+  "artifacts": {
+    "wheel": {"version": "0.1.0rc9", "manifest_sha256": "64位清单摘要"},
+    "mooncake": {"version": "0.1.0rc2", "manifest_sha256": "64位清单摘要"}
+  }
+}
+```
+
+根目录下按 [sources.json](../config/sources.json) 的 `tag_prefix` 和版本组成目录，格式为 `<tag_prefix>-<version>/`。每个目录提供原始发布清单 `wheel-result.json` 或 `mooncake-result.json` 及其 `filename` 指向的文件。Mooncake 还需匹配站点固定的源码版本。来源失败时保留错误，不改用旧包。
+
+批次报告中的 `caseStatus` 表示本批执行结果，`archiveStatus` 表示归档写入与复核结果，`notification.state` 记录投递状态，`serviceExitCode` 供调度器识别整体异常。`daily.py report` 只读展示批次。用 `bash deploy/daily/tc02.sh report` 单独核对定时来源、资源释放、收件和故障恢复等正式验收证据。
+
 ## 首先在 A2 跑通 TC-02
 
 **A2 联调和蓝区日常运行共用同一条正式流水线。** 先在 A2 上用固定 Docker 镜像、MiniMax-M2.7 FP8 权重和 8 张已分配的卡执行 TC-02。其余四组保留在配置中，逐组验证通过后再启用。A2 当前关闭小鲁班，先验证用例与报告。通知网络恢复后单独核对收件，后续再接入蓝区飞书。
@@ -32,9 +57,9 @@ Linux ARM64 宿主机需要 Python 3.9+、Git、Docker、systemd、Ascend 驱动
 
 ### A2 验收操作
 
-**首次部署优先使用 [install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261218.7/install.py)。** 在 A2 宿主机以 root 运行 `python3 install.py`，按提示提供本地镜像和站点信息。默认在 `/data/models` 下核对 MiniMax-M2.7，改地址见[主机检查与修改位置](tc02-download.md#主机检查与修改位置)。仅转移文件可先在下载机执行 `python3 install.py --download-only`。详见[首次部署](tc02-download.md#1-首次部署)。安装成功后可直接手动运行，开启通知后再进行异常演练和定时验收，无需再解包或运行其他安装器。
+**首次部署优先使用 [install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261218.8/install.py)。** 在 A2 宿主机以 root 运行 `python3 install.py`，按提示提供本地镜像和站点信息。默认在 `/data/models` 下核对 MiniMax-M2.7，改地址见[主机检查与修改位置](tc02-download.md#主机检查与修改位置)。仅转移文件可先在下载机执行 `python3 install.py --download-only`。详见[首次部署](tc02-download.md#1-首次部署)。安装成功后可直接手动运行，开启通知后再进行异常演练和定时验收，无需再解包或运行其他安装器。
 
-如需手动部署，从 [TC-02 下载页](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261218.7) 获取安装包和校验文件，或使用[一行下载命令](tc02-download.md)。绿区只使用 HTTPS 读取官方 develop 提交、候选标签及 Release 文件。Git 只在本地读取包内的 Git bundle。保持 `UCM_AUTO_BUILD=0` 和 `UCM_RC_PUBLISH=0`，不要在绿区配置 GitHub 写入凭据。
+如需手动部署，从 [TC-02 下载页](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261218.8) 获取安装包和校验文件，或使用[一行下载命令](tc02-download.md)。绿区只使用 HTTPS 读取官方 develop 提交、候选标签及 Release 文件。Git 只在本地读取包内的 Git bundle。保持 `UCM_AUTO_BUILD=0` 和 `UCM_RC_PUBLISH=0`，不要在绿区配置 GitHub 写入凭据。
 
 在 A2 宿主机上准备一份经过核对的推理基础镜像、MiniMax-M2.7 FP8 权重、8 张已分配的空闲 910B3。只有 dsh 模式需要可用的模型网关。只在首次部署时配置这些信息。长期运行时宿主机需能校验 GitHub HTTPS 证书。A2 临时取包与服务代理设置见[已有站点的通知、代理和证书](tc02-download.md#已有站点的通知代理和证书)。
 

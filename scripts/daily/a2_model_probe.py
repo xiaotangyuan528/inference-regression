@@ -19,6 +19,7 @@ import uuid
 
 import images
 import preflight
+from host_paths import output_paths
 import a2_glm52_reference as reference
 from a2_weights import PROFILES, checkpoint, find_model
 
@@ -317,7 +318,7 @@ def main(argv=None):
 
 
 def execute(args):
-    root = Path(os.environ.get("UCM_DOCKER_WORK_ROOT", "/data/zsx"))
+    root = Path(output_paths(os.environ)["UCM_DOCKER_WORK_ROOT"])
     archive = Path(os.environ.get("UCM_DAILY_ARCHIVE", root / "reports/ucm-daily")).resolve()
     parent = args.output or (archive.parent / "model-probes" if args.run else Path("runs/model-probes"))
     parent.mkdir(exist_ok=True, parents=True)

@@ -7,10 +7,17 @@ import socket
 from urllib.parse import urlsplit
 from urllib.request import getproxies, proxy_bypass
 
-SITE = Path("/etc/ucm-daily/nightly.json")
+if __package__:
+    from . import notification_channels as channels, site_layout
+else:
+    import notification_channels as channels
+    import site_layout
+
+XIAOLUBAN = channels.XIAOLUBAN
+
+SITE = site_layout.site_dir() / "nightly.json"
 ENV_FILE = SITE.with_name("daily.env")
 DEFAULT_WORK = "/data/zsx"
-XIAOLUBAN = "http://xiaoluban.rnd.huawei.com:80/"
 
 
 class Problems(ValueError):
@@ -89,21 +96,13 @@ def check_connections(env, *, mode="dsh"):
             connect(env["UCM_DSH_UPSTREAM"], env.get("UCM_CA_BUNDLE"))
         except (OSError, ValueError, OverflowError):
             issues.append(f"DSH 服务连接或证书检查失败。请检查 {ENV_FILE} 的 UCM_DSH_UPSTREAM、UCM_CA_BUNDLE 和路由")
-    if env.get("UCM_NOTIFY_WHEN", "failure") != "off":
-        proxy = getproxies().get("http")
-        via_proxy = proxy and not proxy_bypass(urlsplit(XIAOLUBAN).hostname)
-        try:
-            endpoint = proxy if via_proxy else XIAOLUBAN
-            connect(endpoint if "://" in endpoint else "http://" + endpoint, env.get("UCM_CA_BUNDLE"))
-        except (OSError, ValueError, OverflowError):
-            issues.append(f"小鲁班{'代理' if via_proxy else '服务'}连接失败。检查宿主机到 "
-                          f"{urlsplit(XIAOLUBAN).hostname} 的网络及 {ENV_FILE} 的 http_proxy 和 no_proxy")
+    issues.extend(channels.probe(env, ENV_FILE, connect, getproxies, proxy_bypass))
     if issues:
         raise Problems(issues)
-    if env.get("UCM_NOTIFY_WHEN", "failure") == "off":
-        print("小鲁班通知已关闭，跳过通知连接检查。")
-    if mode == "dsh" or env.get("UCM_NOTIFY_WHEN", "failure") != "off":
-        print("已启用的模型网关和通知连接检查通过。尚未校验候选来源。")
+    if channels.name(env) == "disabled":
+        print("通知已关闭，跳过通知连接检查。")
+    if mode == "dsh" or channels.name(env) not in ("disabled", "outbox"):
+        print("启用的连接检查通过。尚未校验候选来源。")
 
 
 def check_space(archive, minimum):

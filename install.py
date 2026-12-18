@@ -9,6 +9,8 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from hashlib import sha256
 from http.client import HTTPException
 import os
+import json
+import re
 from pathlib import Path
 import platform
 import shutil
@@ -21,13 +23,13 @@ import time
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
-TAG = "tc02-a2-20261218.7"
+TAG = "tc02-a2-20261218.8"
 # The release builder pins the standalone copy after it has the final Git bundle and tar digest.
-COMMIT = "68e8d2bba8a3d98b3b9eceaf863f954c17811069"
+COMMIT = ""
 ARCHIVE = "tc02-a2.tar"
 URL = f"https://github.com/xiaotangyuan528/inference-regression/releases/download/{TAG}/{ARCHIVE}"
-SIZE = 236554240
-SHA256 = "25016866e657381c8d9d5d04fab57bb5fa269bc27d0e1d200098cc6a097d84cc"
+SIZE = 0
+SHA256 = ""
 PARSER_SHA256 = "a39839e08cdc76f859303c6eed20e83b44c83cf5b81e7b6cef71d91abf31a416"
 CHUNK = 4 * 1024 * 1024
 ROOT = Path("/opt/inference-regression")
@@ -221,7 +223,7 @@ def prepare(command, **inputs):
                 "UCM_BUILD_TOKEN_FILE", "UCM_DSH_API_KEY", "UCM_XIAOLUBAN_TOKEN", "UCM_INSTALL_WORK_ROOT",
                 "UCM_DSH_MODEL", "UCM_DSH_UPSTREAM", "UCM_INSTALL_MODE", "UCM_INSTALL_NOTIFY", "UCM_INSTALL_SITE", "UCM_DAILY_DRILL"):
         env.pop(key, None)
-    env.update(UCM_AUTO_BUILD="0", UCM_RC_PUBLISH="0", **inputs)
+    env.update(UCM_AUTO_BUILD="0", UCM_RC_PUBLISH="0", UCM_INSTALL_ROOT=str(ROOT), UCM_SITE_DIR=str(SITE), **inputs)
     rc = subprocess.run(["bash", *command], env=env).returncode
     if rc:
         log("安装或预检未通过。请查看上方失败阶段，已有配置和报告已保留。")
@@ -231,11 +233,38 @@ def prepare(command, **inputs):
     if checking:
         return 0
     log("每日看护安装和预检通过。未触发推理、演练通知或启用定时器。")
-    log("验收入口 /opt/inference-regression/deploy/daily/tc02.sh")
+    log(f"验收入口 {ROOT}/deploy/daily/tc02.sh")
     return 0
 
 
+def layout_paths(root, site):
+    """The standalone installer cannot import the yet-to-be-downloaded framework."""
+    marker = root / ".daily-deps/layout.json"
+    if marker.parent.is_symlink() or marker.is_symlink():
+        raise ValueError("部署路径文件不能是符号链接")
+    if marker.exists():
+        if not marker.is_file() or marker.stat().st_size > 4096:
+            raise ValueError("请检查 .daily-deps/layout.json")
+        saved = json.loads(marker.read_text(encoding="utf-8"))
+        if (not isinstance(saved, dict) or saved.get("root") != str(root)
+                or not isinstance(saved.get("site"), str) or site and saved["site"] != str(site)):
+            raise ValueError("请使用首次安装时固定的部署目录")
+        site = Path(saved["site"])
+    site = site or SITE
+    for path in (root, site):
+        if (not re.fullmatch(r"/[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)+", str(path))
+                or ".." in path.parts or path.resolve() != path or path.exists() and not path.is_dir()):
+            raise ValueError("请使用专用绝对路径，不含空格、符号链接或特殊字符")
+    if site == root or site in root.parents or root in site.parents:
+        raise ValueError("框架与配置目录不能相同或嵌套")
+    if not marker.exists() and (root, site) != (ROOT, SITE):
+        if (SITE / "nightly.json").exists() or site.exists() and any(site.iterdir()):
+            raise ValueError("已有部署不自动迁移。首次部署需要专用的空配置目录")
+    return root, site
+
+
 def main(argv=None):
+    global ROOT, SITE
     parser = argparse.ArgumentParser(description="首次部署 TC-02 固定 Docker 环境并预检站点配置")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--download-only", action="store_true", help="仅取包和校验，生成可转移目录")
@@ -250,7 +279,22 @@ def main(argv=None):
     parser.add_argument("--archive", type=Path, help="指定本地 tc02-a2.tar，默认查找当前目录和脚本目录")
     parser.add_argument("--ca-bundle", type=Path, help="下载用的可信 CA，默认读取 UCM_CA_BUNDLE")
     parser.add_argument("--insecure-downloads", action="store_true", help="仅跳过部署包下载的证书校验，仍核对内置 SHA-256")
+    parser.add_argument("--install-root", type=Path, help="框架绝对路径，默认 /opt/inference-regression")
+    parser.add_argument("--site-dir", type=Path, help="配置目录，默认 /etc/ucm-daily，首次安装后固定")
     args = parser.parse_args(argv)
+    if not (args.install_root or args.site_dir):
+        return run(args)
+    if args.download_only or args.verify_only:
+        raise ValueError("--install-root、--site-dir 仅用于安装或 --check")
+    previous = ROOT, SITE
+    try:
+        ROOT, SITE = layout_paths(args.install_root or ROOT, args.site_dir)
+        return run(args)
+    finally:
+        ROOT, SITE = previous
+
+
+def run(args):
     source = local_archive(args.archive)
     if args.verify_only and source is None:
         raise ValueError("未找到本地包，请将 tc02-a2.tar 与脚本放在一起或指定 --archive")
@@ -262,7 +306,7 @@ def main(argv=None):
     if not deploying and custom:
         raise ValueError("--site、--mode、--notify、--model、--image 和 --work-root 仅用于安装或 --check")
     if args.notify and args.check:
-        raise ValueError("--notify 只用于首次安装。已有站点请修改 /etc/ucm-daily/daily.env 的 UCM_NOTIFY_WHEN")
+        raise ValueError(f"--notify 只用于首次安装。已有站点请修改 {SITE}/daily.env 的 UCM_NOTIFY_WHEN")
     if deploying:
         check_host(check_only=args.check)
         if args.notify and (SITE / "nightly.json").exists():
@@ -310,7 +354,14 @@ def main(argv=None):
                         or args.site.stat().st_size > 1048576):
                     raise ValueError("--site 需要有效的本地 JSON 文件")
                 snapshot = Path(name).resolve() / "site-input.json"
-                snapshot.write_bytes(args.site.read_bytes())
+                if (args.site_dir or args.install_root) and SITE != Path("/etc/ucm-daily"):
+                    values = json.loads(args.site.read_text(encoding="utf-8"))
+                    if not isinstance(values, dict):
+                        raise ValueError("--site 需要站点配置对象")
+                    values.setdefault("mooncake", str(SITE / "mooncake.json"))
+                    snapshot.write_text(json.dumps(values), encoding="utf-8")
+                else:
+                    snapshot.write_bytes(args.site.read_bytes())
                 options["UCM_INSTALL_SITE"] = str(snapshot)
             return prepare(command, **options)
     return 0

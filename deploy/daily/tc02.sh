@@ -5,11 +5,12 @@ umask 077
 cd "$(dirname "$0")/../.."
 action=${1:-check}
 if (( $# )); then shift; fi
-config=/etc/ucm-daily/nightly.json
-envfile=/etc/ucm-daily/daily.env
-root=/opt/inference-regression
 python=/usr/bin/python3
-[[ $(uname -s) == Linux && $(uname -m) == aarch64 && $EUID == 0 && $(pwd -P) == "$root" ]] ||
+root=$(pwd -P)
+site=$("$python" scripts/daily/site_layout.py site)
+config=$site/nightly.json
+envfile=$site/daily.env
+[[ $(uname -s) == Linux && $(uname -m) == aarch64 && $EUID == 0 ]] ||
   { echo "需要在 A2 宿主机以 root 从 $root 运行" >&2; exit 2; }
 "$python" -c 'import sys; sys.exit(0 if sys.version_info >= (3,9) else "需要 /usr/bin/python3 3.9 或更新版本")'
 if [[ $action == prepare ]]; then
@@ -43,8 +44,7 @@ case "$action" in
     exec "$python" scripts/daily/tc02_site.py settings "$envfile" "$@" ;;
   check|manual|drill)
     for name in kvclient-daily.service kvclient-daily.timer; do
-      cmp -s "deploy/daily/$name" "/etc/systemd/system/$name" ||
-        { echo "请核对 /etc/systemd/system/$name，需与 $root/deploy/daily/$name 一致" >&2; exit 2; }
+      "$python" scripts/daily/site_layout.py verify "$name"
     done
     "${unit[@]}" --pipe "$python" scripts/daily/tc02_site.py verify "$config" "$action"
     case "$action" in

@@ -50,6 +50,10 @@ def status(folder, report):
     print(f'{report.get("mode")}  {report.get("phase")}  '
           f'{report.get("status") if "finished" in report else "未结束"}  '
           f'通知={report.get("notification", {}).get("state", "-")}')
+    print(f'用例={report.get("caseStatus", "-")}  归档={report.get("archiveStatus", "-")}  '
+          f'制品源={report.get("artifactProvider", "-")}  '
+          f'RC={report.get("rc", {}).get("status", "-")}  '
+          f'服务退出码={report.get("serviceExitCode", "-")}')
     if report.get("error"):
         print(report["error"])
     for name in report.get("enabledCases", ()):

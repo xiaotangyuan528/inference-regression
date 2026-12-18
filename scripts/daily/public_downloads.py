@@ -29,6 +29,18 @@ def settings(env, kinds):
     return pins
 
 
+def for_batch(env, kinds):
+    """Global policy errors stop the batch. A missing trust pin blocks only its artifact."""
+    settings(env, ())
+    pins, problems = {}, {}
+    for kind in sorted(set(kinds)):
+        try:
+            pins.update(settings(env, (kind,)))
+        except ValueError as exc:
+            problems[kind] = str(exc)
+    return pins, problems
+
+
 def public_get(url, *, limit=65536):
     """Read public refs and release manifests without changing any global HTTPS context."""
     from download import fetch

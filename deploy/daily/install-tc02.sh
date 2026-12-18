@@ -4,8 +4,13 @@ set -euo pipefail
 umask 077
 cd "$(dirname "$0")"
 kit=$(pwd -P)
-root=/opt/inference-regression
-site=/etc/ucm-daily/nightly.json
+root=${UCM_INSTALL_ROOT:-/opt/inference-regression}
+dir=${UCM_SITE_DIR:-/etc/ucm-daily}
+site=$dir/nightly.json
+for path in "$root" "$dir"; do
+  [[ $path =~ ^/[a-zA-Z0-9._-]+(/[a-zA-Z0-9._-]+)+$ && $(realpath -m "$path") == "$path" ]] || exit 2
+done
+[[ $root/ != "$dir/"* && $dir/ != "$root/"* ]] || exit 2
 action=${1:-prepare}
 [[ $action == prepare || $action == check ]] || exit 64
 [[ $(uname -s) == Linux && $(uname -m) == aarch64 && $EUID == 0 ]] ||
@@ -17,9 +22,11 @@ done
 /usr/bin/python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3,9) else "需要 /usr/bin/python3 3.9 或更新版本")'
 test -d /run/systemd/system || { echo '需要宿主机 systemd' >&2; exit 2; }
 expected=$(cat framework-commit.txt)
+branch=$(cat framework-branch.txt)
+[[ $branch =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] && git check-ref-format "refs/heads/$branch" || exit 2
 [[ $expected =~ ^[0-9a-f]{40}$ && ! -L $root && ! -L $site ]] || exit 2
 checkout() {
-  git clone --quiet --no-local --single-branch --branch codex/kvclient-case-suites "$kit/framework.bundle" "$1"
+  git clone --quiet --no-local --single-branch --branch "$branch" "$kit/framework.bundle" "$1"
   [[ $(git -C "$1" rev-parse HEAD) == "$expected" ]]
 }
 parser() {

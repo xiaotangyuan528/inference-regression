@@ -119,6 +119,25 @@ class FirstInstall(unittest.TestCase):
                 bootstrap.main(["--notify", "always"])
             prepare.assert_called_once()
 
+    @unittest.skipUnless(os.name == "posix", "A2 installation uses POSIX host directories")
+    def test_custom_deployment_paths_are_scoped_to_one_preparation(self):
+        root, site = self.work / "new-app", self.work / "new-conf"
+        argv = ["--install-root", str(root), "--site-dir", str(site), "--check",
+                "--archive", str(self.source)]
+        with patch.object(bootstrap, "check_host"), patch.object(bootstrap.subprocess, "run") as command:
+            command.return_value.returncode = 0
+            self.assertEqual(bootstrap.main(argv), 0)
+            env = command.call_args.kwargs["env"]
+            self.assertEqual(env["UCM_INSTALL_ROOT"], str(root))
+            self.assertEqual(env["UCM_SITE_DIR"], str(site))
+            self.assertEqual((bootstrap.ROOT, bootstrap.SITE), (self.checkout, self.config))
+        (root / ".daily-deps").mkdir(parents=True)
+        marker = root / ".daily-deps/layout.json"
+        marker.write_text(bootstrap.json.dumps({"root": str(root), "site": str(site)}))
+        self.assertEqual(bootstrap.layout_paths(root, None), (root, site))
+        with self.assertRaises(ValueError):
+            bootstrap.layout_paths(root, self.work / "wrong-site")
+
     def test_transfer_on_other_machine_then_install_offline(self):
         self.network.side_effect = self.serve
         with patch.object(bootstrap, "check_host", side_effect=AssertionError):

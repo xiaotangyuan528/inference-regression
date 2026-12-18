@@ -81,9 +81,10 @@ def update_kit(output, bundle, commit, manifest):
         archive.writestr(ZipInfo("framework.bundle"), bundle.read_bytes())
 
 
-def build(offline, output, manifest=None):
-    if git("branch", "--show-current").decode().strip() != BRANCH or git("status", "--porcelain"):
-        raise ValueError("Use a clean " + BRANCH + " checkout")
+def build(offline, output, manifest=None, *, branch=BRANCH):
+    if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]*", branch)
+            or git("branch", "--show-current").decode().strip() != branch or git("status", "--porcelain")):
+        raise ValueError("Use a clean " + branch + " checkout")
     commit = git("rev-parse", "HEAD").decode().strip()
     stamp = int(git("show", "-s", "--format=%ct", commit))
     # Only explicitly pinned files are admitted, regardless of the other contents of offline.
@@ -95,16 +96,17 @@ def build(offline, output, manifest=None):
         files["tools/" + name] = path
     files["tools/dsh.sha256"] = (TOOLS[DSH] + "\n").encode()
     files["framework-commit.txt"] = (commit + "\n").encode()
+    files["framework-branch.txt"] = (branch + "\n").encode("ascii")
     files["install-tc02.sh"] = git("show", commit + ":deploy/daily/install-tc02.sh")
     files["README.md"] = git("show", commit + ":docs/tc02-download.md")
     output.mkdir(parents=True, exist_ok=False)
     archive = output / "tc02-a2.tar"
     with tempfile.TemporaryDirectory() as tmp:
         bundle = Path(tmp) / "framework.bundle"
-        git("bundle", "create", str(bundle), "refs/heads/" + BRANCH, "HEAD")
+        git("bundle", "create", str(bundle), "refs/heads/" + branch, "HEAD")
         git("bundle", "verify", str(bundle))
         heads = git("bundle", "list-heads", str(bundle)).decode().splitlines()
-        if set(heads) != {commit + " HEAD", commit + " refs/heads/" + BRANCH}:
+        if set(heads) != {commit + " HEAD", commit + " refs/heads/" + branch}:
             raise ValueError("Git checkout changed during packaging")
         files[bundle.name] = bundle
         update_kit(output, bundle, commit, manifest)
@@ -123,6 +125,8 @@ def build(offline, output, manifest=None):
     entry = installer(git("show", commit + ":install.py"), commit, archive.stat().st_size, digest)
     (output / "install.py").write_bytes(entry)
     (output / "download-tc02.sh").write_bytes(git("show", commit + ":deploy/daily/download-tc02.sh"))
+    sums = "".join(sha(path) + "  " + path.name + "\n" for path in sorted(output.iterdir()) if path.is_file())
+    (output / "SHA256SUMS").write_bytes(sums.encode("ascii"))
     print(f"COMMIT={commit}\nSHA256={digest}\nRELEASE_FILES={output}")
 
 
@@ -131,5 +135,6 @@ if __name__ == "__main__":
     parser.add_argument("offline", type=Path, help="Local directory of approved tools")
     parser.add_argument("output", type=Path, help="A new directory for release files")
     parser.add_argument("--wheel-manifest-sha256", help="Verified manifest pin for the optional A2 TLS exception")
+    parser.add_argument("--branch", default=BRANCH, help="Exact clean branch to include alongside HEAD")
     args = parser.parse_args()
-    build(args.offline.resolve(), args.output.resolve(), args.wheel_manifest_sha256)
+    build(args.offline.resolve(), args.output.resolve(), args.wheel_manifest_sha256, branch=args.branch)

@@ -89,6 +89,95 @@ class Nightly(unittest.TestCase):
         target.write_bytes(payload)
         return hashlib.sha256(payload).hexdigest()
 
+    def test_mirror_multigroup_uses_one_index_and_no_github_or_rc(self):
+        origin = "https://artifacts.example.org/ci"
+        self.env["UCM_CANDIDATE_MIRROR"] = origin
+        index = dict(source_sha="a"*40, artifacts={
+            kind: dict(version=item["version"], manifest_sha256=item["lock"])
+            for kind, item in self.plan["candidates"].items()})
+
+        def read(url, **kwargs):
+            self.assertTrue(url.startswith(origin + "/"))
+            return json.dumps(index).encode() if url.endswith("/latest.json") else self.fetch(url, **kwargs)
+
+        with (patch.object(nightly.artifact_mirror, "read", side_effect=read) as fetch,
+              patch.object(delivery, "resolve", side_effect=AssertionError("unexpected GitHub access")),
+              patch.object(promotion, "evaluate", side_effect=AssertionError("unexpected RC")),
+              patch.object(preflight, "inspect", return_value=self.resources),
+              patch.object(nightly.subprocess, "run", side_effect=self.fake) as launch):
+            self.assertEqual(nightly.batch(self.path, self.folder, self.env), 0)
+        report = nightly.document(self.folder / "summary.json")
+        self.assertEqual(sum(c.args[0].endswith("/latest.json") for c in fetch.call_args_list), 1)
+        self.assertEqual(launch.call_count, 5)
+        self.assertEqual(report["artifactProvider"], "mirror")
+        self.assertEqual(report["rc"]["reason"], "read-only-provider")
+        self.assertEqual(nightly.execution_archive.verify(self.folder, report), "verified")
+
+    def test_bad_mirror_plugin_still_tests_wheel(self):
+        self.env["UCM_CANDIDATE_MIRROR"] = "https://store.local/ci"
+        index = dict(source_sha="a"*40, artifacts={
+            "wheel": dict(version=self.wheel["version"], manifest_sha256=self.wheel["lock"]),
+            "mooncake": dict(version=self.item["version"], manifest_sha256="0"*64)})
+
+        def read(url, **kwargs):
+            return json.dumps(index).encode() if url.endswith("/latest.json") else self.fetch(url, **kwargs)
+
+        with (patch.object(nightly.artifact_mirror, "read", side_effect=read),
+              patch.object(delivery, "resolve", side_effect=AssertionError("unexpected fallback")),
+              patch.object(preflight, "inspect", return_value=self.resources),
+              patch.object(nightly.subprocess, "run", side_effect=self.fake) as launch):
+            self.assertEqual(nightly.batch(self.path, self.folder, self.env), 2)
+        report = nightly.document(self.folder / "summary.json")
+        self.assertEqual(launch.call_count, 3)
+        self.assertEqual(report["repositories"]["mooncake"]["status"], "incomplete")
+        self.assertEqual(report["cases"]["TC-03"]["phase"], "release-mirror")
+        self.assertEqual(report["cases"]["TC-02"]["status"], "passed")
+
+    def test_notifier_configuration_is_independent_of_running_cases(self):
+        self.script_mode()
+        self.enable(["TC-02"])
+        self.env.update(UCM_NOTIFY_WHEN="always")
+        self.assertTrue(any("TOKEN" in item for item in nightly.environment_issues(self.env, mode="script")))
+        with (patch.object(delivery, "resolve", return_value=self.plan),
+              patch.object(preflight, "inspect", return_value=self.resources),
+              patch.object(nightly.subprocess, "run", side_effect=self.fake)):
+            self.assertEqual(nightly.batch(self.path, self.folder, self.env), 0)
+        with patch.object(nightly.subprocess, "run", return_value=Mock(returncode=1)):
+            self.assertEqual(nightly.finish_delivery(self.folder, 0, self.env), 2)
+        report = nightly.document(self.folder / "summary.json")
+        self.assertEqual(report["caseStatus"], "passed")
+        self.assertEqual(report["archiveStatus"], "written")
+        self.assertEqual(report["notification"]["state"], "unknown")
+        self.assertEqual(report["serviceExitCode"], 2)
+
+    def test_archive_failure_keeps_case_verdict_and_blocks_gate(self):
+        def save(path, data):
+            if path.name == "execution.json":
+                raise OSError("archive full")
+            original_save(path, data)
+
+        original_save = nightly.save
+        with (patch.object(nightly, "save", side_effect=save),
+              patch.object(delivery, "resolve", return_value=self.plan),
+              patch.object(preflight, "inspect", return_value=self.resources),
+              patch.object(nightly.subprocess, "run", side_effect=self.fake),
+              patch.object(promotion, "evaluate") as gate):
+            self.assertEqual(nightly.batch(self.path, self.folder, self.env), 2)
+        gate.assert_not_called()
+        report = nightly.document(self.folder / "summary.json")
+        self.assertEqual((report["caseStatus"], report["archiveStatus"], report["phase"]),
+                         ("passed", "incomplete", "archive"))
+
+    def test_tampered_execution_archive_cannot_be_accepted(self):
+        report, seen = self.acceptance_fixture()
+        (self.folder / "execution.json").write_text("{}")
+        with patch.object(acceptance, "journal_matches", return_value=True):
+            state = acceptance.check(self.root, self.path, seen)
+        self.assertEqual(state["caseStatus"], "passed")
+        self.assertEqual(state["archiveStatus"], "incomplete")
+        self.assertEqual(state["reason"], "execution-archive-incomplete")
+        self.assertEqual(state["status"], "incomplete")
+
     def test_matching(self):
         old = dict(self.item, source_sha="b" * 40)
         incompatible = dict(self.item, mooncake_sha="f" * 40)
@@ -350,6 +439,23 @@ class Nightly(unittest.TestCase):
                 self.assertEqual(nightly.document(self.folder / "summary.json")["notification"]["state"], "disabled")
             connect.assert_not_called()
             send.assert_not_called()
+
+    def test_missing_plugin_pin_only_blocks_plugin_cases(self):
+        self.script_mode()
+        self.env.update(UCM_DAILY_INSECURE_DOWNLOADS="1", UCM_DAILY_WHEEL_MANIFEST_SHA256=self.wheel["lock"])
+        wheel_only = dict(source=self.wheel["source_sha"], candidates={"wheel": self.wheel},
+                          repositories={"wheel": dict(status="ready", phase="reuse")})
+        with (patch.object(delivery, "resolve", return_value=wheel_only) as resolve,
+              patch.object(preflight, "inspect", return_value=self.resources),
+              patch.object(nightly.subprocess, "run", side_effect=self.fake) as launch):
+            self.assertEqual(nightly.batch(self.path, self.folder, self.env), 2)
+        self.assertEqual(resolve.call_args.args[0], {"wheel"})
+        self.assertEqual(launch.call_count, 3)
+        report = nightly.document(self.folder / "summary.json")
+        self.assertEqual(report["cases"]["TC-02"]["status"], "passed")
+        for name in ("TC-03", "TC-04"):
+            self.assertIn("UCM_DAILY_MOONCAKE_MANIFEST_SHA256", report["cases"][name]["error"])
+        self.assertEqual(report["rc"]["reason"], "download-tls-exception")
 
     def test_pinned_public_downloads_only_on_host_for_both_kinds(self):
         self.script_mode()

@@ -13,6 +13,7 @@ import matrix
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tasks/daily"))
 from download import download, fetch, file_sha256, validate
+import artifact_mirror
 
 ROOT = builder.OWNER
 REPOS = {("mooncake" if k == "plugin" else k): (repo, prefix + "-")
@@ -99,14 +100,20 @@ def verify_local(kind, item, output):
         raise ValueError("Candidate archive, version or source mismatch")
 
 
-def stage(kind, item, output, source, interface, *, manifest_sha=None, staged=None):
+def stage(kind, item, output, source, interface, *, manifest_sha=None, staged=None, mirror=""):
     """Download once on the host before any case is assigned a container."""
-    if item["base"] != release_base(kind, item["version"]):
+    expected = release_base(kind, item["version"])
+    if mirror:
+        if manifest_sha or staged or mirror != artifact_mirror.configured({artifact_mirror.KEY: mirror}):
+            raise ValueError("Invalid mirror download policy")
+        expected = artifact_mirror.base(mirror, kind, item["version"])
+    if item["base"] != expected:
         raise ValueError("Unexpected repository or candidate version")
     output.mkdir()
     download(item["base"], output, manifest_sha=manifest_sha, plugin=kind == "mooncake",
              lock=item["lock"], expected_source=source, expected_mc=interface,
-             **({"staged": staged, "allow_flat": True} if staged else {}))
+             **({"staged": staged, "allow_flat": True} if staged else {}),
+             **({"fetcher": artifact_mirror.read} if mirror else {}))
     verify_local(kind, item, output)
 
 

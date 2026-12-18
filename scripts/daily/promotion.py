@@ -9,6 +9,7 @@ import candidates
 import delivery
 from matrix import plans
 import releases
+import execution_archive
 from case_evidence import verify_case
 
 API = ("https://api.github.com/repos/" + candidates.SOURCES["owner"] + "/"
@@ -81,6 +82,30 @@ def publish(wheel, credential):
     return "published"
 
 
+def exclusion(report, policy):
+    """Same non-negotiable scope checks for automatic and direct evaluation."""
+    if report.get("exclusive", True) is not True:
+        return "shared-npu"
+    if report.get("trial") or report.get("replayWheel") is not None:
+        return "trial"
+    if report.get("artifactProvider", "github") != "github":
+        return "read-only-provider"
+    if report.get("downloadTlsVerified", True) is not True:
+        return "download-tls-exception"
+    if report.get("mode") not in policy["eligible_modes"]:
+        return "mode-policy"
+    if not set(policy["wheel_required"]) <= set(report.get("enabledCases", ())):
+        return "partial-scope"
+    return None
+
+
+def decide(folder, report, env, policy):
+    reason = exclusion(report, policy)
+    if reason:
+        return dict(status="not-applicable", reason=reason, required=policy["wheel_required"])
+    return evaluate(folder, report, env, policy)
+
+
 def evaluate(folder, report, env, policy=None):
     """A Mooncake failure still fails the batch but cannot reject verified UCM evidence."""
     policy = policy or plans.rules()
@@ -88,10 +113,8 @@ def evaluate(folder, report, env, policy=None):
     due = weekday == policy["weekday"]
     gate = dict(status="blocked", required=policy["wheel_required"], due=due, friday=weekday == 5, verified={})
     try:
-        if (report.get("trial") or report.get("exclusive", True) is not True or report.get("replayWheel") is not None
-                or report.get("downloadTlsVerified", True) is not True or report["mode"] not in policy["eligible_modes"]
+        if (exclusion(report, policy) or execution_archive.verify(folder, report) == "incomplete"
                 or report["phase"] != "rc-gate" or folder.name != report["batch"]
-                or not set(policy["wheel_required"]) <= set(report["enabledCases"])
                 or set(report["cases"]) != set(report["enabledCases"])
                 or not set(policy["wheel_required"]) <= set(report["configured"])):
             raise ValueError("Complete Wheel scope with an eligible orchestration mode required")

@@ -26,6 +26,8 @@ def site_template():
     site = plans.read(plans.ROOT / "examples/nightly.json")
     if "UCM_INSTALL_MODE" in os.environ:
         site["mode"] = os.environ["UCM_INSTALL_MODE"]
+    if ENV_FILE.parent != Path("/etc/ucm-daily"):
+        site["mooncake"] = str(ENV_FILE.parent / "mooncake.json")
     return site
 
 
@@ -41,8 +43,8 @@ def bootstrap_case(site):
     return name, cfg, cfg["cases"][name]
 
 
-def validate_site(env, mode="dsh"):
-    issues = nightly.environment_issues(env, mode=mode)
+def validate_site(env, mode="dsh", *, check_notification=True):
+    issues = nightly.environment_issues(env, mode=mode, check_notification=check_notification)
     if env.get("UCM_AUTO_BUILD", "0") != "0":
         issues.append(f"A2 只读取候选包，请在 {ENV_FILE} 设置 UCM_AUTO_BUILD=0")
     if env.get("UCM_RC_PUBLISH", "0") != "0":
@@ -288,8 +290,8 @@ def verify(path, action="manual"):
             validate_site(os.environ, mode)
         return
     # Case errors belong to the batch. A broken case must never suppress ready peers.
-    validate_site(os.environ, mode)
-    print(f"站点配置齐全。通知策略 {policy}。")
+    validate_site(os.environ, mode, check_notification=action == "drill")
+    print(f"站点执行配置已核对。通知策略 {policy}。")
 
 
 if __name__ == "__main__":

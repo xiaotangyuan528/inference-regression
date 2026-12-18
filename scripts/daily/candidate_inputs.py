@@ -7,6 +7,7 @@ import re
 import delivery
 import public_downloads
 import releases
+import artifact_mirror
 from download import validate
 
 
@@ -35,6 +36,9 @@ def local_item(kind, folder, pin, interface):
 
 def select(options, kinds, env, folder, cfg, check, pins):
     interface = cfg.get("mooncake_sha", "")
+    mirror = "" if options.local else artifact_mirror.configured(env)
+    if mirror:
+        return artifact_mirror.resolve(mirror, kinds, interface, releases.selection, options.version)
     transport = {"get": public_downloads.public_get} if pins else {}
     if options.local or options.version:
         kind, = kinds

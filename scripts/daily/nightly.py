@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 
 import delivery
 import candidate_inputs
+import artifact_mirror
 import run_options
 from candidates import read_token
 import images
@@ -26,6 +27,8 @@ from case_evidence import verify_run, verify_memory
 import preflight
 import public_downloads
 import host_paths
+import notification_channels as channels
+import execution_archive
 from case_config import resolve as resolve_case
 from criteria import phases, required_checks
 import plans
@@ -162,8 +165,8 @@ def execute(name, row, cmd, env, folder, entry, check, catalog=None):
         return 0
     entry["phase"] = "docker"
     index = folder / name
-    env.pop("UCM_XIAOLUBAN_TOKEN", None)
-    env.pop("UCM_XIAOLUBAN_RECEIVER", None)
+    for key in channels.HOST_ONLY:
+        env.pop(key, None)
     mode = plans.execution_mode(row)
     env.update(UCM_SESSION_INDEX=str(index), UCM_NOTIFY_WHEN="off", UCM_BATCH_MODE=mode)
     with progress.monitor(name, index, mode):
@@ -236,7 +239,7 @@ def validate_dsh(env):
         raise ValueError("Use an HTTP(S) DSH endpoint ending in /v1/messages without credentials")
 
 
-def environment_issues(env, *, check_credentials=True, mode="dsh"):
+def environment_issues(env, *, check_credentials=True, mode="dsh", check_notification=True):
     issues = []
     file = host_paths.ENV_FILE
     if mode == "dsh":
@@ -248,13 +251,7 @@ def environment_issues(env, *, check_credentials=True, mode="dsh"):
             validate_dsh(dict(env, UCM_DSH_API_KEY="present", UCM_DSH_MODEL="present"))
         except ValueError:
             issues.append(f"请修改 {file} 的 UCM_DSH_UPSTREAM，填写以 /v1/messages 结尾且不含凭据的 HTTP(S) 地址")
-    policy = env.get("UCM_NOTIFY_WHEN", "failure")
-    if policy not in ("off", "always", "failure"):
-        issues.append(f"请修改 {file} 的 UCM_NOTIFY_WHEN，可填 always、failure 或 off")
-    elif policy != "off":
-        for field in ("UCM_XIAOLUBAN_TOKEN", "UCM_XIAOLUBAN_RECEIVER"):
-            if not env.get(field, "").strip():
-                issues.append(f"请在 {file} 填写 {field}")
+    issues.extend(channels.issues(env, file, credentials=check_notification))
     try:
         host_paths.check_ca(env)
     except host_paths.Problems as exc:
@@ -337,14 +334,23 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
                 rows[name] = row
             except ERRORS as exc:
                 result["cases"][name] = blocked("configuration", f"{config} · {name} · {describe(exc)}")
-        pins = {} if options.local else public_downloads.settings(env, result["artifacts"].values())
-        result["downloadTlsVerified"] = not pins and not options.local
-        if pins:
+        mirror = "" if options.local else artifact_mirror.configured(env)
+        result["artifactProvider"] = "local" if options.local else "mirror" if mirror else "github"
+        if options.local:
+            pins, pin_errors = {}, {}
+        else:
+            pins, pin_errors = public_downloads.for_batch(env, result["artifacts"].values())
+        for name, kind in result["artifacts"].items():
+            if kind in pin_errors:
+                result["cases"][name] = blocked("configuration", pin_errors[kind])
+                rows.pop(name, None)
+        result["downloadTlsVerified"] = not (pins or pin_errors or options.local)
+        if pins or pin_errors:
             print("公开 GitHub 取包跳过证书校验，按站点可信清单摘要核对。该批次不用于 RC 发布。", flush=True)
         if not check and env.get("UCM_DAILY_DRILL") == "1":
             result["drill"] = "preflight"
             raise ValueError(DRILL_REASON)
-        problems = environment_issues(env, check_credentials=check, mode=mode)
+        problems = environment_issues(env, check_credentials=check, mode=mode, check_notification=check)
         if problems:
             result["issues"] = problems
             if not check:
@@ -400,7 +406,8 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
                         releases.stage(kind, item, Path(staging.name) / kind,
                                        result["source"], env["UCM_DAILY_MC_SHA"],
                                        **({"manifest_sha": pins[kind]} if pins else {}),
-                                       **({"staged": Path(options.local)} if options.local else {}))
+                                       **({"staged": Path(options.local)} if options.local else {}),
+                                       **({"mirror": mirror} if mirror else {}))
                         repo["download"] = "verified"
                     except ERRORS as exc:
                         repo.update(status="incomplete", phase="download", error=delivery.problem(exc))
@@ -464,8 +471,8 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
             return rc
 
         # Downloads are staged by the host. Do not forward its exceptions, proxies or credentials.
-        host_only = {"UCM_BUILD_TOKEN_FILE", "UCM_RC_TOKEN_FILE", "UCM_XIAOLUBAN_TOKEN",
-                     "UCM_XIAOLUBAN_RECEIVER", public_downloads.SWITCH, *public_downloads.PINS.values()}
+        host_only = {"UCM_BUILD_TOKEN_FILE", "UCM_RC_TOKEN_FILE", *channels.HOST_ONLY,
+                     "UCM_CANDIDATE_MIRROR", public_downloads.SWITCH, *public_downloads.PINS.values()}
         child_env = {k: v for k, v in env.items() if k not in host_only
                      and k.lower() not in ("https_proxy", "http_proxy", "all_proxy")}
         code = matrix.submit(ready, child_env, runner=run, mode=mode) if ready else 2
@@ -475,23 +482,12 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
                             2: "incomplete", 3: "workflow_error"}[code]
         result["caseStatus"] = result["status"]
         if not check:
+            result["phase"] = "archive"
+            if not execution_archive.record(folder, result, save):
+                raise ValueError("无法写入或复核执行归档 execution.json")
             result["phase"] = "rc-gate"
             save(target, result)
-            if not result["exclusive"]:
-                result["rc"] = dict(status="not-applicable", reason="shared-npu", required=policy["wheel_required"])
-            elif options.trial:
-                result["rc"] = dict(status="not-applicable", reason="trial", required=policy["wheel_required"])
-            elif pins:
-                result["rc"] = dict(status="not-applicable", reason="download-tls-exception",
-                                    required=policy["wheel_required"])
-            elif mode not in policy["eligible_modes"]:
-                result["rc"] = dict(status="not-applicable", reason="mode-policy",
-                                    required=policy["wheel_required"])
-            elif result["missingReleaseCases"]:
-                result["rc"] = dict(status="not-applicable", reason="partial-scope",
-                                    required=policy["wheel_required"])
-            else:
-                result["rc"] = promotion.evaluate(folder, result, env, policy)
+            result["rc"] = promotion.decide(folder, result, env, policy)
             if result["rc"]["status"] in {"error", "blocked"} and code == 0:
                 code, result["status"] = 2, "incomplete"
         result["phase"] = "finished"
@@ -510,6 +506,8 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
             except OSError:
                 result["cleanupWarning"] = "Could not remove temporary input directory"
         result.update(exitCode=code, finished=time.time())
+        if not check and "archiveStatus" not in result:
+            execution_archive.record(folder, result, save)
         save(target, result)
         print_issues(result)
     return code
@@ -521,13 +519,16 @@ def notify(folder, code, env):
         return "disabled" if when == "off" else "not-required"
     (folder / "run-id").write_text(folder.name)
     (folder / "exit-code").write_text(str(code))
-    env = {k: v for k, v in env.items() if not k.startswith("UCM_") or k.startswith("UCM_XIAOLUBAN_")}
+    env = channels.environment(env)
     with (folder / "notification.log").open("w") as log:
         sent = subprocess.run([sys.executable, str(Path(__file__).with_name("notify.py")), str(folder)],
                               env=env, stdout=log, stderr=subprocess.STDOUT, timeout=35)
     receipt = folder / "notification.json"
-    if sent.returncode == 0 and receipt.is_file() and document(receipt)["state"] == "confirmed":
-        return "confirmed"
+    if sent.returncode == 0 and receipt.is_file():
+        saved = document(receipt)
+        if (saved.get("channel", "xiaoluban") == channels.name(env)
+                and saved.get("state") == channels.channel(env).delivered):
+            return saved["state"]
     return "unknown"
 
 
@@ -535,6 +536,7 @@ def finish_delivery(folder, code, env):
     """Preserve the case verdict. A missing required receipt fails the service separately."""
     path = folder / "summary.json"
     report = document(path)
+    report["notificationChannel"] = channels.name(env)
     report["notification"] = {"state": "pending", "policy": env.get("UCM_NOTIFY_WHEN", "failure")}
     save(path, report)
     try:

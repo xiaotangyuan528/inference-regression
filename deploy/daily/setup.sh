@@ -2,9 +2,9 @@
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/../.."
-[[ $(pwd -P) == /opt/inference-regression ]] || { echo 'Deploy checkout at /opt/inference-regression'; exit 2; }
 /usr/bin/python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else "需要 /usr/bin/python3 3.9 或更新版本")'
-dir=/etc/ucm-daily
+dir=$(/usr/bin/python3 scripts/daily/site_layout.py site)
+/usr/bin/python3 scripts/daily/site_layout.py bind
 install -d -m 700 "$dir"
 seed() {
   if [[ ! -e "$dir/$2" ]]; then install -m 600 "$1" "$dir/$2"; fi
@@ -21,8 +21,11 @@ else
 fi
 seed deploy/daily/daily.env.example daily.env
 seed deploy/daily/mooncake.example.json mooncake.json
+rendered=$(mktemp -d)
+trap 'rm -rf -- "$rendered"' EXIT
 for unit in kvclient-daily.service kvclient-daily.timer kvclient-master.service; do
-  install -m 644 "deploy/daily/$unit" "/etc/systemd/system/$unit"
+  /usr/bin/python3 scripts/daily/site_layout.py render "$unit" > "$rendered/$unit"
+  install -m 644 "$rendered/$unit" "/etc/systemd/system/$unit"
 done
 systemctl daemon-reload
-echo 'Units installed. Review /etc/ucm-daily before enabling the timer.'
+echo "Units installed. Review $dir before enabling the timer."

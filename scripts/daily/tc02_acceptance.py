@@ -3,52 +3,30 @@ import argparse
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 
 import nightly
+import execution_archive
+import artifact_mirror
 from case_evidence import verify_case
 from host_paths import SITE, output_paths
 import releases
 from evidence import document
 import plans
 
-SERVICE = "kvclient-daily.service"
-TIMER = "kvclient-daily.timer"
-DRILL = "kvclient-daily-drill.service"
-
-
-def journal_matches(folder, report, unit=SERVICE):
-    invocation = report["host"].get("invocationId", "")
-    if not re.fullmatch("[0-9a-f]{32}", invocation):
-        return False
-    try:
-        log = subprocess.check_output(
-            ["journalctl", "--no-pager", "-q", "-o", "cat", "_SYSTEMD_UNIT=" + unit,
-             "_SYSTEMD_INVOCATION_ID=" + invocation],
-            text=True, errors="replace", stderr=subprocess.DEVNULL, timeout=30)
-    except (OSError, subprocess.SubprocessError):
-        return False
-    return ("BATCH_REPORT=" + str(folder / "summary.json")) in log.splitlines()
+import notification_channels as channels
+import scheduler_evidence as scheduler
+from scheduler_evidence import DRILL, TIMER, journal_matches
 
 
 def timer_matches(folder, report):
-    host = report["host"]
-    trigger = host.get("triggerTimeUs")
-    # TriggeredBy= lists possible triggers. Neither it nor a start near 01:00 proves a timer fired.
-    return (host.get("triggerUnit") == TIMER and type(trigger) is int
-            and 0 < trigger <= report["started"] * 1_000_000
-            and journal_matches(folder, report))
+    return scheduler.timer_matches(folder, report, verify=journal_matches)
 
 
 def receipt(folder, report):
     try:
-        return (report["notification"] == {"state": "confirmed", "policy": "always"}
-                and document(folder / "notification.json")["state"] == "confirmed"
-                and (folder / "run-id").read_text().strip() == folder.name
-                and (folder / "exit-code").read_text().strip() == str(report["exitCode"])
-                and report["deliveryFinished"] >= report["finished"])
+        return channels.receipt_matches(folder, report, document(folder / "notification.json"))
     except (OSError, ValueError, TypeError, KeyError):
         return False
 
@@ -98,7 +76,7 @@ def recovery(previous, current, received):
         return "failure-journal-missing"
     if not receipt(folder, report):
         return "failure-receipt-unconfirmed"
-    return "confirmed" if folder.name in received else "failure-WeLink-unconfirmed"
+    return "confirmed" if folder.name in received else "failure-delivery-unconfirmed"
 
 
 def check_drill(root, config, started):
@@ -160,9 +138,15 @@ def check(root, config, received=(), batch=None):
         return dict(result, reason="missing-or-conflicting-daily-scope")
     if len(selected) == 1:
         result["phase"] = report["cases"][selected[0]].get("phase", report.get("phase"))
+    result["archiveStatus"] = execution_archive.verify(folder, report)
     result["timerJournal"] = timer_matches(folder, report)
     result["notificationReceipt"] = receipt(folder, report)
-    result["weLinkConfirmedByOperator"] = folder.name in received
+    result["notificationChannel"] = report.get("notificationChannel", "xiaoluban")
+    result["notificationState"] = report.get("notification", {}).get("state", "unknown")
+    result["confirmedByOperator"] = folder.name in received
+    if result["notificationChannel"] == "xiaoluban":
+        result["weLinkConfirmedByOperator"] = result["confirmedByOperator"]
+    result["scheduleEvidence"] = "verified" if result["timerJournal"] else "unconfirmed"
     if (report.get("phase") != "finished" or report.get("caseStatus") != "passed"
             or report.get("status") != "passed" or report.get("exitCode") != 0
             or report.get("cleanupWarning") or report.get("rc", {}).get("status") not in {"not-applicable", "eligible", "published", "already-published"}
@@ -170,15 +154,19 @@ def check(root, config, received=(), batch=None):
         return dict(result, reason="batch-not-passed-or-not-finished")
     try:
         cases = {}
+        mirror = artifact_mirror.configured(os.environ)
         for name in selected:
             row = nightly.expand_case(cfg, name)
             entry = report["cases"][name]
             kind = nightly.matrix.artifact(name, row)
             package = report["candidates"][kind]
             repo = report["repositories"][kind]
-            if (package["source_sha"] != report["source"] or repo["status"] != "ready"
+            base = (artifact_mirror.base(mirror, kind, package["version"]) if mirror
+                    else releases.release_base(kind, package["version"]))
+            if (report.get("artifactProvider", "github") != ("mirror" if mirror else "github")
+                    or package["source_sha"] != report["source"] or repo["status"] != "ready"
                     or repo["version"] != package["version"] or repo["download"] != "verified"
-                    or package["base"] != releases.release_base(kind, package["version"])
+                    or package["base"] != base
                     or (kind == "mooncake" and package["mooncake_sha"] != cfg["mooncake_sha"])):
                 return dict(result, reason="candidate-mismatch", case=name)
             if entry.get("planSha256") != plans.digest(row["profile"]):
@@ -198,12 +186,15 @@ def check(root, config, received=(), batch=None):
             result.update(item)
             if item["artifact"] == "wheel":
                 result["wheelSha256"] = item["sha256"]
+        result["executionStatus"] = "passed" if result["resourcesReleased"] else "incomplete"
         result["recovery"] = recovery(rows[1] if len(rows) > 1 else None, report, received)
     except nightly.ERRORS as exc:
         return dict(result, reason="evidence-recheck-failed", errorType=type(exc).__name__)
+    if result["archiveStatus"] == "incomplete":
+        return dict(result, reason="execution-archive-incomplete")
     if report.get("downloadTlsVerified", True) is not True:
         return dict(result, reason="download-tls-exception")
-    if (result["timerJournal"] and result["notificationReceipt"] and result["weLinkConfirmedByOperator"]
+    if (result["timerJournal"] and result["notificationReceipt"] and result["confirmedByOperator"]
             and result["resourcesReleased"] and result["recovery"] == "confirmed"
             and report.get("serviceExitCode") == 0):
         result["status"] = "passed"
@@ -215,7 +206,7 @@ def main():
     parser.add_argument("--config", type=Path, default=SITE)
     parser.add_argument("--archive", type=Path, default=Path(output_paths(os.environ)["UCM_DAILY_ARCHIVE"]))
     parser.add_argument("--received", nargs="+", default=[], metavar="batch.ID",
-                        help="Only batch IDs actually observed in WeLink by the operator")
+                        help="Only batch IDs actually received by the operator")
     parser.add_argument("--batch", help="Recheck a named batch, default: most recent non-check run")
     parser.add_argument("--record", action="store_true", help="Save a separate report on full acceptance only")
     parser.add_argument("--check-drill", type=float, metavar="START_TIME")

@@ -1,0 +1,87 @@
+"""Host-only channel selection. A local outbox never asserts remote delivery."""
+from dataclasses import dataclass
+from pathlib import Path
+from urllib.parse import urlsplit
+
+SWITCH = "UCM_NOTIFY_CHANNEL"
+POLICY = "UCM_NOTIFY_WHEN"
+XIAOLUBAN = "http://xiaoluban.rnd.huawei.com:80/"
+
+
+@dataclass(frozen=True)
+class Channel:
+    script: str
+    required: tuple
+    endpoint: str = ""
+    label: str = ""
+    delivered: str = "confirmed"
+
+
+CHANNELS = {
+    "xiaoluban": Channel("xiaoluban.py", ("UCM_XIAOLUBAN_TOKEN", "UCM_XIAOLUBAN_RECEIVER"),
+                         XIAOLUBAN, "小鲁班"),
+    "outbox": Channel("outbox.py", (), delivered="recorded"),
+}
+HOST_ONLY = frozenset({SWITCH, *(key for entry in CHANNELS.values() for key in entry.required)})
+
+
+def name(env):
+    if env.get(POLICY) == "off":
+        return "disabled"
+    key = env.get(SWITCH, "xiaoluban")
+    return key if key in CHANNELS else "invalid"
+
+
+def channel(env):
+    key = name(env)
+    if key not in CHANNELS:
+        raise ValueError("请检查 UCM_NOTIFY_CHANNEL 和 UCM_NOTIFY_WHEN")
+    return CHANNELS[key]
+
+
+def issues(env, file, credentials=True):
+    if env.get(POLICY, "failure") not in ("off", "failure", "always"):
+        return [f"请修改 {file} 的 {POLICY}，可填 always、failure 或 off"]
+    if name(env) == "disabled":
+        return []
+    if name(env) == "invalid":
+        return [f"请修改 {file} 的 {SWITCH}，可填 {'、'.join(CHANNELS)}"]
+    return [f"请在 {file} 填写 {key}" for key in channel(env).required
+            if credentials and not env.get(key, "").strip()]
+
+
+def probe(env, file, connect, getproxies, proxy_bypass):
+    if name(env) == "disabled":
+        return []
+    adapter = channel(env)
+    if not adapter.endpoint:
+        return []
+    host = urlsplit(adapter.endpoint).hostname
+    proxy = getproxies().get("http")
+    via_proxy = proxy and not proxy_bypass(host)
+    try:
+        endpoint = proxy if via_proxy else adapter.endpoint
+        connect(endpoint if "://" in endpoint else "http://" + endpoint, env.get("UCM_CA_BUNDLE"))
+    except (OSError, ValueError, OverflowError):
+        return [f"{adapter.label}{'代理' if via_proxy else '服务'}连接失败。检查宿主机到 "
+                f"{host} 的网络及 {file} 的 http_proxy 和 no_proxy"]
+    return []
+
+
+def environment(env):
+    # Never share model keys, build/publish tokens or another channel's credentials.
+    allowed = {"PATH", "HOME", "LANG", "LC_ALL", "PYTHONUTF8", "SSL_CERT_FILE", SWITCH,
+               *channel(env).required}
+    return {key: value for key, value in env.items()
+            if key in allowed or key.lower() in ("http_proxy", "https_proxy", "no_proxy")}
+
+
+def receipt_matches(folder: Path, report, receipt):
+    # Legacy receipts predate the channel field and were always from Xiaoluban.
+    key = report.get("notificationChannel", "xiaoluban")
+    return (key in CHANNELS and CHANNELS[key].delivered == "confirmed"
+            and receipt.get("channel", "xiaoluban") == key and receipt.get("state") == "confirmed"
+            and report.get("notification") == {"state": "confirmed", "policy": "always"}
+            and (folder / "run-id").read_text().strip() == folder.name
+            and (folder / "exit-code").read_text().strip() == str(report["exitCode"])
+            and report["deliveryFinished"] >= report["finished"])

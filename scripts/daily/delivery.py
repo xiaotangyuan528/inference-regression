@@ -17,18 +17,19 @@ from urllib.error import HTTPError, URLError
 import candidates
 import matrix
 import releases
+from host_paths import ENV_FILE
 
 
 def network_issue(exc):
     """Keep URLs, proxy credentials, response bodies and signed queries out of reports."""
     reason = getattr(exc, "reason", exc)
     if isinstance(reason, socket.gaierror):
-        return ("GitHub 或代理域名解析失败。核对宿主机 DNS 及 /etc/ucm-daily/daily.env 的 "
+        return (f"GitHub 或代理域名解析失败。核对宿主机 DNS 及 {ENV_FILE} 的 "
                 "https_proxy、no_proxy。systemd 不会自动继承登录终端的代理")
     if isinstance(reason, ssl.SSLCertVerificationError):
-        return "GitHub 证书链校验失败。请在 /etc/ucm-daily/daily.env 设置可信 UCM_CA_BUNDLE"
+        return f"GitHub 证书链校验失败。请在 {ENV_FILE} 设置可信 UCM_CA_BUNDLE"
     if isinstance(exc, URLError) and not isinstance(exc, HTTPError):
-        return "GitHub 连接失败。请检查 /etc/ucm-daily/daily.env 的代理和宿主机网络"
+        return f"GitHub 连接失败。请检查 {ENV_FILE} 的代理和宿主机网络"
     return None
 
 
