@@ -26,13 +26,16 @@ site = plans.read(Path('/etc/ucm-daily/nightly.json'))
 if site.get('version') != 2 or site.get('environment', 'a2') != 'a2':
     sys.exit('需要现有 A2 版本 2 站点')
 resources = site.get('resources', {})
+trial = plans.read(Path('testcases/kvclient/TC-02/shared-a2.yaml'))
+budget = trial['gpu_memory_utilization']
+minimum = max(trial['min_free_hbm_mb'], resources.get('min_free_hbm_mb', 0))
 site.update(mode='script', test_root='testcases', suites=['kvclient'],
-            resources=dict(resources, exclusive=False, gpu_memory_utilization=0.8,
-                           min_free_hbm_mb=max(53000, resources.get('min_free_hbm_mb', 0))))
+            resources=dict(resources, exclusive=False, gpu_memory_utilization=budget,
+                           min_free_hbm_mb=minimum))
 cfg = plans.site_config(site)
 if cfg['enabled_cases'] != ['TC-02'] or 'TC-02' in cfg['errors']:
     sys.exit('本次只允许运行 TC-02，请核对试跑版本')
 Path(sys.argv[1]).write_text(json.dumps(site), encoding='utf-8')
-print('TC-02 | script | rc7 | TP8 | 共享 NPU | vLLM 0.80 | 不通知、不发布')
+print(f'TC-02 | script | rc7 | TP8 | 共享 NPU | vLLM {budget:.2f} | 每卡至少 {minimum} MB 空闲 | 不通知、不发布')
 PY
 /usr/bin/python3 -u scripts/daily/nightly.py "$trial/nightly.json" --shared --replay-wheel 0.1.0rc7

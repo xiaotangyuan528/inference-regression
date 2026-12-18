@@ -106,6 +106,11 @@ start_engine() {
   engine=$!
   printf "%s\n" "$engine" > "$pidfile"
   while ((SECONDS < deadline)); do
+    # EngineCore can fail while the HTTP parent stays alive. Do not wait for the readiness timeout.
+    if tail -c 131072 "$session/$1.log" 2>/dev/null | grep -F 'ValueError: No available memory for the cache blocks' >/dev/null; then
+      echo "KV cache memory exhausted during engine startup. See $session/$1.log" >&2
+      return 2
+    fi
     if ! kill -0 "$engine" 2>/dev/null; then
       echo "Engine exited. See $session/$1.log" >&2
       return 2

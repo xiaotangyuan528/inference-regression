@@ -169,6 +169,27 @@ esac
         self.assertIn(b"batch mode mismatch", run.stderr)
         self.assertFalse((self.root / "args").exists())
 
+    def test_cache_allocation_error_ends_wait_even_if_http_parent_lives(self):
+        self.stub("python", "echo '{}'")
+        self.stub("git", "echo fixture")
+        self.stub("curl", "exit 7")
+        self.stub("vllm", """
+echo 'ValueError: No available memory for the cache blocks. Try increasing gpu_memory_utilization'
+for i in {1..50}; do
+    [[ -d $HOME && ! -e $HOME/test-finished ]] || exit 0
+    sleep 0.2
+done
+""")
+        env = dict(self.env, RUN_OUTPUT=str(self.root), RUN_ID="test-start", UCM_SOURCE_DIR=str(self.root),
+                   UCM_ENGINE_READY_SECONDS="30")
+        try:
+            result = subprocess.run(["bash", str(ROOT / "examples/existing-vllm/managed-task.sh"), "start"],
+                                    env=env, capture_output=True, text=True, timeout=8)
+            self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+            self.assertIn("KV cache memory exhausted", result.stderr)
+        finally:
+            (self.root / "test-finished").touch()
+
     def test_engine_cleanup_checks_exact_run_id_even_without_gnu_grep(self):
         # The real entry must reject a matching substring elsewhere in /proc and never log it.
         self.stub("grep", "exit 2\n")

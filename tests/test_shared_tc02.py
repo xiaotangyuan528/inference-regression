@@ -1,4 +1,5 @@
 """Two existing jobs on each card must survive the TC-02 functional trial."""
+import json
 import os
 import subprocess
 import sys
@@ -33,6 +34,31 @@ class SharedTC02(unittest.TestCase):
         self.assertEqual(engine_args(self.row["profile"])[-2:], ["--gpu-memory-utilization", "0.8"])
         default = nightly.plans.load(ROOT / "examples/nightly.json")
         self.assertNotIn("--gpu-memory-utilization", engine_args(default["cases"]["TC-02"]["profile"]))
+
+    def test_trial_budget_checks_all_cards_and_keeps_stricter_site_floor(self):
+        script = (ROOT / "testcases/kvclient/TC-02/run-shared.sh").read_text(encoding="utf-8")
+        setup = script.split("<<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            source, trial = Path(tmp, "site.json"), Path(tmp, "trial.json")
+            setup = setup.replace("/etc/ucm-daily/nightly.json", source.as_posix())
+            for site_minimum, minimum in [(50000, 58000), (60000, 60000)]:
+                source.write_text(json.dumps(dict(version=2, mode="dsh",
+                                                  resources=dict(min_free_hbm_mb=site_minimum))))
+                result = subprocess.run([sys.executable, "-c", setup, str(trial)], cwd=ROOT,
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("vLLM 0.85", result.stdout)
+                cfg = nightly.plans.load(trial, shared=True)
+                row = {**cfg["defaults"], **cfg["cases"]["TC-02"]}
+                self.assertEqual(cfg["mode"], "script")
+                self.assertEqual(row["min_free_hbm_mb"], minimum)
+                self.assertEqual(engine_args(row["profile"])[-2:], ["--gpu-memory-utilization", "0.85"])
+                self.assertEqual(json.loads(source.read_text())["mode"], "dsh")
+                enough = self.info.replace("7480", str(65536 - minimum))
+                preflight.device_snapshot(enough, row)
+                for used in (65537 - minimum, 58877):
+                    with self.assertRaisesRegex(ValueError, "NPU 0 剩余"):
+                        preflight.device_snapshot(self.info.replace("7480", str(used), 1), row)
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "A2 Bash entry")
     def test_shell_isolates_tls_flags_without_changing_parent_or_proxy(self):

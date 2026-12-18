@@ -1,0 +1,4 @@
+# 单独联调使用。正式站点沿用自己的独占策略。
+# 910B3 的 64 GiB × 0.85 约为 55,706 MiB，启动前额外保留约 2.2 GiB。
+gpu_memory_utilization: 0.85
+min_free_hbm_mb: 58000
