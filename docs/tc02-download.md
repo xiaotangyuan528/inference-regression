@@ -11,7 +11,8 @@
 在 A2 宿主机上以 root 执行，将更新包放在代码目录以外。通过可信连接下载并对照本版发布页的 SHA-256。仅检查文件可执行 `/usr/bin/python3 update-tc02.pyz --verify-only`。
 
 ```bash
-curl -q -fLsS --proto '=https' --proto-redir '=https' --retry 3 -o update-tc02.pyz https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261218.7/update-tc02.pyz
+curl -q -fLsS --proto '=https' --proto-redir '=https' --retry 3 -o update-tc02.pyz https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261218.7/update-tc02.pyz &&
+echo '976babeced22f99164edce15da87878b0950ef1a72acd93bd79bfbeafc0b9a23  update-tc02.pyz' | sha256sum -c - &&
 /usr/bin/python3 update-tc02.pyz --notify off --run
 ```
 

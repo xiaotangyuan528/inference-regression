@@ -146,6 +146,12 @@ python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 - [Mooncake 插件 0.1.0rc2](https://github.com/xiaotangyuan528/Mooncake/releases/tag/kvclient-mooncake-0.1.0rc2) 由[插件仓工作流](https://github.com/xiaotangyuan528/Mooncake/actions/runs/50242151311)生成。接口版本为 `80cfb69d8e04fc5a1c0c3ddcda628b95fbc1fb1c`。两份产物均为候选，未执行周级放行。
 - 出包工作站可执行 `python3 scripts/daily/delivery.py --config examples/nightly.json --both --verify` 做只读核对。仅在已授权的出包环境使用 `--build` 补齐缺包。A2 站点配置保持 `UCM_AUTO_BUILD=0`、`UCM_RC_PUBLISH=0`。
 
+### A2 .7 部署验证 · 2026-12-18
+
+- [更新包](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261218.7/update-tc02.pyz)和完整包绑定[框架 68e8d2b](https://github.com/xiaotangyuan528/inference-regression/commit/68e8d2bba8a3d98b3b9eceaf863f954c17811069)。更新文件 SHA-256 为 `976babeced22f99164edce15da87878b0950ef1a72acd93bd79bfbeafc0b9a23`，完整包 SHA-256 为 `25016866e657381c8d9d5d04fab57bb5fa269bc27d0e1d200098cc6a097d84cc`。
+- Linux Python 3.9.9 与 3.12 各通过同一套 249 项 Python 测试。模拟站点使用实际打包文件验证了首次安装、预检失败后修正模型路径、.5 和 .6 升级、同版复检和转交正式服务。升级前后核对了模型及镜像配置、服务单元、定时器和 YAML 依赖的摘要。系统服务、网络和设备为模拟，未修改 A2。
+- 重新跑隔离 Docker 失败恢复演练。首次启动失败运行 `3d067667-bf65-4402-b255-0052540b1175`，耗时 4.091 秒，报告定位到缓存块分配失败。下一轮 `076a01d6-5455-46e6-97d5-bee9127c9b41` 复用同一测试环境，六步通过。两轮均观测到容器及模拟设备已释放。实际 A2 上请先核对两次启动的 KV 空间、逐层写入、外部命中与回读结果。
+
 ### 框架回归与历史实机结果
 
 当前部署包见 [tc02-a2-20261218.7](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261218.7)。离线环境为 Linux x86_64、Python 3.12、Node.js 24、Docker 和 DSH。使用真实 Docker 和 DSH 程序，模型网关由本地模拟服务响应。设备、候选包、业务推理、缓存观测和通知由测试数据模拟。
@@ -220,5 +226,5 @@ python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 - [站点配置](tc02-download.md#已有站点的通知代理和证书)统一管理通知策略和宿主机 HTTPS 代理。默认验证证书。必要时可以只为公开取包设置例外并固定可信清单摘要。制品校验、业务判定和通知策略相互独立。此类批次不能用于 RC 放行或完整交付验收。
 - 工作站访问 GitHub，两种证书策略均选中上游 `1e04364` 对应的 `0.1.0rc7` 并复核清单。下载的 Wheel 摘要为 `61108afcd5d90f1d6bb28e108d9471cbf64e9c843e03cb32497ed5624fa6f86f`。本次未在 A2 启动服务。
 - Linux Python 3.9.9、真实 Docker 的脚本编排演练中，关闭通知并设置清单摘要，TC-02（`5f326f5d-7fba-4188-b082-5ef6d04b4e80`）和临时扩展组均完成，服务退出码为 0。用例输入、模型推理、硬件和候选源使用模拟数据。未调用 DSH 模型网关，未发送通知。
-- [版本 .6](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261218.7) 的[安装器 d07b7d5](https://github.com/xiaotangyuan528/inference-regression/commit/d07b7d543b698472a54bb3d706ba07e5e70d1f5c)固定[框架 2c080d3](https://github.com/xiaotangyuan528/inference-regression/commit/2c080d326fd1281f77affcc3f320ea13f463f2f5)。匿名回读 6 个发布文件，完整包 SHA-256 为 `ec5842aed21a2a69d8c3b9bf92e6f01db55c97ad5c2ccfc8771394b00b3bd9cd`。部署包在线下载与离线核验均通过。
-- 在 Python 3.9.9 隔离环境中用[增量包](tc02-download.md#从-5-增量更新到-6)将 .5 更新到 .6，核对服务单元、定时器、站点模型配置、YAML 依赖均未改变。复测设置通知、导入模拟代理、恢复证书校验及离线计划。两种证书策略均通过本地代理路由测试。另用模拟设备与服务完成首次安装、同版复检和手动触发转交。A2 上的代理可达性、完整推理和缓存结果仍以现场批次报告为准。
+- [版本 .6](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261217.6) 的[安装器 d07b7d5](https://github.com/xiaotangyuan528/inference-regression/commit/d07b7d543b698472a54bb3d706ba07e5e70d1f5c)固定[框架 2c080d3](https://github.com/xiaotangyuan528/inference-regression/commit/2c080d326fd1281f77affcc3f320ea13f463f2f5)。匿名回读 6 个发布文件，完整包 SHA-256 为 `ec5842aed21a2a69d8c3b9bf92e6f01db55c97ad5c2ccfc8771394b00b3bd9cd`。部署包在线下载与离线核验均通过。
+- 在 Python 3.9.9 隔离环境中用[增量包](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261217.6/update-from-5.bundle)将 .5 更新到 .6，核对服务单元、定时器、站点模型配置、YAML 依赖均未改变。复测设置通知、导入模拟代理、恢复证书校验及离线计划。两种证书策略均通过本地代理路由测试。另用模拟设备与服务完成首次安装、同版复检和手动触发转交。A2 上的代理可达性、完整推理和缓存结果仍以现场批次报告为准。
