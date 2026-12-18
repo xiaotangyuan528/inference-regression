@@ -88,10 +88,10 @@ def evaluate(folder, report, env, policy=None):
         if (report.get("exclusive", True) is not True or report.get("replayWheel") is not None
                 or report.get("downloadTlsVerified", True) is not True or report["mode"] not in policy["eligible_modes"]
                 or report["phase"] != "rc-gate" or folder.name != report["batch"]
-                or not set(policy["scope"]) <= set(report["enabledCases"])
+                or not set(policy["wheel_required"]) <= set(report["enabledCases"])
                 or set(report["cases"]) != set(report["enabledCases"])
-                or not set(policy["scope"]) <= set(report["configured"])):
-            raise ValueError("Full batch with an eligible orchestration mode required")
+                or not set(policy["wheel_required"]) <= set(report["configured"])):
+            raise ValueError("Complete Wheel scope with an eligible orchestration mode required")
         wheel = report["candidates"].get("wheel")
         if not wheel or wheel["source_sha"] != report["source"]:
             raise ValueError("No Wheel for the selected source")
@@ -100,6 +100,10 @@ def evaluate(folder, report, env, policy=None):
         gate.update(version=wheel["version"], sha256=wheel["sha256"], source=wheel["source_sha"])
         for name in policy["wheel_required"]:
             gate["checking"] = name
+            release = report["cases"][name].get("release", {})
+            if (not isinstance(release, dict) or release.get("status") != "observed"
+                    or release.get("containerRemoved") is not True):
+                raise ValueError("Wheel case resource release could not be verified")
             run_id = verify_wheel_case(folder, name, report["cases"][name], wheel, mode=report["mode"])
             if run_id in gate["verified"].values():
                 raise ValueError("Duplicate run ID")

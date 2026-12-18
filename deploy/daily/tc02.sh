@@ -50,7 +50,23 @@ case "$action" in
         exec "${unit[@]}" --pipe "$python" scripts/daily/nightly.py "$config" --check ;;
       manual)
         # A manual invocation checks the normal service but cannot prove scheduled activation.
-        exec systemctl start kvclient-daily.service ;;
+        service=kvclient-daily.service
+        case $(systemctl show -p ActiveState --value "$service") in
+          inactive|failed) ;;
+          *) echo '已有任务运行或服务状态不明，本次未重复启动。' >&2; exit 2 ;;
+        esac
+        # Follow only the service journal. Interrupting the viewer must never kill a model or a peer job.
+        journalctl --quiet --no-pager --output=cat --unit="$service" --since="@$(date +%s)" --follow &
+        viewer=$!
+        stop_viewer() {
+          kill "$viewer" 2>/dev/null || true
+          wait "$viewer" 2>/dev/null || true
+        }
+        trap stop_viewer EXIT
+        rc=0
+        systemctl start "$service" || rc=$?
+        sleep 1
+        exit "$rc" ;;
       drill)
         if systemctl is-active --quiet kvclient-daily.service; then echo '正式任务正在运行' >&2; exit 2; fi
         echo '本次异常演练会发送一条配置异常通知。不会修改正式凭据、制作候选包或启动推理。'

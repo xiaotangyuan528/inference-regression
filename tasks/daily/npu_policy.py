@@ -1,10 +1,40 @@
 """Validated per-engine NPU budgets. Sharing is opt-in, independent of the controller."""
+import re
 
 BUDGETS = {
     "vllm_ascend": ("gpu_memory_utilization", "--gpu-memory-utilization"),
     "sglang": ("mem_fraction_static", "--mem-fraction-static"),
 }
 FIELDS = {"exclusive", *(field for field, _ in BUDGETS.values())}
+LAUNCH_ENV = {
+    "UCM_ASCEND_INIT": r"[01]",
+    "HCCL_OP_EXPANSION_MODE": r"AIV|AI_CPU|HOST",
+    "HCCL_BUFFSIZE": r"[1-9][0-9]{0,4}",
+    "PYTORCH_NPU_ALLOC_CONF": r"expandable_segments:(True|False)",
+}
+
+
+def settings(engine, tuning, resources, overrides):
+    """A case can request a higher HBM floor, never relax site isolation or inject commands."""
+    field, _ = BUDGETS[engine]
+    if not isinstance(tuning, dict) or set(tuning) - {field, "min_free_hbm_mb", "launch_env"}:
+        raise ValueError("Invalid per-engine resource profile")
+    validate(tuning)
+    selected = {}
+    if field in tuning:
+        selected[field] = overrides.get(field, tuning[field])
+    if "min_free_hbm_mb" in tuning:
+        floors = (resources["min_free_hbm_mb"], tuning["min_free_hbm_mb"])
+        if any(type(v) is not int or v <= 0 for v in floors):
+            raise ValueError("resources.min_free_hbm_mb 需填写正整数")
+        selected["min_free_hbm_mb"] = max(floors)
+    if "launch_env" in tuning:
+        env = tuning["launch_env"]
+        if (not isinstance(env, dict) or any(k not in LAUNCH_ENV or not isinstance(v, str)
+                or not re.fullmatch(LAUNCH_ENV[k], v) for k, v in env.items())):
+            raise ValueError("Invalid launch_env NPU settings")
+        selected["launch_env"] = env
+    return selected
 
 
 def validate(resources):

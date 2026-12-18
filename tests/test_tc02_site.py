@@ -102,6 +102,21 @@ class Site(unittest.TestCase):
         self.assertEqual(target.stat().st_mode & 0o777, 0o600)
 
     @unittest.skipUnless(os.name == "posix", "Linux file owner and modes")
+    def test_explicit_download_settings_retire_only_site_tls_exceptions(self):
+        target = self.folder / "daily.env"
+        for flag in ("--insecure-downloads", "--verify-downloads"):
+            target.write_text("GIT_SSL_NO_VERIFY=true\nHARNESS_ALLOW_INSECURE_TLS=1\n"
+                              "UCM_CA_BUNDLE=/opt/company-ca.pem\n# keep TLS notes\n")
+            target.chmod(0o600)
+            site.settings(target, "--notify", "off")
+            self.assertIn("GIT_SSL_NO_VERIFY=true", target.read_text())
+            site.settings(target, flag)
+            updated = target.read_text()
+            self.assertNotIn("GIT_SSL_NO_VERIFY", updated)
+            self.assertNotIn("HARNESS_ALLOW_INSECURE_TLS", updated)
+            self.assertIn("UCM_CA_BUNDLE=/opt/company-ca.pem\n# keep TLS notes", updated)
+
+    @unittest.skipUnless(os.name == "posix", "Linux file owner and modes")
     def test_invalid_update_never_partially_changes_site_or_echoes_credentials(self):
         target = self.folder / "daily.env"
         raw = "UCM_NOTIFY_WHEN=always\n"

@@ -10,6 +10,10 @@
 | TC-04 | SGLang | Mooncake | DeepSeek-V4.1-Flash | 整 Block | [用例](kvclient/TC-04/README.md) · [配置](kvclient/TC-04/case.yaml) |
 | TC-05 | SGLang | UCM | GLM-5.3 | 集中写入、逐层加载 | [用例](kvclient/TC-05/README.md) · [配置](kvclient/TC-05/case.yaml) |
 
+## 按环境指定用例资源
+
+在 `case.yaml` 中声明 `resource_profiles: {a2: a2.yaml}`，文件放在同一用例目录。参考 [TC-02 的 A2 配置](kvclient/TC-02/a2.yaml)。vLLM 使用 `gpu_memory_utilization`，SGLang 使用 `mem_fraction_static`。站点显式覆盖的比例优先。用例只能提高空闲显存下限，设备编号和独占策略由站点控制。`launch_env` 仅允许[配置白名单](../tasks/daily/npu_policy.py)中的昇腾初始化、通信和内存分配参数。首次启动与重启必须使用相同预算。
+
 ## 先看计划，再跑服务
 
 从仓库根目录执行。离线部署包自带 YAML 解析器。源码开发环境需要 Python 3.9+ 和 [PyYAML](../requirements-daily.txt)。

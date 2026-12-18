@@ -204,7 +204,7 @@ class CaseSuites(unittest.TestCase):
         result = plans.read(self.work / "summary.json")
         self.assertEqual(result["cases"]["TC-06"]["phase"], "configuration")
         self.assertEqual(result["cases"]["TC-02"]["status"], "ready")
-        self.assertEqual(result["missingReleaseCases"], ["TC-01", "TC-03", "TC-04", "TC-05"])
+        self.assertEqual(result["missingReleaseCases"], ["TC-01", "TC-05"])
 
     def test_case_cannot_override_adapter_floor(self):
         profile = self.load()["cases"]["TC-02"]["profile"]

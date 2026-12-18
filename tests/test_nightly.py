@@ -54,6 +54,10 @@ class Nightly(unittest.TestCase):
                          source_sha="a" * 40, mooncake_sha=cfg["mooncake_sha"])
         self.choice = {"wheel": self.item, "mooncake": self.item}
         self.resources = dict(image=cfg["images"]["vllm"])
+        self.release_patch = patch.object(preflight, "release_state",
+                                          return_value={"status": "observed", "containerRemoved": True})
+        self.release = self.release_patch.start()
+        self.addCleanup(self.release_patch.stop)
         package = io.BytesIO()
         with ZipFile(package, "w") as wheel:
             for lib in sorted(download.LIBRARIES):
@@ -255,6 +259,8 @@ class Nightly(unittest.TestCase):
                                        variant=env["UCM_DAILY_MODEL_VARIANT"], profile=case)
         profile["model_path"] = "/models/daily"
         nightly.save(session / "case.json", profile)
+        for engine in ("write-engine", "readback-engine"):
+            nightly.save(output / (engine + "-argv.json"), nightly.npu_policy.arguments(profile))
         nightly.save(session / "daily-result.json", dict(runId=run, mode=mode, exitCode=0,
                                                          status="passed", phase="passed"))
         return Mock(returncode=0)
@@ -629,7 +635,7 @@ class Nightly(unittest.TestCase):
                     self.assertEqual(gate["status"], "blocked")
                     self.assertEqual(gate["checking"], "TC-02")
             for invalid in (dict(report, mode="check"), dict(report, mode="script"),
-                            dict(report, configured=list(nightly.plans.rules()["wheel_required"])),
+                            dict(report, configured=["TC-01", "TC-02", "TC-03", "TC-04"]),
                             dict(report, caseStatus="passed", cases={"TC-02":entry}),
                             dict(report, source="1"*40)):
                 self.assertEqual(promotion.evaluate(self.folder, invalid, self.env)["status"], "blocked")
@@ -707,6 +713,7 @@ class Nightly(unittest.TestCase):
         self.assertNotIn("triggerUnit", service_context(env))
 
     def test_release_check_is_read_only_and_scoped(self):
+        self.release_patch.stop()
         row = dict(devices="1", min_free_hbm_mb=50000)
         info = "| 1 910B3 | OK |\n| 0 0000:C1 | 0 0 / 0 3414 / 65536 |\nNo running processes found in NPU 1"
         with (patch.object(preflight.subprocess, "check_output", side_effect=["", info]) as run,
@@ -719,6 +726,68 @@ class Nightly(unittest.TestCase):
             with (patch.object(preflight.subprocess, "check_output", side_effect=answers),
                   patch.object(preflight.time, "sleep")):
                 self.assertEqual(preflight.release_state("a"*36, row)["status"], reason)
+
+    def test_manual_execution_requires_release_and_keeps_unrelated_cases_running(self):
+        self.script_mode()
+        self.release.side_effect = [{"status": "container-still-present"}] + [{"status": "observed"}] * 4
+        code, data = self.simulate()
+        self.assertEqual(code, 2)
+        first = data["cases"]["TC-01"]
+        self.assertEqual((first["workflowStatus"], first["status"], first["phase"]),
+                         ("passed", "incomplete", "resource-release"))
+        self.assertEqual(data["cases"]["TC-05"]["status"], "passed")
+        self.assertEqual(self.release.call_count, 5)
+
+    def test_dedicated_restart_must_use_same_memory_budget(self):
+        self.expected_mode = "script"
+        nightly.save(self.path, dict(version=2, mode="script", images={"minimax": "sha256:"+"a"*64},
+                                     models={"MiniMax-M2.7": str(self.root)}))
+
+        def change_restart(cmd, env):
+            result = self.fake(cmd, env)
+            run = nightly.progress.identify(Path(env["UCM_SESSION_INDEX"]), "script")
+            self.assertEqual(env["HCCL_BUFFSIZE"], "512")
+            nightly.save(run / "output/readback-engine-argv.json", ["--gpu-memory-utilization", "0.80"])
+            return result
+
+        with (patch.object(delivery, "resolve", return_value=self.plan),
+              patch.object(preflight, "inspect", return_value=self.resources),
+              patch.object(nightly.subprocess, "run", side_effect=change_restart)):
+            self.assertEqual(nightly.batch(self.path, self.folder, self.env), 2)
+        entry = nightly.document(self.folder / "summary.json")["cases"]["TC-02"]
+        self.assertIn("readback-engine", entry["error"])
+        self.assertEqual(entry["release"]["status"], "observed")
+        self.assertEqual(entry["status"], "incomplete")
+
+    def test_engine_failure_remains_visible_even_when_device_release_fails(self):
+        self.script_mode()
+        self.enable(["TC-02"])
+        self.release.return_value = {"status": "cards-not-confirmed-idle"}
+
+        def fail(cmd, env):
+            self.fake(cmd, env)
+            run = nightly.progress.identify(Path(env["UCM_SESSION_INDEX"]), "script")
+            (run.parent / "exit-code").write_text("2")
+            nightly.save(run.parent / "daily-result.json", dict(runId=run.name, mode="script", status="incomplete",
+                                                                phase="start", exitCode=2))
+            nightly.save(run / "result.json", dict(steps={"start": dict(state="incomplete", exitCode=2,
+                         startedAt="2026-12-18T02:42:00Z", endedAt="2026-12-18T03:08:06Z")}))
+            (run / "output/write-engine.log").write_text("Available KV cache memory: -1.48 GiB\n"
+                "EngineCore failed to start.\nValueError: No available memory for the cache blocks. secret-text")
+            return Mock(returncode=2)
+
+        with (patch.object(delivery, "resolve", return_value=self.plan),
+              patch.object(preflight, "inspect", return_value=self.resources),
+              patch.object(nightly.subprocess, "run", side_effect=fail)):
+            self.assertEqual(nightly.batch(self.path, self.folder, self.env), 2)
+        data = nightly.document(self.folder / "summary.json")
+        entry = data["cases"]["TC-02"]
+        self.assertEqual(entry["failure"]["code"], "kv-cache-memory")
+        self.assertEqual(entry["phase"], "start")
+        self.assertEqual(entry["stepDurationsSeconds"], {"start": 1566})
+        self.assertIn("-1.48 GiB", entry["error"])
+        self.assertNotIn("secret-text", json.dumps(data))
+        self.assertIn("downloadSeconds", data["repositories"]["wheel"])
 
     def acceptance_fixture(self):
         self.enable(["TC-02"])
@@ -939,6 +1008,25 @@ class Nightly(unittest.TestCase):
         saved.write_text("{}")
         with self.assertRaises((KeyError, ValueError)):
             promotion.verify_wheel_case(self.folder, "TC-06", row, self.wheel)
+
+    def test_ucm_scope_is_independent_but_still_requires_every_wheel_resource_release(self):
+        wheel_cases = nightly.plans.rules()["wheel_required"]
+        self.enable(wheel_cases)
+        self.plan["candidates"].pop("mooncake")
+        with (patch.object(delivery, "resolve", return_value=self.plan),
+              patch.object(preflight, "inspect", return_value=self.resources),
+              patch.object(nightly.subprocess, "run", side_effect=self.fake)):
+            self.assertEqual(nightly.batch(self.path, self.folder, self.env), 0)
+        report = nightly.document(self.folder / "summary.json")
+        self.assertEqual(report["missingReleaseCases"], [])
+        self.assertEqual(report["inactiveCases"], ["TC-03", "TC-04"])
+        self.assertEqual(report["rc"]["status"], "eligible")
+        self.assertEqual(sorted(report["rc"]["verified"]), wheel_cases)
+        report["phase"] = "rc-gate"
+        for name in wheel_cases:
+            saved = report["cases"][name].pop("release")
+            self.assertEqual(promotion.evaluate(self.folder, report, self.env)["status"], "blocked")
+            report["cases"][name]["release"] = saved
 
     def test_release_scope_is_independent_of_inactive_drafts(self):
         _, report = self.simulate()

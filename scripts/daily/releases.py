@@ -29,10 +29,15 @@ def tags(kind, *, get=None):
     return [row["ref"].removeprefix("refs/tags/") for row in records]
 
 
-def versions(kind, *, get=None):
-    _, prefix = REPOS[kind]
+def versions(kind, *, get=None, from_git=False):
+    repo, prefix = REPOS[kind]
+    if from_git:
+        refs = builder.git_refs(ROOT + repo, "refs/tags/" + prefix + "*")
+        available = [ref.removeprefix("refs/tags/") for ref in refs]
+    else:
+        available = tags(kind, get=get)
     versions = {}
-    for tag in tags(kind, get=get):
+    for tag in available:
         match = re.fullmatch(re.escape(prefix) + r"(\d+)\.(\d+)\.(\d+)rc(\d+)", tag)
         if match:
             versions[tuple(map(int, match.groups()))] = tag[len(prefix):]
@@ -108,6 +113,7 @@ def verify_packages(selection):
             output = Path(tmp)
             download(item["base"], output, plugin=kind == "mooncake", lock=item["lock"],
                      expected_source=item["source_sha"], expected_mc=item.get("mooncake_sha"))
+            verify_local(kind, item, output)
             if kind == "mooncake":
                 plugin.install(output)
                 plugin.verify(output)

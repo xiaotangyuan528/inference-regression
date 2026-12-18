@@ -130,6 +130,15 @@ watchdog=()
 if [[ -n ${UCM_SESSION_INDEX:-} && ${UCM_DAILY_TIMEOUT:-} =~ ^[1-9][0-9]{0,5}$ ]]; then
   watchdog=(timeout --kill-after=45s "$((UCM_DAILY_TIMEOUT + 600))s")
 fi
+cleanup_host_container() {
+  local owner
+  # The daemon may outlive the CLI. Only stop this session's labelled --rm container.
+  owner=$(timeout --kill-after=5s 15s docker container inspect --format '{{index .Config.Labels "kvclient.daily.run"}} {{.Id}}' \
+    "ucm-daily-$id" 2>/dev/null) || owner=
+  if [[ $owner =~ ^$id\ ([a-f0-9]{64})$ ]]; then
+    timeout --kill-after=5s 40s docker stop --time 20 "${BASH_REMATCH[1]}" || echo 'Check this session for residual resources' >&2
+  fi
+}
 "${watchdog[@]}" docker run "${args[@]}" --label "kvclient.daily.run=$id" --entrypoint /bin/bash "$image" -c '
   set -eu
   if [[ ${UCM_ASCEND_INIT:-0} == 1 ]]; then
@@ -153,15 +162,9 @@ fi
     source "$HARNESS_TOOLS_ROOT/env.sh"
   fi
   exec bash scripts/run-daily.sh "$1"
-' daily "$mode" || rc=$?
-if [[ $rc -eq 124 || $rc -eq 137 || $rc -eq 143 ]]; then
-  # The daemon may outlive the CLI. Only stop this session's labelled --rm container.
-  owner=$(timeout 15s docker container inspect --format '{{index .Config.Labels "kvclient.daily.run"}} {{.Id}}' \
-    "ucm-daily-$id" 2>/dev/null) || owner=
-  if [[ $owner =~ ^$id\ ([a-f0-9]{64})$ ]]; then
-    timeout 40s docker stop --time 20 "${BASH_REMATCH[1]}" || echo 'Check this session for residual resources' >&2
-  fi
-fi
+' daily "$mode" &
+docker_client=$!
+wait "$docker_client" || rc=$?
 # Preserve the inner phase when the workflow reached its own finalizer.
 if [[ -s $session/worker-phase.txt ]]; then read -r phase < "$session/worker-phase.txt"; fi
 exit "$rc"

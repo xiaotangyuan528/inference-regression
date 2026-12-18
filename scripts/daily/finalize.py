@@ -5,6 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tasks/daily"))
 from criteria import phases, valid_report
+import progress
 
 session = Path(sys.argv[1])
 code = int(sys.argv[2])
@@ -95,6 +96,7 @@ record = dict(runId=run_id, mode=mode, phase=phase, exitCode=code,
               result=str(report.relative_to(session)) if report.exists() else None,
               artifacts=artifacts, handoffs=str((output / "handoffs").relative_to(session))
               if (output / "handoffs").is_dir() else None)
+record.update(progress.details(run, phase, result.get("steps", {})))
 temporary = session / "daily-result.tmp"
 temporary.write_text(json.dumps(record, indent=2) + "\n")
 temporary.replace(session / "daily-result.json")

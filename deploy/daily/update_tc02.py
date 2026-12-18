@@ -1,0 +1,110 @@
+"""Entry point of update-tc02.pyz. The framework bundle travels inside the same file."""
+import argparse
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import subprocess
+import sys
+import tempfile
+from zipfile import ZipFile, BadZipFile
+
+ROOT = Path("/opt/inference-regression")
+SITE = Path("/etc/ucm-daily")
+BASES = {"bed332b77644f45ef4c22ad8f13b4181e0cdba06",  # .5
+         "2c080d326fd1281f77affcc3f320ea13f463f2f5"}  # .6
+PARSER = "a39839e08cdc76f859303c6eed20e83b44c83cf5b81e7b6cef71d91abf31a416"
+
+
+def git(root, *args):
+    clean = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    return subprocess.check_output(["git", "-C", root, "-c", "core.hooksPath=/dev/null", *args],
+                                   env=clean, text=True, timeout=90).strip()
+
+
+def read_kit(path):
+    with ZipFile(path) as archive:
+        data = archive.read("framework.bundle")
+        pins = json.loads(archive.read("pins.json"))
+    if (not re.fullmatch("[0-9a-f]{40}", pins["target"]) or sha256(data).hexdigest() != pins["bundle"]
+            or (pins.get("wheel") is not None and not re.fullmatch("[0-9a-f]{64}", pins["wheel"]))):
+        raise ValueError("更新包校验失败")
+    return pins, data
+
+
+def upgrade(root, target, data):
+    if root.is_symlink() or (root / ".git").is_symlink() or not (root / ".git").is_dir():
+        raise ValueError("缺少已有的普通 Git 站点目录，请使用首次安装包")
+    current = git(root, "rev-parse", "HEAD")
+    if current not in BASES | {target} or git(root, "status", "--porcelain"):
+        raise ValueError("当前版本不匹配或存在本地修改，已保留工作区")
+    if current == target:
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        bundle = Path(tmp) / "framework.bundle"
+        bundle.write_bytes(data)
+        if f"{target} HEAD" not in git(root, "bundle", "list-heads", str(bundle)).splitlines():
+            raise ValueError("代码包与目标提交不一致")
+        git(root, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", str(bundle), "HEAD")
+        git(root, "merge-base", "--is-ancestor", current, target)
+        if (git(root, "rev-parse", "FETCH_HEAD") != target or git(root, "rev-parse", "HEAD") != current
+                or git(root, "status", "--porcelain")):
+            raise ValueError("更新期间站点状态变动，未切换")
+        git(root, "merge", "--ff-only", "--quiet", target)
+    if git(root, "rev-parse", "HEAD") != target:
+        raise ValueError("更新后的提交号不匹配")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="A2 .5/.6 代码更新，默认只更新，不触发推理。", allow_abbrev=False)
+    parser.add_argument("--verify-only", action="store_true", help="校验升级文件，不修改站点")
+    parser.add_argument("--run", action="store_true", help="更新后预检并手动启动同一正式服务")
+    parser.add_argument("--notify", choices=("off",), help="仅显式指定 off 时关闭站点通知")
+    parser.add_argument("--import-https-proxy", action="store_true")
+    parser.add_argument("--insecure-downloads", action="store_true", help="仅限公开下载，固定清单摘要")
+    args = parser.parse_args(argv)
+    if args.verify_only and (args.run or args.notify or args.import_https_proxy or args.insecure_downloads):
+        raise ValueError("--verify-only 仅校验更新包，请单独使用")
+    pins, data = read_kit(Path(sys.argv[0]))
+    print("更新目标", pins["target"], flush=True)
+    if args.verify_only:
+        return 0
+    if platform.system() != "Linux" or platform.machine() != "aarch64" or os.geteuid() != 0:
+        raise ValueError("请在 A2 宿主机上以 root 运行")
+    parser_zip = ROOT / ".daily-deps/pyyaml.zip"
+    if (SITE.is_symlink() or parser_zip.parent.is_symlink()
+            or any(p.is_symlink() or not p.is_file() for p in (SITE / "nightly.json", SITE / "daily.env", parser_zip))
+            or sha256(parser_zip.read_bytes()).hexdigest() != PARSER):
+        raise ValueError("原站点文件或 YAML 依赖缺失、变更，请核对已有部署")
+    state = subprocess.check_output(["systemctl", "show", "-p", "ActiveState", "--value",
+                                     "kvclient-daily.service"], timeout=20, text=True).strip()
+    if state not in {"inactive", "failed"}:
+        raise ValueError("每日服务未空闲，本次未更新")
+    options = []
+    if args.notify:
+        options += ["--notify", args.notify]
+    if args.import_https_proxy:
+        options.append("--import-https-proxy")
+    if args.insecure_downloads:
+        if not pins.get("wheel"):
+            raise ValueError("此更新包未提供可信 Wheel 清单摘要，需使用可信 CA")
+        options += ["--insecure-downloads", "--wheel-manifest-sha256", pins["wheel"]]
+    upgrade(ROOT, pins["target"], data)
+    print("代码已核对，沿用现有模型、固定镜像及服务单元。", flush=True)
+    cli = ["bash", str(ROOT / "deploy/daily/tc02.sh")]
+    if options:
+        subprocess.run([*cli, "settings", *options], check=True)
+    if args.run:
+        subprocess.run([*cli, "check"], check=True)
+        return subprocess.run([*cli, "manual"]).returncode
+    return 0
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    try:
+        sys.exit(main())
+    except (BadZipFile, KeyError, OSError, TypeError, ValueError, subprocess.SubprocessError) as exc:
+        sys.exit(f"更新或执行未完成，{exc}")

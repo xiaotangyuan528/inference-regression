@@ -1,5 +1,6 @@
-# Independent of suite discovery. Reducing the daily scope cannot narrow this gate.
+# Full catalogue for legacy sites. This is not the eligibility list of any one package.
 scope: [TC-01, TC-02, TC-03, TC-04, TC-05]
+# Fixed UCM gate. Disabling any required Wheel case does not remove it from the gate.
 wheel_required: [TC-01, TC-02, TC-05]
 weekday: 5
 # A local rollout cannot relax the release policy.

@@ -1,23 +1,13 @@
 # 核心功能每日构建守护 Harness 方案与进展
 
-### A2 单用例联调 · 2026-12-18
-
-本分支仅供 [TC-02 共享卡试跑](../testcases/kvclient/TC-02/run-shared.sh)。复用固定镜像和 MiniMax-M2.7 FP8，选择 script、8 卡、rc7。仅本次试跑读取 [A2 试跑参数](../testcases/kvclient/TC-02/shared-a2.yaml)，每卡至少 58,000 MB 空闲，保留站点更严格的要求。vLLM 显存比例调整为 0.85。关闭通知与发布，不更改站点或定时器，正式任务仍默认独占。
-
-A2 实机运行 `bc531637-d52f-4e67-aa59-044f9b1ff24a` 已通过锁检查、下载和安装。权重加载耗时约 25 分钟，`output/write-engine.log` 显示比例 0.80 时 KV 可用空间为 −1.48 GiB，启动失败，未执行缓存写入和重启回读。新配置已通过离线预检与模拟 Docker 流程，实际 KV 容量和端到端结果待复跑。检测到 vLLM 明确报告无法分配缓存块时，直接返回未完成并走原有清理流程。
-
-[Docker 内入口](../scripts/run-daily.sh)将控制器锁限定在每轮独立的报告目录。批次、宿主机单卡及容器内卡组仍用 `flock` 互斥，持锁的文件描述符全部关闭后自动解锁。旧文件可保留，无需按 PID 杀进程或手动删锁。
-
-[锁回归测试](../tests/test_daily_host.py)覆盖旧文件保留、实际占用时拒绝重复启动和释放后重跑。Python 3.9.9 下 228 项测试、Node.js 下 17 项控制器与流程测试通过。在隔离 Docker 中保留同名旧锁，用模拟设备、模型和候选包跑通 TC-02 脚本流程。A2 共享运行及逐层回读仍需现场验证，不能作为 DSH 或正式版本放行凭据。
-
-更新于 2026-12-17 · [用例清单与接入规范](../testcases/README.md) · [A2 部署与验收](nightly.md) · [历史验证记录](daily-evidence-history.md)
+更新于 2026-12-18 · [用例清单与接入规范](../testcases/README.md) · [A2 部署与验收](nightly.md) · [历史验证记录](daily-evidence-history.md)
 
 ## 01 目标与当前进展
 
 | 项目 | 汇报内容 |
 |---|---|
 | **目标** | 1. 每日使用最新源码对应的候选包验证 KV Client 核心功能，失败时可定位到版本、请求和步骤。<br>2. 在已有执行能力内，新增、停用或删除用例只改测试目录。不同环境复用同一套调度、执行、验收和归档机制。 |
-| **进展** | 1. 首批 5 组均已独立配置，当前只启用 **TC-02**。A2 新安装在固定 Docker 内按脚本运行，站点可选 DSH，框架复核结果。<br>2. 256 项离线测试通过，其中 223 项 Python 测试也在宿主机版本 3.9.9 下通过。在临时副本中只改测试目录就能增加用例、调整顺序、插入健康检查和自定义断言。<br>3. A2 既往单卡脚本验证和 MiniMax 独立推理预检已有结果，TC-02 的正式定时全流程仍待实机验收。 |
+| **进展** | 1. 首批 5 组均已独立配置，当前只启用 **TC-02**。A2 新安装在固定 Docker 内按脚本运行，站点可选 DSH，框架复核结果。<br>2. 已在隔离 Docker 中复现引擎分配 KV 缓存失败，确认框架识别失败、释放资源并能再次启动。在临时副本中只改测试目录就能增加用例、调整顺序、插入健康检查和自定义断言。<br>3. A2 既往单卡脚本验证和 MiniMax 独立推理预检已有结果，TC-02 的正式定时全流程仍待实机验收。 |
 | **下一步计划** | 1. A2 先关闭通知，验证固定镜像下 TC-02 选包、逐层写入、重启回读和报告归档，恢复可信下载与通知网络后再验证定时触发和实际收件。<br>2. 其余 4 组分别验证，通过一组再启用一组。保留独立的 RC 放行要求，完成全流程验收后再接入蓝区飞书通知。 |
 
 ## 02 每日构建守护总体架构
@@ -131,19 +121,40 @@ python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 
 ### 每日结论和 RC 放行
 
-- **每日结果**覆盖本批全部启用组。当前 TC-02 通过只能证明本组通过。清单未包含五组必选范围时，RC 返回 `not-applicable`，原因是 `partial-scope`。
-- **UCM RC** 要求五组纳入清单，且 TC-01、TC-02、TC-05 使用同一份 Wheel 并通过复核。Mooncake 独立插件组失败会影响每日结论，UCM Wheel 的放行按自身三组证据判定。增删用例时保持放行规则独立，防止意外放宽条件。
+- **每日结果**覆盖本批全部启用组。当前 TC-02 通过只能证明本组通过。清单未覆盖三组 UCM 必选用例时，RC 返回 `not-applicable`，原因是 `partial-scope`。
+- **UCM RC** 要求 TC-01、TC-02、TC-05 使用同一份 Wheel 并通过复核。Mooncake 独立插件组失败会影响每日结论，UCM Wheel 的放行按自身三组证据判定。增删用例时保持放行规则独立，防止意外放宽条件。
 - **发布操作**按现有策略在周五检查。绿区关闭自动出包和发布写入。后续启用前需在授权环境演练。部署包的 GitHub 预发布页仅用于传递框架和工具，与待测 Wheel 的 RC 判定相互独立。
 
 ## 04 阶段性验证与能力边界
 
-当前部署包见 [tc02-a2-20261217.6](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261217.6)。离线环境为 Linux x86_64、Python 3.12、Node.js 24、Docker 和 DSH。使用真实 Docker 和 DSH 程序，模型网关由本地模拟服务响应。设备、候选包、业务推理、缓存观测和通知由测试数据模拟。
+### TC-02 启动失败与恢复 · 2026-12-18
+
+| 位置 | 观测与处理 | 结论 |
+|---|---|---|
+| A2 实机，Docker，script | 运行 `bc531637-d52f-4e67-aa59-044f9b1ff24a` 使用 rc7。下载和安装成功，FP8 权重加载耗时约 25 分钟。显存比例 0.80 时，`output/write-engine.log` 报告 KV 缓存剩余 −1.48 GiB，随后无法分配缓存块 | 停在首次启动，未执行写入或回读，已手动停止 |
+| 用例配置 | [TC-02 A2 参数](../testcases/kvclient/TC-02/a2.yaml)为两次启动指定显存比例 0.85，每卡要求至少 58,000 MB 空闲。站点显式设置比例时优先，空闲下限取更严格的值。验收检查两次实际参数 | 正式入口默认独占 8 卡。实际 KV 容量仍需在 A2 复测 |
+| Linux 隔离 Docker，script | [启动状态检查](../tasks/daily/engine_health.py)在模型服务父进程存活时识别模拟的 −1.48 GiB 和分配失败。运行 `ef26a4b2-5dd9-4fcd-aa76-b2944dced14f` 的启动步骤约 4 秒返回未完成，后续步骤跳过。保留旧锁文件复跑 `1c52c98d-13b5-4be5-a594-5088ebb579ba`，6 个步骤通过 | 验证失败处理、隔离和下一轮恢复。NPU、模型、候选包及缓存读写为模拟数据 |
+| 正式入口 | 手动和定时均进入同一服务，按站点 `mode` 走 Docker。脚本按任务顺序执行，不访问模型网关。手动运行可观察当前步骤、耗时及分片进度 | 下载、安装、启动、写入、重启、回读。定时触发和 A2 缓存断言待现场验证 |
+
+[控制器锁](../scripts/run-daily.sh)按本轮报告目录隔离。宿主机卡锁及容器内卡组锁使用 `flock`，描述符关闭后自动释放。[锁回归测试](../tests/test_daily_host.py)保留历史锁文件并确认真实持锁时重复启动被拒。异常清理只处理本轮标签匹配的容器，随后检查容器及卡的释放情况。站点日志和失败证据保留，不手动删除锁。
+
+### 候选包交接 · 2026-12-18
+
+两仓均使用 [UCM 官方 develop 的同一提交](https://github.com/ModelEngine-Group/unified-cache-management/commit/701d2b63bb624e520b3d1e24c2e08695233bf56a)。工作站通过只读选包入口再次下载两份候选，清单版本、源码提交及文件摘要核对通过。A2 仍只启动 TC-02，不下载 Mooncake 插件。
+
+- [UCM Wheel 0.1.0rc9](https://github.com/xiaotangyuan528/unified-cache-management/releases/tag/kvclient-ascend-0.1.0rc9) 使用 [Fork 构建文件](https://github.com/xiaotangyuan528/unified-cache-management/tree/bacdd5aafde71102e9b1bb5c8ac5dac985d7ee30/.github/kvclient)。rc8、rc9 标签推送后未观察到原流水线触发，本轮通过[独立 ARM64 验证任务](https://github.com/xiaotangyuan528/inference-regression/actions/runs/50245131295)构建。核对产物后上传至已有 rc9 标签的候选页。该结果不证明 UCM 标签自动出包已恢复。
+- [Mooncake 插件 0.1.0rc2](https://github.com/xiaotangyuan528/Mooncake/releases/tag/kvclient-mooncake-0.1.0rc2) 由[插件仓工作流](https://github.com/xiaotangyuan528/Mooncake/actions/runs/50242151311)生成。接口版本为 `80cfb69d8e04fc5a1c0c3ddcda628b95fbc1fb1c`。两份产物均为候选，未执行周级放行。
+- 出包工作站可执行 `python3 scripts/daily/delivery.py --config examples/nightly.json --both --verify` 做只读核对。仅在已授权的出包环境使用 `--build` 补齐缺包。A2 站点配置保持 `UCM_AUTO_BUILD=0`、`UCM_RC_PUBLISH=0`。
+
+### 框架回归与历史实机结果
+
+当前部署包见 [tc02-a2-20261218.7](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261218.7)。离线环境为 Linux x86_64、Python 3.12、Node.js 24、Docker 和 DSH。使用真实 Docker 和 DSH 程序，模型网关由本地模拟服务响应。设备、候选包、业务推理、缓存观测和通知由测试数据模拟。
 
 | 验证项 | 证据 | 可得结论 |
 |---|---|---|
-| [离线回归](../scripts/check-daily-offline.sh) | 223 项 Python、17 项 Node.js、16 项 Docker 测试全部通过 | 覆盖配置解析、隔离、动作校验、报告复核和放行规则 |
+| [离线回归](../scripts/check-daily-offline.sh) | 249 项 Python、17 项 Node.js、16 项 Docker 测试全部通过 | 覆盖配置解析、隔离、动作校验、报告复核和放行规则 |
 | [用例扩展](../tests/test_case_suites.py) | 临时复制为 TC-06，清单按 TC-06、TC-02 排序，预览和 Python 回归通过 | 沿用已有执行能力时可只改测试目录。临时用例没有加入正式清单 |
-| [DSH 逐步决策](../tests/dsh_loopback.py) | TC-02 运行 `ed1ca30f-2504-4e27-9b2e-658301d35371` 有 7 次决策。临时扩展组 `5d8651d5-aeab-4bd9-8656-560dc922798c` 增加两次健康检查和自定义验收，共 10 次决策 | DSH 可根据不同步骤清单逐次选择任务并结束。已离线联跑两组，未连接真实模型网关 |
+| [DSH 逐步决策](../tests/dsh_loopback.py) | TC-02 运行 `f9915e4c-e67b-4d3e-8ea8-98f6e4bf8330` 有 7 次决策。临时扩展组 `d77b9086-2fd2-452b-895c-85f38173f3d5` 增加两次健康检查和自定义验收，共 10 次决策 | DSH 可根据不同步骤清单逐次选择任务并结束。已离线联跑两组，未连接真实模型网关 |
 | 既往 A2 单卡 Docker 验证 | 脚本模式 `9905df01-05a6-472d-b50a-01fc9b68faab` 完成写入和重启回读，宿主机通知超时 | 仅证明当时的单卡场景 |
 | TC-02 既往 A2 进展 | `ab85cf3a-a54b-4b3b-9e34-528c7bdb6a15` 下载、安装通过，服务启动未通过。FP8 单独推理预检随后通过 | 尚缺固定成品镜像下脚本模式、8 卡、真实逐层读写、定时触发及通知送达的完整证据。DSH 单独验证 |
 
@@ -209,5 +220,5 @@ python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 - [站点配置](tc02-download.md#已有站点的通知代理和证书)统一管理通知策略和宿主机 HTTPS 代理。默认验证证书。必要时可以只为公开取包设置例外并固定可信清单摘要。制品校验、业务判定和通知策略相互独立。此类批次不能用于 RC 放行或完整交付验收。
 - 工作站访问 GitHub，两种证书策略均选中上游 `1e04364` 对应的 `0.1.0rc7` 并复核清单。下载的 Wheel 摘要为 `61108afcd5d90f1d6bb28e108d9471cbf64e9c843e03cb32497ed5624fa6f86f`。本次未在 A2 启动服务。
 - Linux Python 3.9.9、真实 Docker 的脚本编排演练中，关闭通知并设置清单摘要，TC-02（`5f326f5d-7fba-4188-b082-5ef6d04b4e80`）和临时扩展组均完成，服务退出码为 0。用例输入、模型推理、硬件和候选源使用模拟数据。未调用 DSH 模型网关，未发送通知。
-- [版本 .6](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261217.6) 的[安装器 d07b7d5](https://github.com/xiaotangyuan528/inference-regression/commit/d07b7d543b698472a54bb3d706ba07e5e70d1f5c)固定[框架 2c080d3](https://github.com/xiaotangyuan528/inference-regression/commit/2c080d326fd1281f77affcc3f320ea13f463f2f5)。匿名回读 6 个发布文件，完整包 SHA-256 为 `ec5842aed21a2a69d8c3b9bf92e6f01db55c97ad5c2ccfc8771394b00b3bd9cd`。部署包在线下载与离线核验均通过。
+- [版本 .6](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261218.7) 的[安装器 d07b7d5](https://github.com/xiaotangyuan528/inference-regression/commit/d07b7d543b698472a54bb3d706ba07e5e70d1f5c)固定[框架 2c080d3](https://github.com/xiaotangyuan528/inference-regression/commit/2c080d326fd1281f77affcc3f320ea13f463f2f5)。匿名回读 6 个发布文件，完整包 SHA-256 为 `ec5842aed21a2a69d8c3b9bf92e6f01db55c97ad5c2ccfc8771394b00b3bd9cd`。部署包在线下载与离线核验均通过。
 - 在 Python 3.9.9 隔离环境中用[增量包](tc02-download.md#从-5-增量更新到-6)将 .5 更新到 .6，核对服务单元、定时器、站点模型配置、YAML 依赖均未改变。复测设置通知、导入模拟代理、恢复证书校验及离线计划。两种证书策略均通过本地代理路由测试。另用模拟设备与服务完成首次安装、同版复检和手动触发转交。A2 上的代理可达性、完整推理和缓存结果仍以现场批次报告为准。

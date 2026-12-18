@@ -33,6 +33,9 @@ finish_daily() {
   fi
   exec 9>&-
   set +e
+  if [[ $rc -ne 0 && -n ${docker_client:-} ]] && declare -F cleanup_host_container >/dev/null; then
+    cleanup_host_container
+  fi
   "${daily_python:-python}" "$repo/scripts/daily/finalize.py" "$session" "$rc" "$phase"
   if [[ $? -ne 0 && $rc -eq 0 ]]; then rc=2; fi
   printf '%s\n' "$rc" > "$session/exit-code"

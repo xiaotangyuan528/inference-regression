@@ -18,7 +18,7 @@ from case_config import engine_args
 class SharedTC02(unittest.TestCase):
     def setUp(self):
         self.cfg = nightly.plans.load(ROOT / "examples/nightly.json", shared=True)
-        self.row = {**self.cfg["defaults"], **self.cfg["cases"]["TC-02"], "min_free_hbm_mb": 53000}
+        self.row = {**self.cfg["defaults"], **self.cfg["cases"]["TC-02"]}
         self.info = "".join(
             f"| {i} 910B3 | OK | 92.0 36 0 / 0 |\n| 0 | 0000:C1:00.0 | 0 0 / 0 7480 / 65536 |\n"
             f"| {i} 0 | {101+i} | aiv_bench | 3518 | NA |\n| {i} 0 | {201+i} | aiv_bench | 626 | NA |\n"
@@ -31,9 +31,29 @@ class SharedTC02(unittest.TestCase):
         data = preflight.device_snapshot(self.info, self.row)
         self.assertEqual(data["freeHBMmb"], dict.fromkeys(map(str, range(8)), 58056))
         self.assertEqual(data["devicePids"]["7"], [108, 208])
-        self.assertEqual(engine_args(self.row["profile"])[-2:], ["--gpu-memory-utilization", "0.8"])
+        self.assertEqual(engine_args(self.row["profile"])[-2:], ["--gpu-memory-utilization", "0.85"])
         default = nightly.plans.load(ROOT / "examples/nightly.json")
-        self.assertNotIn("--gpu-memory-utilization", engine_args(default["cases"]["TC-02"]["profile"]))
+        row = default["cases"]["TC-02"]
+        self.assertEqual(row["min_free_hbm_mb"], 58000)
+        self.assertTrue(row["profile"]["npu_policy"]["exclusive"])
+        self.assertEqual(engine_args(row["profile"]), engine_args(self.row["profile"]))
+        self.assertNotIn("npu_policy", default["cases"]["TC-01"]["profile"])
+        self.assertNotIn("launch_env", default["cases"]["TC-05"])
+        self.assertEqual(row["launch_env"]["HCCL_BUFFSIZE"], "512")
+        with self.assertRaises(ValueError):
+            preflight.device_snapshot(self.info, {**default["defaults"], **row})
+
+    def test_per_case_tuning_allows_site_overrides_but_not_environment_injection(self):
+        cfg = nightly.plans.site_config(dict(version=2, mode="script", resources={
+            "gpu_memory_utilization": 0.87, "min_free_hbm_mb": 59000}))
+        row = cfg["cases"]["TC-02"]
+        self.assertEqual(engine_args(row["profile"])[-1], "0.87")
+        self.assertEqual(row["min_free_hbm_mb"], 59000)
+        for tuning in ({"exclusive": False}, {"launch_env": {"PYTHONPATH": "/tmp"}},
+                       {"launch_env": {"HCCL_BUFFSIZE": "5; exit"}}, {"mem_fraction_static": 0.8},
+                       {"min_free_hbm_mb": True}, {"gpu_memory_utilization": 1.1}):
+            with self.assertRaises(ValueError):
+                nightly.npu_policy.settings("vllm_ascend", tuning, cfg["defaults"], {})
 
     def test_trial_budget_checks_all_cards_and_keeps_stricter_site_floor(self):
         script = (ROOT / "testcases/kvclient/TC-02/run-shared.sh").read_text(encoding="utf-8")

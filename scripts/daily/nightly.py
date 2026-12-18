@@ -19,8 +19,8 @@ import images
 import matrix
 import promotion
 import releases
-from evidence import decision_failure, document, service_context, valid_session_name, verify_decisions
-from case_evidence import verify_run
+from evidence import decision_failure, document, service_context, verify_decisions
+from case_evidence import verify_run, verify_memory
 import preflight
 import public_downloads
 import host_paths
@@ -28,6 +28,7 @@ from case_config import resolve as resolve_case
 from criteria import phases, required_checks
 import plans
 import npu_policy
+import progress
 
 DRILL_REASON = "Daily preflight failure drill"
 ERRORS = (HTTPException, OverflowError, ValueError, TypeError, OSError, KeyError, IndexError, subprocess.SubprocessError)
@@ -140,14 +141,7 @@ def verify_runtime(session, name, row):
     expected["model_path"] = "/models/daily"
     if document(session / "case.json") != expected:
         raise ValueError("Running model profile differs from the selected case")
-    memory = npu_policy.arguments(expected)
-    if memory:
-        run = (session / "run-id").read_text().strip()
-        for phase in ("write-engine", "readback-engine"):
-            args = json.loads((session / run / "output" / (phase + "-argv.json")).read_text())
-            if (not isinstance(args, list) or args.count(memory[0]) != 1
-                    or args[args.index(memory[0]):args.index(memory[0]) + 2] != memory):
-                raise ValueError(f"{phase} 显存参数与站点配置不符")
+    verify_memory(session / (session / "run-id").read_text().strip(), expected)
     return framework
 
 
@@ -170,15 +164,17 @@ def execute(name, row, cmd, env, folder, entry, check, catalog=None):
     env.pop("UCM_XIAOLUBAN_RECEIVER", None)
     mode = plans.execution_mode(row)
     env.update(UCM_SESSION_INDEX=str(index), UCM_NOTIFY_WHEN="off", UCM_BATCH_MODE=mode)
-    actual = subprocess.run(cmd, env=env).returncode
+    with progress.monitor(name, index, mode):
+        actual = subprocess.run(cmd, env=env).returncode
     entry["processExit"] = actual
     if actual < 0 or actual in (130, 143):
         # The child died. A Ctrl-C delivered to the coordinator still stops the batch.
         entry.update(status="incomplete", error="Docker wrapper interrupted")
         return 2
-    session = Path(index.read_text().strip()).resolve(strict=True)
-    if session.parent != folder.parent or not valid_session_name(session.name, mode):
+    run = progress.identify(index, mode)
+    if not run:
         raise ValueError("Unexpected session path")
+    session = run.parent
     entry["session"] = str(session)
     entry["phase"] = "report-validation"
     evidence = collect(session, name, actual, row["manifest_lock"], row.get("profile"), mode=mode)
@@ -318,7 +314,7 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
         enabled = matrix.enabled_cases(cfg)
         result["enabledCases"] = list(enabled)
         result["inactiveCases"] = sorted(set(matrix.catalog(cfg)) - set(enabled))
-        result["missingReleaseCases"] = sorted(set(policy["scope"]) - set(enabled))
+        result["missingReleaseCases"] = sorted(set(policy["wheel_required"]) - set(enabled))
         result["artifacts"] = {}
         result["configured"] = sorted(set(enabled) & cfg["cases"].keys())
         rows = {}
@@ -402,6 +398,7 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
                 for kind in sorted(kinds & result["candidates"].keys()):
                     item = result["candidates"][kind]
                     repo = result["repositories"][kind]
+                    transfer_start = time.monotonic()
                     try:
                         releases.stage(kind, item, Path(staging.name) / kind,
                                        result["source"], env["UCM_DAILY_MC_SHA"],
@@ -410,6 +407,8 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
                     except ERRORS as exc:
                         repo.update(status="incomplete", phase="download", error=delivery.problem(exc))
                         del result["candidates"][kind]
+                    finally:
+                        repo["downloadSeconds"] = round(time.monotonic() - transfer_start, 3)
         ready = {}
         for name, resources in available.items():
             row = rows[name]
@@ -430,6 +429,7 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
 
         def run(name, cmd, child):
             entry = result["cases"][name] = dict(status="incomplete", phase="preflight", resources=available[name])
+            started = time.monotonic()
             save(target, result)
             try:
                 if not check:
@@ -441,12 +441,26 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
                 if isinstance(exc, host_paths.Problems):
                     entry["issues"] = exc.issues
                 rc = 2
-            if not check and entry.get("runId") and ("invocationId" in result["host"] or not result["exclusive"]):
+            run_dir = None if check else progress.identify(folder / name, mode)
+            if run_dir:
+                entry.update(session=str(run_dir.parent), runId=run_dir.name)
+                state = progress.object_at(run_dir / "result.json") or progress.object_at(run_dir / "state.json")
+                entry.update(progress.details(run_dir, entry["phase"], state.get("steps", {})))
+                if entry.get("failure"):
+                    entry["error"] = entry["failure"]["message"]
+                    print(f"[{name}] {entry['phase']} {entry['error']}，日志 {run_dir / entry['failure']['log']}",
+                          file=sys.stderr, flush=True)
+                if entry["stepDurationsSeconds"]:
+                    elapsed = " ".join(f"{k}={v:g}s" for k, v in entry["stepDurationsSeconds"].items())
+                    print(f"[{name}] 各步骤耗时 {elapsed}", flush=True)
                 entry["release"] = preflight.release_state(entry["runId"], rows[name], entry.get("resources"))
-                if not result["exclusive"] and entry["release"]["status"] != "observed" and rc == 0:
-                    entry.update(workflowStatus=entry["status"], status="incomplete", phase="resource-release",
-                                 error="共享卡资源释放未确认，未终止其他进程")
-                    rc = 2
+                if entry["release"]["status"] != "observed":
+                    print(f"[{name}] 资源释放未确认 {entry['release']['status']}，未终止其他进程", file=sys.stderr)
+                    if rc == 0:
+                        entry.update(workflowStatus=entry["status"], status="incomplete", phase="resource-release",
+                                     error="资源释放未确认，未终止其他进程")
+                        rc = 2
+            entry["durationSeconds"] = round(time.monotonic() - started, 3)
             entry["exitCode"] = rc
             save(target, result)
             return rc
@@ -561,7 +575,7 @@ def preview(config, *, shared=False):
     selected = matrix.enabled_cases(cfg)
     overview = dict(mode=plans.execution_mode(cfg), enabledCases=list(selected), cases={},
                     configurationSha256=plans.configuration_digest(cfg, raw),
-                    missingReleaseCases=sorted(set(plans.rules()["scope"]) - set(selected)))
+                    missingReleaseCases=sorted(set(plans.rules()["wheel_required"]) - set(selected)))
     errors = {}
     for name in matrix.catalog(cfg):
         try:
@@ -573,7 +587,8 @@ def preview(config, *, shared=False):
                 enabled=name in selected, image=row["image"], model=row["model"],
                 devices=row.get("devices", cfg["defaults"]["devices"]),
                 exclusive=cfg["defaults"].get("exclusive", True),
-                minFreeHBMmb=cfg["defaults"]["min_free_hbm_mb"],
+                minFreeHBMmb=row.get("min_free_hbm_mb", cfg["defaults"]["min_free_hbm_mb"]),
+                launchEnv=row.get("launch_env", {}),
                 engineMemoryArgs=npu_policy.arguments(profile),
                 cardModel=cfg["defaults"].get("card_model"),
                 variant=row.get("variant", "default"), scenario=profile["scenario"],

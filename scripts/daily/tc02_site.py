@@ -43,6 +43,8 @@ def bootstrap_case(site):
 
 def validate_site(env, mode="dsh"):
     issues = nightly.environment_issues(env, mode=mode)
+    if env.get("UCM_AUTO_BUILD", "0") != "0":
+        issues.append(f"A2 只读取候选包，请在 {ENV_FILE} 设置 UCM_AUTO_BUILD=0")
     if env.get("UCM_RC_PUBLISH", "0") != "0":
         issues.append(f"部署验收需要在 {ENV_FILE} 设置 UCM_RC_PUBLISH=0")
     if issues:
@@ -153,11 +155,12 @@ def configure(target):
     save_settings(target, raw, values)
 
 
-def save_settings(target, raw, values):
+def save_settings(target, raw, values, *, remove=()):
     # Only write simple, single-line values. Never source the site's secrets.
     if any(not v.isprintable() or "'" in v for v in values.values()):
         raise ValueError("请在 daily.env 手动配置含特殊字符的值")
-    lines = [line for line in raw.decode("utf-8").splitlines() if line.partition("=")[0].strip() not in values]
+    replaced = set(values).union(remove)
+    lines = [line for line in raw.decode("utf-8").splitlines() if line.partition("=")[0].strip() not in replaced]
     lines += [f"{k}='{v}'" for k, v in values.items()]
     with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as out:
         temp = Path(out.name)
@@ -208,7 +211,10 @@ def settings(target, *args):
             values[key] = value
     if not values:
         parser.error("请指定要更新的配置项")
-    save_settings(target, raw, values)
+    # Explicit download settings supersede the old site-wide TLS exceptions. Remove
+    # the assignments completely, since even an empty Git environment flag may apply.
+    legacy = ("GIT_SSL_NO_VERIFY", "HARNESS_ALLOW_INSECURE_TLS") if public_downloads.SWITCH in values else ()
+    save_settings(target, raw, values, remove=legacy)
     print(f"已更新 {target} 的 " + "、".join(values) + "。下一次预检和服务启动时生效。")
 
 
@@ -246,7 +252,7 @@ def verify(path, action="manual"):
         raise ValueError(f"收件演练需要在 {ENV_FILE} 设置 UCM_NOTIFY_WHEN=always 并配置通知凭据")
     if action == "check":
         # Let nightly --check collect ordinary environment and resource problems together.
-        if os.getenv("UCM_RC_PUBLISH", "0") != "0":
+        if os.getenv("UCM_RC_PUBLISH", "0") != "0" or os.getenv("UCM_AUTO_BUILD", "0") != "0":
             validate_site(os.environ, mode)
         return
     for name in selected:

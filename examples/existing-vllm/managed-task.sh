@@ -91,7 +91,6 @@ fi
 start_engine() {
   local ready_seconds=${UCM_ENGINE_READY_SECONDS:-600}
   [[ $ready_seconds =~ ^[1-9][0-9]{0,4}$ ]] || { echo "Invalid UCM_ENGINE_READY_SECONDS" >&2; return 2; }
-  local deadline=$((SECONDS + ready_seconds))
   if [[ -n ${UCM_CASE_PROFILE:-} ]]; then
     export UCM_LOG_PATH="$session/$1-ucm"
     export UCM_LOG_LEVEL=info
@@ -105,21 +104,7 @@ start_engine() {
   (cd "$source_root"; exec setsid "${cmd[@]}") >"$session/$1.log" 2>&1 &
   engine=$!
   printf "%s\n" "$engine" > "$pidfile"
-  while ((SECONDS < deadline)); do
-    # EngineCore can fail while the HTTP parent stays alive. Do not wait for the readiness timeout.
-    if tail -c 131072 "$session/$1.log" 2>/dev/null | grep -F 'ValueError: No available memory for the cache blocks' >/dev/null; then
-      echo "KV cache memory exhausted during engine startup. See $session/$1.log" >&2
-      return 2
-    fi
-    if ! kill -0 "$engine" 2>/dev/null; then
-      echo "Engine exited. See $session/$1.log" >&2
-      return 2
-    fi
-    if curl --noproxy '*' -fsS --max-time 2 "$UCM_SERVICE_URL/health" >/dev/null 2>&1; then return; fi
-    sleep 2
-  done
-  echo "Engine readiness timed out after ${ready_seconds}s. See $session/$1.log" >&2
-  return 2
+  python3 "$repo/tasks/daily/engine_health.py" "$session/$1.log" "$engine" "$port" "$ready_seconds"
 }
 case "$1" in
   start) prepare; start_engine write-engine ;;

@@ -91,7 +91,7 @@ class Delivery(unittest.TestCase):
 
     def run_plan(self, auto=True, push=None, read=None, interface=MC):
         with (patch.object(candidates, "develop", return_value=SOURCE) as upstream,
-              patch.object(releases, "versions", side_effect=lambda kind: self.tags[kind]),
+              patch.object(releases, "versions", side_effect=lambda kind, **kwargs: self.tags[kind]),
               patch.object(releases, "read", side_effect=read or self.read),
               patch.object(candidates, "trigger", side_effect=push or self.push) as submit):
             result = delivery.resolve(self.tags, interface, auto=auto, archive=self.archive, seconds=2, interval=.01)
@@ -108,6 +108,52 @@ class Delivery(unittest.TestCase):
         self.assertEqual(delivery.bump(None), "0.1.0rc1")
         self.assertEqual(delivery.bump("2.10.3rc9"), "2.10.3rc10")
         self.assertEqual(list(self.archive.iterdir()), [])
+
+    def test_blue_preparation_is_preview_only_until_build_is_requested(self):
+        cfg = delivery.matrix.plans.load()
+        with (patch.object(candidates, "develop", return_value=SOURCE),
+              patch.object(releases, "versions", side_effect=lambda kind, **kwargs: self.tags[kind]),
+              patch.object(releases, "read", side_effect=self.read),
+              patch.object(candidates, "trigger", side_effect=self.push) as trigger,
+              patch.object(releases, "verify_packages") as verify):
+            preview = delivery.prepare(cfg)
+            self.assertEqual(set(preview["repositories"]), {"wheel"})
+            trigger.assert_not_called()
+            verify.assert_not_called()
+            plan = delivery.prepare(cfg, both=True, build=True, state_dir=self.archive)
+            self.assertEqual(set(plan["candidates"]), {"wheel", "mooncake"})
+            self.assertTrue(all(c.args[-1] is candidates.LOCAL_GIT for c in trigger.call_args_list))
+            self.assertEqual(verify.call_count, 2)
+            for row in plan["repositories"].values():
+                self.assertEqual(row["download"], "verified")
+            trigger.reset_mock()
+            def check_package(items):
+                if "mooncake" in items:
+                    raise ValueError("broken")
+            verify.side_effect = check_package
+            checked = delivery.prepare(cfg, both=True, verify=True)
+            self.assertEqual(set(checked["candidates"]), {"wheel"})
+            self.assertEqual(checked["repositories"]["mooncake"]["phase"], "verify")
+            trigger.assert_not_called()
+        self.assertEqual(delivery.matrix.enabled_cases(cfg), ("TC-02",))
+
+    def test_service_without_token_does_not_fall_back_to_git_helper(self):
+        with patch.object(candidates, "prepare", side_effect=AssertionError):
+            with self.assertRaisesRegex(ValueError, "credential"):
+                candidates.trigger("wheel", "0.1.0rc9", SOURCE, MC, None)
+            with patch.dict(os.environ, UCM_DAILY_INSECURE_DOWNLOADS="1"), self.assertRaisesRegex(ValueError, "HTTPS"):
+                delivery.prepare(delivery.matrix.plans.load(), build=True, state_dir=self.archive)
+
+    def test_blue_native_git_is_scoped_and_rejects_ambiguous_refs(self):
+        tip = SOURCE + "\trefs/heads/develop"
+        tag = SOURCE + "\trefs/tags/kvclient-ascend-0.1.0rc7"
+        with (patch.object(candidates, "fetch", side_effect=AssertionError),
+              patch.object(candidates, "git", side_effect=[tip, tag, tip + "\n" + tip, tag, "bad"])):
+            self.assertEqual(candidates.develop(from_git=True), SOURCE)
+            self.assertEqual(releases.versions("wheel", from_git=True), ["0.1.0rc7"])
+            for _ in range(3):
+                with self.assertRaises(ValueError):
+                    candidates.develop(from_git=True)
 
     def test_two_simultaneous_pushes_and_repeat_without_duplicate(self):
         both = threading.Barrier(2)

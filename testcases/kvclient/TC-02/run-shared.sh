@@ -11,8 +11,6 @@ unset UCM_KEEP_DAYS UCM_DAILY_DRILL UCM_DSH_API_KEY UCM_XIAOLUBAN_TOKEN UCM_XIAO
 # Keep the site proxy, but never inherit unrelated TLS exceptions from the interactive shell.
 unset GIT_SSL_NO_VERIFY HARNESS_ALLOW_INSECURE_TLS
 export UCM_DOCKER_WORK_ROOT=/data/zsx UCM_DAILY_ARCHIVE=/data/zsx/reports/ucm-daily
-export UCM_ASCEND_INIT=1 HCCL_OP_EXPANSION_MODE=AIV HCCL_BUFFSIZE=512
-export PYTORCH_NPU_ALLOC_CONF=expandable_segments:True
 export UCM_DAILY_INSECURE_DOWNLOADS=${UCM_DAILY_INSECURE_DOWNLOADS:-0}
 export UCM_DAILY_WHEEL_MANIFEST_SHA256=6c5674b39b8bd1ebea2aeb2c738280d95f49552a6a72cdccca9b7f3d6920dc63
 trial=$(mktemp -d)
@@ -26,15 +24,14 @@ site = plans.read(Path('/etc/ucm-daily/nightly.json'))
 if site.get('version') != 2 or site.get('environment', 'a2') != 'a2':
     sys.exit('需要现有 A2 版本 2 站点')
 resources = site.get('resources', {})
-trial = plans.read(Path('testcases/kvclient/TC-02/shared-a2.yaml'))
-budget = trial['gpu_memory_utilization']
-minimum = max(trial['min_free_hbm_mb'], resources.get('min_free_hbm_mb', 0))
 site.update(mode='script', test_root='testcases', suites=['kvclient'],
-            resources=dict(resources, exclusive=False, gpu_memory_utilization=budget,
-                           min_free_hbm_mb=minimum))
+            resources=dict(resources, exclusive=False))
 cfg = plans.site_config(site)
 if cfg['enabled_cases'] != ['TC-02'] or 'TC-02' in cfg['errors']:
     sys.exit('本次只允许运行 TC-02，请核对试跑版本')
+row = cfg['cases']['TC-02']
+budget = row['profile']['npu_policy']['gpu_memory_utilization']
+minimum = row['min_free_hbm_mb']
 Path(sys.argv[1]).write_text(json.dumps(site), encoding='utf-8')
 print(f'TC-02 | script | rc7 | TP8 | 共享 NPU | vLLM {budget:.2f} | 每卡至少 {minimum} MB 空闲 | 不通知、不发布')
 PY

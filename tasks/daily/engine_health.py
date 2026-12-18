@@ -1,0 +1,145 @@
+"""Watch only this engine's start log. Never pass raw engine text into the batch report."""
+from http.client import HTTPConnection, HTTPException
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import sys
+import time
+
+
+MESSAGES = {
+    "kv-cache-memory": "KV cache memory exhausted during engine startup. KV 缓存分配失败",
+    "device-oom": "设备显存分配失败",
+    "quantization-mismatch": "模型权重量化方式与启动参数冲突",
+    "address-in-use": "引擎端口已被占用",
+    "worker-died": "引擎 Worker 异常退出",
+    "engine-core": "EngineCore 初始化失败",
+    "engine-exited": "引擎进程在服务就绪前退出",
+    "readiness-timeout": "等待引擎就绪超时",
+}
+# Restrict early termination to terminal messages. Warnings, allocator statistics and
+# generic 'failed' strings are common even during successful starts.
+FATAL = re.compile(
+    r"(?P<kv>ValueError:\s*(?:No available memory for the cache blocks|"
+    r"To serve at least one request with the model.s max seq len))"
+    r"|(?P<oom>(?:\b(?:torch\.(?:npu|cuda)\.)?OutOfMemoryError:|"
+    r"(?:RuntimeError|MemoryError):\s*(?:NPU|CUDA|GPU) out of memory\b))"
+    r"|(?P<quant>Quantization method specified in the model config [^\r\n]{1,128}does not match)"
+    r"|(?P<port>OSError:\s*\[Errno 98\]\s*Address already in use)"
+    r"|(?P<worker>(?:WorkerProc|Worker process|Worker_TP\d+(?:_EP\d+)?)\b[^\r\n]{0,120}?"
+    r"(?:died unexpectedly|terminated unexpectedly|failed to start|exited with (?:exit )?code [1-9-]))"
+    r"|(?P<core>EngineCore failed to start\.|RuntimeError:\s*Engine core initialization failed\.)", re.I)
+CODES = dict(kv="kv-cache-memory", oom="device-oom", quant="quantization-mismatch",
+             port="address-in-use", worker="worker-died", core="engine-core")
+KV = re.compile(r"Available KV cache memory:\s*(-?\d{1,6}(?:\.\d{1,6})?)\s*GiB")
+SHARDS = re.compile(r"Loading (?:safetensors )?checkpoint shards[^\r\n]{0,256}?\b(\d{1,7})/(\d{1,7})\b", re.I)
+BLOCK = 128 * 1024
+
+
+def bounded_text(path, *, tail=False):
+    """Skip non-regular files and avoid following a file symlink in container output."""
+    try:
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or (info.st_size > BLOCK and not tail):
+            return ""
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        with os.fdopen(os.open(path, flags), "rb") as stream:
+            if tail:
+                stream.seek(max(0, info.st_size - BLOCK))
+            return stream.read(BLOCK).decode("utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def log_stats(text):
+    data = {}
+    for done, total in SHARDS.findall(text):
+        if int(total) and int(done) <= int(total):
+            data.update(shardsLoaded=int(done), shardsTotal=int(total))
+    for value in KV.findall(text):
+        data["kvAvailableGiB"] = float(value)
+    return data
+
+
+def failure_code(text):
+    # Prefer the first specific failure over a controller's generic final exception.
+    fallback = None
+    for match in FATAL.finditer(text):
+        code = CODES[match.lastgroup]
+        if code not in {"engine-core", "worker-died"}:
+            return code
+        fallback = fallback or code
+    return fallback
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+        state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[-1].split()[0]
+        return state not in ("Z", "X")
+    except (OSError, IndexError):
+        return False
+
+
+def ready(port, timeout):
+    # No redirects, DNS or proxy environment for a local health check.
+    conn = HTTPConnection("127.0.0.1", port, timeout=timeout)
+    try:
+        conn.request("GET", "/health")
+        return conn.getresponse().status == 200
+    except (HTTPException, OSError):
+        return False
+    finally:
+        conn.close()
+
+
+def wait(path, pid, port, seconds):
+    deadline = time.monotonic() + seconds
+    offset, overlap, stats, fallback = 0, "", {}, None
+    while time.monotonic() < deadline:
+        previous_failure = fallback
+        # Read incremental chunks, including carriage-return progress and split tracebacks.
+        if path.is_file():
+            with path.open("rb") as stream:
+                if path.stat().st_size < offset:
+                    offset, overlap = 0, ""
+                stream.seek(offset)
+                while time.monotonic() < deadline and (chunk := stream.read(BLOCK)):
+                    text = overlap + chunk.decode("utf-8", errors="replace")
+                    offset += len(chunk)
+                    overlap = text[-512:]
+                    stats.update(log_stats(text))
+                    code = failure_code(text)
+                    if code in ("worker-died", "engine-core"):
+                        fallback = fallback or code
+                    elif code:
+                        return code, stats
+        # The wrapper often announces a failure just before the traceback. Give it one poll.
+        if previous_failure:
+            return previous_failure, stats
+        if not alive(pid):
+            tail = bounded_text(path, tail=True)
+            stats.update(log_stats(tail))
+            return failure_code(tail) or fallback or "engine-exited", stats
+        left = deadline - time.monotonic()
+        if not fallback and left > 0 and ready(port, min(2, left)):
+            return None, stats
+        time.sleep(max(0, min(2, deadline - time.monotonic())))
+    return fallback or "readiness-timeout", stats
+
+
+def main(argv):
+    log = Path(argv[0])
+    code, stats = wait(log, *map(int, argv[1:]))
+    if code is None:
+        return 0
+    log.with_suffix(".failure.json").write_text(json.dumps(dict(code=code, **stats)) + "\n")
+    detail = f" ({stats['kvAvailableGiB']:.2f} GiB)" if "kvAvailableGiB" in stats else ""
+    print(f"{MESSAGES[code]}{detail}. See {log}", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

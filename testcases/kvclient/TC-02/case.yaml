@@ -12,6 +12,8 @@ reasoning_parser: minimax_m2_append_think
 # default 变体指定 ascend。当前使用 fp8，让引擎从权重配置中读取量化方式。
 quantization: ascend
 variant: fp8
+resource_profiles:
+  a2: a2.yaml
 supported_variants:
   - default
   - fp8

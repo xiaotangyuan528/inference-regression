@@ -16,6 +16,9 @@ from artifact_sources import BRANCH, SOURCES, UPSTREAM
 import plans
 
 SDK = UPSTREAM
+# Only the explicit publisher CLI can opt into the operator's authenticated Git client.
+# Missing service credentials must never be interpreted as permission to use it.
+LOCAL_GIT = object()
 OWNER = "https://github.com/" + SOURCES["owner"] + "/"
 TARGETS = {
     ("plugin" if name == "mooncake" else name): tuple(SOURCES[name][key] for key in
@@ -62,7 +65,23 @@ def public_refs(repo, endpoint, *, get=None):
     return json.loads((get or fetch)(url, limit=8 * 1024 * 1024))
 
 
-def develop(*, get=None):
+def git_refs(repo, pattern):
+    """The blue publisher already has Git. It does not need GitHub REST for branch/tag discovery."""
+    lines = git("ls-remote", "--refs", repo, pattern).splitlines()
+    refs = {}
+    for line in lines:
+        sha, separator, ref = line.partition("\t")
+        valid = ref.startswith(pattern[:-1]) if pattern.endswith("*") else ref == pattern
+        if not separator or not valid or ref in refs:
+            raise ValueError("Unexpected git reference")
+        refs[ref] = pin(sha)
+    return refs
+
+
+def develop(*, get=None, from_git=False):
+    if from_git:
+        ref = "refs/heads/" + BRANCH
+        return git_refs(SDK, ref)[ref]
     data = public_refs(SDK, "ref/heads/" + BRANCH, get=get)
     if (not isinstance(data, dict) or data.get("ref") != "refs/heads/" + BRANCH
             or not isinstance(data.get("object"), dict) or data["object"].get("type") != "commit"):
@@ -110,7 +129,7 @@ def push(folder, branch, tag, secret=None):
 
 def trigger(kind, version, source, interface, credential):
     """One independent push, using the same pinning rules as the manual CLI."""
-    secret = read_token(credential)
+    secret = None if credential is LOCAL_GIT else read_token(credential)
     with tempfile.TemporaryDirectory() as tmp:
         folder, branch, tag, _ = prepare(Path(tmp), "plugin" if kind == "mooncake" else "wheel",
                                          version, source, interface)

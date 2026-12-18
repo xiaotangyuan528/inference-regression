@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import io
+import json
 import re
 from importlib.metadata import distribution
 from zipfile import ZipFile, ZipInfo
@@ -69,7 +70,18 @@ def installer(source, commit, size, digest):
     return text.encode("utf-8")
 
 
-def build(offline, output):
+def update_kit(output, bundle, commit, manifest):
+    """A self-contained, pinned code-only upgrade for sites with the same Docker image and tools."""
+    if manifest and not re.fullmatch("[0-9a-f]{64}", manifest):
+        raise ValueError("Invalid Wheel manifest SHA-256")
+    pins = dict(target=commit, bundle=sha(bundle), wheel=manifest)
+    with ZipFile(output / "update-tc02.pyz", "x") as archive:
+        archive.writestr(ZipInfo("__main__.py"), git("show", commit + ":deploy/daily/update_tc02.py"))
+        archive.writestr(ZipInfo("pins.json"), json.dumps(pins, sort_keys=True))
+        archive.writestr(ZipInfo("framework.bundle"), bundle.read_bytes())
+
+
+def build(offline, output, manifest=None):
     if git("branch", "--show-current").decode().strip() != BRANCH or git("status", "--porcelain"):
         raise ValueError("Use a clean " + BRANCH + " checkout")
     commit = git("rev-parse", "HEAD").decode().strip()
@@ -95,6 +107,7 @@ def build(offline, output):
         if set(heads) != {commit + " HEAD", commit + " refs/heads/" + BRANCH}:
             raise ValueError("Git checkout changed during packaging")
         files[bundle.name] = bundle
+        update_kit(output, bundle, commit, manifest)
         files["SHA256SUMS"] = "".join(sha(p) + "  " + k + "\n" for k, p in sorted(files.items())).encode()
         with tarfile.open(archive, "x", format=tarfile.USTAR_FORMAT) as tar:
             for key, value in sorted(files.items()):
@@ -117,5 +130,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("offline", type=Path, help="Local directory of approved tools")
     parser.add_argument("output", type=Path, help="A new directory for release files")
+    parser.add_argument("--wheel-manifest-sha256", help="Verified manifest pin for the optional A2 TLS exception")
     args = parser.parse_args()
-    build(args.offline.resolve(), args.output.resolve())
+    build(args.offline.resolve(), args.output.resolve(), args.wheel_manifest_sha256)

@@ -139,7 +139,7 @@ def dataset(path):
     return prompt
 
 
-def compile_case(root, suite, name, defaults=None):
+def compile_case(root, suite, name, defaults=None, *, environment=None):
     """Resolve shared defaults, scenario and data, without reading sibling cases."""
     folder = beneath(root, suite, name)
     spec = read(beneath(folder, "case.yaml"))
@@ -148,10 +148,17 @@ def compile_case(root, suite, name, defaults=None):
     keys(defaults, PARAMS, "suite defaults")
     keys(spec, PARAMS | {"id", "engine", "connector", "image", "model", "model_type",
                          "layerwise", "transfer_mode", "supported_variants", "acceptance",
-                         "runtime", "verifier", "minimum_deltas"}, name)
+                         "runtime", "verifier", "minimum_deltas", "resource_profiles"}, name)
     if spec.get("id") != name:
         raise ValueError("Case ID must match its directory")
+    files = spec.pop("resource_profiles", {})
+    if (not isinstance(files, dict) or any(not NAME.fullmatch(k)
+            or not isinstance(v, str) or not NAME.fullmatch(v) or not v.endswith(".yaml")
+            for k, v in files.items())):
+        raise ValueError("resource_profiles 仅允许环境名和本用例目录内的 YAML 文件名")
     case = {**defaults, **spec}
+    if environment in files:
+        case["resource_profile"] = read(beneath(folder, files[environment]))
     for key in ("image", "model", "model_type", "dataset", "scenario"):
         if not isinstance(case[key], str) or not NAME.fullmatch(case[key]):
             raise ValueError(f"Invalid {key}")
@@ -304,13 +311,15 @@ def site_config(overrides):
                   cases={}, catalog=catalog, errors={})
     for name, suite in catalog.items():
         try:
-            profile = compile_case(root, suite, name, suite_defaults[suite])
-            profile = npu_policy.bind(profile, resources)
+            profile = compile_case(root, suite, name, suite_defaults[suite], environment=cfg["environment"])
+            tuning = profile.pop("resource_profile", {})
+            local = npu_policy.settings(profile["engine"], tuning, resources, cfg.get("resources", {}))
+            profile = npu_policy.bind(profile, {**resources, **local})
             model = profile["model"]
             model_path = models.get(model, str(model_root / model))
             if not isinstance(model_path, str) or not PurePosixPath(model_path).is_absolute():
                 raise ValueError(f'请在 models["{model}"] 填写模型完整目录的绝对路径')
-            row = dict(image=profile["image"], model=model_path,
+            row = dict(image=profile["image"], model=model_path, **local,
                        variant=profile.get("variant", "default"), profile=profile, **profile.get("runtime", {}))
             count = profile.get("npu_count", profile.get("tensor_parallel_size"))
             if count:

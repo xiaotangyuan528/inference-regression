@@ -10,6 +10,7 @@ import ssl
 from pathlib import Path
 import subprocess
 import sys
+import tarfile
 import time
 from urllib.error import HTTPError, URLError
 
@@ -34,6 +35,8 @@ def network_issue(exc):
 def problem(exc):
     # Never forward subprocess output, credential files, response bodies or signed URLs.
     if isinstance(exc, HTTPError):
+        if exc.code == 403 and exc.headers and exc.headers.get("X-RateLimit-Remaining") == "0":
+            return "GitHub API 请求次数已用完，请在额度恢复后重试。蓝区出包可用 delivery.py --build"
         return f"GitHub HTTP {exc.code}"
     issue = network_issue(exc)
     if issue:
@@ -81,14 +84,14 @@ def _pending(marker, version, source, interface, seconds):
     return max(0, seconds - max(0, time.time() - data["started"]))
 
 
-def _one(kind, source, interface, auto, credential, archive, seconds, interval, transport):
+def _one(kind, source, interface, auto, credential, archive, seconds, interval, transport, refs):
     record = {"status": "incomplete", "phase": "lookup"}
     try:
         if kind == "mooncake":
             candidates.pin(interface)
         else:
             interface = None
-        versions = releases.versions(kind, **transport)
+        versions = releases.versions(kind, **refs)
         latest = versions[0] if versions else None
         item = _manifest(kind, latest, **transport) if latest else None
         record["latestTagVersion"] = latest
@@ -129,32 +132,74 @@ def _one(kind, source, interface, auto, credential, archive, seconds, interval, 
         return dict(record, error=problem(exc)), None
 
 
-def resolve(kinds, interface, *, auto=False, credential=None, archive=None, seconds=3000, interval=30, get=None):
+def resolve(kinds, interface, *, auto=False, credential=None, archive=None, seconds=3000, interval=30,
+            get=None, from_git=False):
     """Only the source lookup is shared. No implicit fallback to yesterday's release."""
     if type(seconds) is not int or not 1 <= seconds <= 7200 or not 0 < interval <= 600:
         raise ValueError("Invalid candidate wait budget")
     kinds = sorted(set(kinds))
-    if get is not None and (auto or credential):
+    if get is not None and (auto or credential or from_git):
         raise ValueError("Custom download transport is read-only")
     transport = {"get": get} if get is not None else {}
-    source = candidates.develop(**transport)
+    refs = {"from_git": True} if from_git else transport
+    source = candidates.develop(**refs)
     print("KV_CLIENT_SOURCE=" + source, file=sys.stderr, flush=True)
     with ThreadPoolExecutor(max_workers=2) as pool:
         pending = {kind: pool.submit(_one, kind, source, interface, auto, credential,
-                                     archive, seconds, interval, transport) for kind in kinds}
+                                     archive, seconds, interval, transport, refs) for kind in kinds}
         outcomes = {kind: job.result() for kind, job in pending.items()}
     return {"source": source, "repositories": {k: r for k, (r, _) in outcomes.items()},
             "candidates": {k: item for k, (_, item) in outcomes.items() if item}}
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Preview candidate reuse and builds without pushing tags.")
+def prepare(cfg, *, both=False, build=False, verify=False, state_dir=None, credential=None):
+    """Blue-side producer. Never promote a candidate or require an NPU or Docker."""
+    kinds = set(releases.REPOS) if both else matrix.kinds(cfg)
+    if build:
+        if (os.environ.get("GIT_SSL_NO_VERIFY") or os.environ.get("HARNESS_ALLOW_INSECURE_TLS") == "1"
+                or os.environ.get("UCM_DAILY_INSECURE_DOWNLOADS", "0") != "0"):
+            raise ValueError("Blue candidate builds require verified HTTPS")
+        if state_dir is None:
+            raise ValueError("Missing candidate state directory")
+        state_dir.mkdir(parents=True, exist_ok=True)
+    plan = resolve(kinds, cfg.get("mooncake_sha", ""), auto=build, from_git=build,
+                   credential=(credential or candidates.LOCAL_GIT) if build else None,
+                   archive=state_dir if build else None, seconds=cfg["build_wait_seconds"],
+                   interval=cfg.get("build_poll_seconds", 30))
+    if build or verify:
+        for kind, item in list(plan["candidates"].items()):
+            row = plan["repositories"][kind]
+            try:
+                releases.verify_packages({kind: item})
+                row["download"] = "verified"
+            except (HTTPException, OSError, ValueError, KeyError, TypeError, IndexError, tarfile.TarError,
+                    subprocess.SubprocessError) as exc:
+                row.update(status="incomplete", phase="verify", error=problem(exc))
+                del plan["candidates"][kind]
+    return plan
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Preview by default. --build creates missing candidate tags only.")
     parser.add_argument("--config", type=Path, default=matrix.plans.DEFAULT)
-    args = parser.parse_args()
+    parser.add_argument("--both", action="store_true", help="Include both forks regardless of daily activation")
+    parser.add_argument("--build", action="store_true", help="Push missing candidate tags, wait and verify")
+    parser.add_argument("--verify", action="store_true", help="Download and inspect the archives without pushing")
+    parser.add_argument("--state-dir", type=Path, default=matrix.plans.ROOT / "runs/blue-candidates")
+    args = parser.parse_args(argv)
     if os.environ.get("UCM_CA_BUNDLE"):
-        os.environ["SSL_CERT_FILE"] = os.environ["UCM_CA_BUNDLE"]
-    cfg = matrix.plans.load(args.config)
-    plan = resolve(matrix.kinds(cfg), cfg.get("mooncake_sha", ""))
+        os.environ["GIT_SSL_CAINFO"] = os.environ["SSL_CERT_FILE"] = os.environ["UCM_CA_BUNDLE"]
+    try:
+        plan = prepare(matrix.plans.load(args.config), both=args.both, build=args.build,
+                       verify=args.verify, state_dir=args.state_dir, credential=os.environ.get("UCM_BUILD_TOKEN_FILE"))
+    except (HTTPException, OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as exc:
+        print(problem(exc), file=sys.stderr)
+        return 2
     print(json.dumps(plan, indent=2))
-    sys.exit(0 if all(r["status"] == "ready" or r["phase"] == "build-required"
-                      for r in plan["repositories"].values()) else 2)
+    preview = not args.build and not args.verify
+    return 0 if all(r["status"] == "ready" or (preview and r["phase"] == "build-required")
+                    for r in plan["repositories"].values()) else 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

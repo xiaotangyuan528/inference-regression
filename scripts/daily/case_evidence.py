@@ -1,8 +1,10 @@
 """Audit a completed case against the frozen plan, independent of notification and release policy."""
+import json
 from pathlib import Path
 import re
 
 from matrix import plans
+import npu_policy
 import releases
 from criteria import phases, valid_report
 from evidence import document, valid_session_name, workflow_evidence
@@ -14,6 +16,19 @@ def verify_run(run, name, profile, mode):
         if not valid_report(document(run / "output" / phase / "test-report.json"), name, phase, profile):
             raise ValueError(f"Invalid {phase} assertions")
     return history
+
+
+def verify_memory(run, profile):
+    """Require the selected budget exactly once in both recorded engine invocations."""
+    memory = npu_policy.arguments(profile)
+    if not memory:
+        return
+    for phase in ("write-engine", "readback-engine"):
+        args = json.loads((run / "output" / (phase + "-argv.json")).read_text())
+        if (not isinstance(args, list) or not all(isinstance(x, str) for x in args)
+                or args.count(memory[0]) != 1 or any(x.startswith(memory[0] + "=") for x in args)
+                or args[args.index(memory[0]):args.index(memory[0]) + 2] != memory):
+            raise ValueError(f"{phase} 显存参数与站点配置不符")
 
 
 def verify_case(folder, name, row, candidate, *, kind, mode):
@@ -49,6 +64,7 @@ def verify_case(folder, name, row, candidate, *, kind, mode):
             or (session / "image-id.txt").read_text().strip() != image):
         raise ValueError("Case or pinned image mismatch")
     run = session / identifier
+    verify_memory(run, expected)
     history = verify_run(run, name, expected, mode)
     if any(row.get(key) != value for key, value in history.items()):
         raise ValueError("Changed workflow history")

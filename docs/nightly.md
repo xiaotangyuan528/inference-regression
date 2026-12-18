@@ -21,9 +21,9 @@ Linux ARM64 宿主机需要 Python 3.9+、Git、Docker、systemd、Ascend 驱动
 
 ### A2 验收操作
 
-**首次部署优先使用 [install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261217.6/install.py)。** 在 A2 宿主机以 root 运行 `python3 install.py`，按提示提供本地镜像和站点信息。默认在 `/data/models` 下核对 MiniMax-M2.7，改地址见[主机检查与修改位置](tc02-download.md#主机检查与修改位置)。仅转移文件可先在下载机执行 `python3 install.py --download-only`。详见[首次部署](tc02-download.md#1-首次部署)。安装成功后可直接手动运行，开启通知后再进行异常演练和定时验收，无需再解包或运行其他安装器。
+**首次部署优先使用 [install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261218.7/install.py)。** 在 A2 宿主机以 root 运行 `python3 install.py`，按提示提供本地镜像和站点信息。默认在 `/data/models` 下核对 MiniMax-M2.7，改地址见[主机检查与修改位置](tc02-download.md#主机检查与修改位置)。仅转移文件可先在下载机执行 `python3 install.py --download-only`。详见[首次部署](tc02-download.md#1-首次部署)。安装成功后可直接手动运行，开启通知后再进行异常演练和定时验收，无需再解包或运行其他安装器。
 
-如需手动部署，从 [TC-02 下载页](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261217.6) 获取安装包和校验文件，或使用[一行下载命令](tc02-download.md)。绿区只使用 HTTPS 读取官方 develop 提交、候选标签及 Release 文件。Git 只在本地读取包内的 Git bundle。保持 `UCM_AUTO_BUILD=0` 和 `UCM_RC_PUBLISH=0`，不要在绿区配置 GitHub 写入凭据。
+如需手动部署，从 [TC-02 下载页](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261218.7) 获取安装包和校验文件，或使用[一行下载命令](tc02-download.md)。绿区只使用 HTTPS 读取官方 develop 提交、候选标签及 Release 文件。Git 只在本地读取包内的 Git bundle。保持 `UCM_AUTO_BUILD=0` 和 `UCM_RC_PUBLISH=0`，不要在绿区配置 GitHub 写入凭据。
 
 在 A2 宿主机上准备一份经过核对的推理基础镜像、MiniMax-M2.7 FP8 权重、8 张已分配的空闲 910B3。只有 dsh 模式需要可用的模型网关。只在首次部署时配置这些信息。长期运行时宿主机需能校验 GitHub HTTPS 证书。A2 临时取包与服务代理设置见[已有站点的通知、代理和证书](tc02-download.md#已有站点的通知代理和证书)。
 
@@ -213,6 +213,12 @@ systemctl list-timers kvclient-daily.timer
 3. `notification.state=confirmed` 表示小鲁班接口确认。另核对 WeLink 对应运行 ID。接口未确认时保留原 `caseStatus`、`status` 和 `exitCode`，若之前成功，`serviceExitCode` 为 2。通知异常不会把业务断言改判为失败。未知状态先核对再补发。
 4. 检查容器退出和设备释放。通过受控异常确认可定位失败阶段、收到异常通知和下一次调度恢复。上面四项都确认后，再处理飞书切换。
 
+### TC-02 启动与异常处理
+
+- 默认执行脚本编排，按 [A2 参数](../testcases/kvclient/TC-02/a2.yaml) 在首次启动和重启使用同一显存比例 0.85。每卡至少 58,000 MB 空闲，正式运行还要求独占。站点可在 `nightly.json` 的 `resources.gpu_memory_utilization` 显式覆盖。比例为引擎预算，预检通过后仍须检查实际 KV 空间。
+- `bash deploy/daily/tc02.sh manual` 跟随正式服务日志。服务加载大模型时每分钟输出进度，能识别分片时显示已加载数量。仅出现负值或长时间没有新日志不会提前判失败。明确的缓存分配失败、OOM、量化不匹配、端口占用或工作进程异常会结束等待。
+- 在 `summary.json` 查看 `repositories.wheel.downloadSeconds`、`cases.TC-02.stepDurationsSeconds` 及失败时的 `failure`。首次启动和重启分别定位 `output/write-engine.log` 与 `output/readback-engine.log`。发现残留先核对本轮容器与设备，保留原报告。旧版控制器锁可留在原处。
+
 ### 蓝区迁移
 
 优先搬运同一个 Git 提交、成品镜像和用例配置。可按仓库摘要拉取镜像，也可通过已批准的方式使用 `docker save` 和 `docker load` 搬运同一镜像，导入后核对 `docker image inspect` 的完整 ID。只移交无凭据的配置，凭据与 CA 在目标环境单独提供。保持模型版本、挂载约定和设备分配一致。若硬件或驱动不同，先预检并复跑 TC-02，不能假定 A2 镜像适用于 A3。需要替换镜像时更新对应部署配置，保持用例、Workflow 和定时入口一致。
@@ -221,7 +227,7 @@ systemctl list-timers kvclient-daily.timer
 
 `summary.json` 的 `source` 和 `repositories` 给出目标提交、两仓选包或构建状态。`sameAsPrevious` 比较与上一次正式选包的清单摘要，首次或上次未选中该仓时为 null。`caseStatus` 是已启用组的执行结果，`rc` 单独记录 Wheel 放行结论。命令返回非零时先区分用例失败、批次缺项和发布接口错误。
 
-1. [发布门禁](../scripts/daily/promotion.py) 要求 DSH 批次包含策略指定的五组，可额外执行其他用例。复查 TC-01、TC-02、TC-05 的三个独立运行 ID、镜像、模型和缓存模式、逐步决策、写入与回读断言、原始清单和 Wheel 文件摘要。Mooncake 两组独立记录。手动调试、预检、脚本执行、缺证据或混用版本都不能放行。
+1. [发布门禁](../scripts/daily/promotion.py) 要求 DSH 批次覆盖策略指定的三组 UCM 用例，可额外执行其他用例。复查 TC-01、TC-02、TC-05 的三个独立运行 ID、镜像、模型和缓存模式、逐步决策、写入与回读断言、原始清单和 Wheel 文件摘要。Mooncake 两组独立记录。手动调试、预检、脚本执行、缺证据或混用版本都不能放行。
 2. `blocked` 表示缺少合格证据。`eligible` 表示证据齐备，未到周五或未开启发布。判断依据为宿主机批次开始时的本地日期。
 3. 周五开启发布时，再读 GitHub 的原预发布页并核对清单和 Wheel 的远端摘要。对同一预发布页更新标题和说明，标为 Weekly RC，保留预发布属性、标签、文件及下载地址。不重新构建，不发布绿区正式版。成功记为 `published`，同一版重复执行记为 `already-published`。
 4. 远端摘要缺失、身份不符、接口异常或权限不足时记为 `error`，保留用例结论并告警。公共页面只写必选检查通过结论和版本摘要，原始日志及机器信息留在主机。

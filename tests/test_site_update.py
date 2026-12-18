@@ -1,0 +1,114 @@
+"""No external fetches, services, credentials or image changes during code-only upgrade tests."""
+from hashlib import sha256
+import importlib.util
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+from zipfile import ZipFile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location("site_update", ROOT / "deploy/daily/update_tc02.py")
+update = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(update)
+
+
+class Upgrade(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name).resolve()
+        self.root = self.base / "existing"
+        self.root.mkdir()
+        self.site = self.base / "settings"
+        self.site.mkdir()
+        (self.site / "daily.env").write_text("UCM_NOTIFY_WHEN=off\n")
+        (self.site / "nightly.json").write_text('{"mode":"script"}')
+        (self.root / ".daily-deps").mkdir()
+        (self.root / ".daily-deps/pyyaml.zip").write_bytes(b"parser")
+        self.kit = self.base / "fixture.pyz"
+        self.write_kit()
+
+    def write_kit(self, digest=None):
+        data = b"fake bundle"
+        with ZipFile(self.kit, "w") as archive:
+            archive.writestr("framework.bundle", data)
+            archive.writestr("pins.json", json.dumps(dict(target="b"*40, wheel="a"*64,
+                              bundle=digest or sha256(data).hexdigest())))
+
+    def invoke(self, args, state="inactive"):
+        with (patch.object(sys, "argv", [str(self.kit)]), patch.object(update, "ROOT", self.root),
+              patch.object(update, "SITE", self.site), patch.object(update.platform, "machine", return_value="aarch64"),
+              patch.object(update.platform, "system", return_value="Linux"),
+              patch.object(update.os, "geteuid", create=True, return_value=0),
+              patch.object(update, "PARSER", sha256(b"parser").hexdigest()),
+              patch.object(update, "upgrade") as change,
+              patch.object(subprocess, "check_output", return_value=state),
+              patch.object(subprocess, "run") as command):
+            command.return_value.returncode = 0
+            self.assertEqual(update.main(args), 0)
+            return change.called, [c.args[0][2:] for c in command.call_args_list]
+
+    def test_install_never_runs_the_service_implicitly(self):
+        self.assertEqual(self.invoke([]), (True, []))
+        self.assertEqual(self.invoke(["--verify-only"]), (False, []))
+        with self.assertRaisesRegex(ValueError, "请单独使用"):
+            self.invoke(["--verify-only", "--run"])
+        with self.assertRaisesRegex(ValueError, "未空闲"):
+            self.invoke(["--run"], state="activating")
+        self.write_kit("0"*64)
+        with self.assertRaisesRegex(ValueError, "校验失败"):
+            self.invoke(["--run"])
+
+    def test_explicit_launch_uses_normal_preflight_service_and_trusted_manifest(self):
+        changed, commands = self.invoke(["--notify", "off", "--import-https-proxy", "--insecure-downloads", "--run"])
+        self.assertTrue(changed)
+        self.assertEqual(commands, [["settings", "--notify", "off", "--import-https-proxy", "--insecure-downloads",
+                                     "--wheel-manifest-sha256", "a"*64], ["check"], ["manual"]])
+
+    def test_builder_accepts_manifest_pin_before_parsing_arguments(self):
+        usage = subprocess.check_output(
+            [sys.executable, str(ROOT / "scripts/daily/package_tc02.py"), "--help"], text=True)
+        self.assertIn("--wheel-manifest-sha256", usage)
+
+    @unittest.skipUnless(shutil.which("git"), "needs local Git")
+    def test_fast_forward_is_repeatable_and_refuses_foreign_or_dirty_checkout(self):
+        repo = self.base / "source"
+        repo.mkdir()
+        update.git(repo, "init", "-q")
+        update.git(repo, "config", "user.name", "offline-test")
+        update.git(repo, "config", "user.email", "offline@example.invalid")
+        (repo / ".gitignore").write_text(".daily-deps/\n")
+        update.git(repo, "add", ".gitignore")
+        update.git(repo, "commit", "-qm", "initial")
+        initial = update.git(repo, "rev-parse", "HEAD")
+        client = self.base / "client"
+        update.git(repo, "clone", "-q", "--no-local", str(repo), str(client))
+        (repo / "new.txt").write_text("upgrade\n")
+        update.git(repo, "add", "new.txt")
+        update.git(repo, "commit", "-qm", "update")
+        target = update.git(repo, "rev-parse", "HEAD")
+        bundle = self.base / "source.bundle"
+        update.git(repo, "bundle", "create", str(bundle), "HEAD")
+        data = bundle.read_bytes()
+        with self.assertRaises(ValueError):
+            update.upgrade(client, target, data)
+        with patch.object(update, "BASES", {initial}):
+            extra = client / "local-change"
+            extra.write_text("preserve me")
+            with self.assertRaises(ValueError):
+                update.upgrade(client, target, data)
+            self.assertEqual(extra.read_text(), "preserve me")
+            extra.unlink()
+            with self.assertRaises(ValueError):
+                update.upgrade(client, "1"*40, data)
+            self.assertEqual(update.git(client, "rev-parse", "HEAD"), initial)
+            for _ in range(2):
+                update.upgrade(client, target, data)
+                self.assertEqual(update.git(client, "rev-parse", "HEAD"), target)
+                self.assertEqual((client / "new.txt").read_text(), "upgrade\n")

@@ -8,6 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tasks/daily"))
 import plans
+import npu_policy
 
 ENTRY = Path(__file__).resolve().parents[1] / "run-a2-docker-daily.sh"
 
@@ -68,6 +69,11 @@ def submit(config, environ, runner=None, *, mode="dsh"):
                    UCM_DAILY_MODEL_VARIANT=row.get("variant", "default"))
         env.pop("UCM_MOONCAKE_CONFIG", None)
         env.pop("UCM_RELEASE_LOCK", None)
+        if row.get("launch_env"):
+            # Also validate direct submissions which did not go through the site compiler.
+            npu_policy.settings(row["profile"]["engine"], {"launch_env": row["launch_env"]}, {}, {})
+            for key, value in row["launch_env"].items():
+                env.setdefault(key, value)
         # Normal batches use the frozen read-only plan. A standalone submission has no plan mount.
         env.pop("UCM_DAILY_NPU_POLICY", None)
         policy = row.get("profile", {}).get("npu_policy")
