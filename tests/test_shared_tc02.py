@@ -1,6 +1,8 @@
 """Two existing jobs on each card must survive the TC-02 functional trial."""
+import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -31,6 +33,26 @@ class SharedTC02(unittest.TestCase):
         self.assertEqual(engine_args(self.row["profile"])[-2:], ["--gpu-memory-utilization", "0.8"])
         default = nightly.plans.load(ROOT / "examples/nightly.json")
         self.assertNotIn("--gpu-memory-utilization", engine_args(default["cases"]["TC-02"]["profile"]))
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "A2 Bash entry")
+    def test_shell_isolates_tls_flags_without_changing_parent_or_proxy(self):
+        script = ROOT / "testcases/kvclient/TC-02/run-shared.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            simulator = Path(tmp, "run.sh")
+            # Stub the architecture and dispatch only. Do not read an actual site or start a service.
+            setup = script.read_text().split("trial=$(mktemp")[0]
+            body = setup[setup.index("export PYTHONPATH"):]
+            simulator.write_text("set -eu\n" + body + """
+test -z "${GIT_SSL_NO_VERIFY+x}"
+test -z "${HARNESS_ALLOW_INSECURE_TLS+x}"
+test "$UCM_DAILY_INSECURE_DOWNLOADS" = 1
+test "$https_proxy" = http://proxy.invalid:1000
+test "$UCM_NOTIFY_WHEN:$UCM_RC_PUBLISH:$UCM_AUTO_BUILD" = off:0:0
+""")
+            env = dict(os.environ, GIT_SSL_NO_VERIFY="true", HARNESS_ALLOW_INSECURE_TLS="1",
+                       UCM_DAILY_INSECURE_DOWNLOADS="1", https_proxy="http://proxy.invalid:1000")
+            subprocess.run(["bash", str(simulator)], env=env, check=True)
+            self.assertEqual(env["GIT_SSL_NO_VERIFY"], "true")
 
     def test_block_unhealthy_insufficient_and_unknown(self):
         for info in [self.info.replace("OK", "Fault", 1), self.info.replace("7480", "20000", 1),

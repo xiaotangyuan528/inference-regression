@@ -63,7 +63,8 @@ if (candidate && process.env.UCM_CASE_PROFILE) {
 const task = path.join(repo, 'tasks/daily/dispatch.sh');
 fs.writeFileSync(process.env.UCM_WORKFLOW_CONFIG, JSON.stringify({
   runId: fs.readFileSync(path.join(session, 'run-id'), 'utf8').trim(), adapter: 'process', taskShell: 'bash', taskScript: task, cleanupScript: task,
-  taskCwd: repo, runsDir: session, workflow, resourceKey: resource, resourceLockRoot: path.join(path.dirname(session), 'locks', 'controller'), timeoutMs: 3600000,
+  // The shared flock on fd 9 protects the device group. Keep the CLI marker local to this run.
+  taskCwd: repo, runsDir: session, workflow, resourceKey: resource, timeoutMs: 3600000,
 }, null, 2));
 JS
 if [[ $mode == dsh ]]; then

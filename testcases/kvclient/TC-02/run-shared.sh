@@ -8,6 +8,8 @@ export PYTHONPATH=/opt/inference-regression/.daily-deps/pyyaml.zip
 export PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1
 export UCM_NOTIFY_WHEN=off UCM_AUTO_BUILD=0 UCM_RC_PUBLISH=0
 unset UCM_KEEP_DAYS UCM_DAILY_DRILL UCM_DSH_API_KEY UCM_XIAOLUBAN_TOKEN UCM_XIAOLUBAN_RECEIVER
+# Keep the site proxy, but never inherit unrelated TLS exceptions from the interactive shell.
+unset GIT_SSL_NO_VERIFY HARNESS_ALLOW_INSECURE_TLS
 export UCM_DOCKER_WORK_ROOT=/data/zsx UCM_DAILY_ARCHIVE=/data/zsx/reports/ucm-daily
 export UCM_ASCEND_INIT=1 HCCL_OP_EXPANSION_MODE=AIV HCCL_BUFFSIZE=512
 export PYTORCH_NPU_ALLOC_CONF=expandable_segments:True

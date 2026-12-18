@@ -1,11 +1,14 @@
 """Exercise the real Linux host wrapper without allocating devices or sending messages."""
+import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -209,6 +212,51 @@ esac
         second = self.invoke(125)
         self.assertEqual(second["phase"], "docker-start")
         self.assertNotEqual(first["runId"], second["runId"])
+
+    @unittest.skipUnless(shutil.which("node"), "requires the daily Node runtime")
+    def test_worker_ignores_old_controller_marker_but_respects_live_flock(self):
+        import fcntl
+        repo = self.root / "repo"
+        for path in ("scripts/daily/session.sh", "scripts/run-daily.sh"):
+            (repo / path).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / path, repo / path)
+        (repo / "cli.mjs").symlink_to(ROOT / "cli.mjs")
+        (repo / "workflows").mkdir()
+        (repo / "workflows/daily.json").write_text('[{"id":"probe"}]')
+        (repo / "tasks/daily").mkdir(parents=True)
+        (repo / "tasks/daily/dispatch.sh").write_text("exit 0\n")
+        self.stub("git", "echo fixture")
+        self.stub("uname", "echo aarch64")
+        for tool in ("python", "curl"):  # Required on PATH, never used by the fixture.
+            self.stub(tool, "exit 99")
+        key = "fixture-npu-2-4"
+        locks = self.archive / "locks"
+        (locks / "controller").mkdir(parents=True)
+        name = hashlib.sha256(key.encode()).hexdigest() + ".lock"
+        old = locks / "controller" / name
+        owner = json.dumps({"runId": str(uuid.uuid4()), "pid": 44})
+        old.write_text(owner)
+        session = self.archive / "daily.new"
+        session.mkdir()
+        run = str(uuid.uuid4())
+        (session / "run-id").write_text(run + "\n")
+        (session / "mode").write_text("script\n")
+        env = dict(self.env, UCM_PARENT_SESSION=str(session), UCM_RESOURCE_KEY=key, UCM_DAILY_CASE="")
+
+        def launch():
+            return subprocess.run(["bash", str(repo / "scripts/run-daily.sh"), "script"],
+                                  capture_output=True, text=True, env=env, timeout=15)
+
+        with (locks / (key + ".lock")).open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assertEqual(launch().returncode, 2)
+            self.assertEqual((session / "worker-phase.txt").read_text().strip(), "lock")
+            self.assertFalse((session / run).exists())
+        result = launch()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        manifest = json.loads((session / run / "manifest.json").read_text())
+        self.assertEqual(Path(manifest["resourceLock"]), session / name)
+        self.assertEqual(old.read_text(), owner)
 
     def test_watchdog_only_stops_confirmed_session_container(self):
         self.stub("docker", """
