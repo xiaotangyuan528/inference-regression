@@ -7,15 +7,16 @@ import subprocess
 import sys
 
 import matrix
+from engine_adapters import ENGINES
+from connector_adapters import CONNECTORS
 
 FIXED_TOOLS = Path(__file__).with_name("fixed-tools.sh")
 
 
 def dependencies(image, case, interface):
     modules = ["torch", "torch_npu", "yaml", "venv", "pip"]
-    modules.extend(["vllm", "vllm_ascend"] if case["engine"] == "vllm_ascend" else ["sglang"])
-    if case["connector"] == "mooncake":
-        modules.append("mooncake")
+    modules.extend(ENGINES[case["engine"]].modules)
+    modules.extend(CONNECTORS[case["connector"]].modules)
     probe = """
 import importlib.util, os, sys, shutil, platform, sysconfig
 from pathlib import Path

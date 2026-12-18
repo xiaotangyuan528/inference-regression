@@ -1,5 +1,16 @@
 # KV Client 每日看护部署
 
+## 多用例站点首次安装
+
+使用本次版本的安装包。已有站点继续读取本机配置，升级不会覆盖镜像和模型路径。新站点从 [nightly.json 示例](../examples/nightly.json) 准备本机清单，填写 mode、environment、images 和 models。每个已启用模型可使用 model_root 下的同名目录，也可在 models 中写绝对路径。images 的键对应 case.yaml 的 image，值为固定成品镜像完整 ID，支持包含 id 和不可变 source 的映射。Mooncake 组还需要可用的 Master 配置。
+
+```bash
+python3 install.py --site /data/kvclient/nightly.json --check
+python3 install.py --site /data/kvclient/nightly.json --notify off
+```
+
+全部启用项通过检查后才安装。该入口不接收单镜像覆盖参数。常规每日运行时，各用例独立检查，一条坏配置不会阻止其他组。操作命令和复跑限制见[每日入口说明](daily-harness-design.md#手工运行和批次查询)。
+
 ## 首先在 A2 跑通 TC-02
 
 **A2 联调和蓝区日常运行共用同一条正式流水线。** 先在 A2 上用固定 Docker 镜像、MiniMax-M2.7 FP8 权重和 8 张已分配的卡执行 TC-02。其余四组保留在配置中，逐组验证通过后再启用。A2 当前关闭小鲁班，先验证用例与报告。通知网络恢复后单独核对收件，后续再接入蓝区飞书。
@@ -215,7 +226,7 @@ systemctl list-timers kvclient-daily.timer
 
 ### TC-02 启动与异常处理
 
-- 默认执行脚本编排，按 [A2 参数](../testcases/kvclient/TC-02/a2.yaml) 在首次启动和重启使用同一显存比例 0.85。每卡至少 58,000 MB 空闲，正式运行还要求独占。站点可在 `nightly.json` 的 `resources.gpu_memory_utilization` 显式覆盖。比例为引擎预算，预检通过后仍须检查实际 KV 空间。
+- 默认执行脚本编排，按 [A2 参数](../environments/profiles/a2/profile.minimax-fp8-tp8.yaml) 在首次启动和重启使用同一显存比例 0.85。每卡至少 58,000 MB 空闲，正式运行还要求独占。站点可在 `nightly.json` 的 `resources.gpu_memory_utilization` 显式覆盖。比例为引擎预算，预检通过后仍须检查实际 KV 空间。
 - `bash deploy/daily/tc02.sh manual` 跟随正式服务日志。服务加载大模型时每分钟输出进度，能识别分片时显示已加载数量。仅出现负值或长时间没有新日志不会提前判失败。明确的缓存分配失败、OOM、量化不匹配、端口占用或工作进程异常会结束等待。
 - 在 `summary.json` 查看 `repositories.wheel.downloadSeconds`、`cases.TC-02.stepDurationsSeconds` 及失败时的 `failure`。首次启动和重启分别定位 `output/write-engine.log` 与 `output/readback-engine.log`。发现残留先核对本轮容器与设备，保留原报告。旧版控制器锁可留在原处。
 

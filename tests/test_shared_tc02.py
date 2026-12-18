@@ -56,49 +56,29 @@ class SharedTC02(unittest.TestCase):
                 nightly.npu_policy.settings("vllm_ascend", tuning, cfg["defaults"], {})
 
     def test_trial_budget_checks_all_cards_and_keeps_stricter_site_floor(self):
-        script = (ROOT / "testcases/kvclient/TC-02/run-shared.sh").read_text(encoding="utf-8")
-        setup = script.split("<<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
+        from run_options import Selection
         with tempfile.TemporaryDirectory() as tmp:
-            source, trial = Path(tmp, "site.json"), Path(tmp, "trial.json")
-            setup = setup.replace("/etc/ucm-daily/nightly.json", source.as_posix())
+            path = Path(tmp) / "site.json"
             for site_minimum, minimum in [(50000, 58000), (60000, 60000)]:
-                source.write_text(json.dumps(dict(version=2, mode="dsh",
-                                                  resources=dict(min_free_hbm_mb=site_minimum))))
-                result = subprocess.run([sys.executable, "-c", setup, str(trial)], cwd=ROOT,
-                                        capture_output=True, text=True, timeout=10)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn("vLLM 0.85", result.stdout)
-                cfg = nightly.plans.load(trial, shared=True)
+                path.write_text(json.dumps(dict(version=2, mode="dsh",
+                                                resources=dict(min_free_hbm_mb=site_minimum))))
+                cfg = Selection(("TC-02",), shared=True).configure(path, path.read_bytes())
                 row = {**cfg["defaults"], **cfg["cases"]["TC-02"]}
-                self.assertEqual(cfg["mode"], "script")
+                self.assertEqual(cfg["mode"], "dsh")
                 self.assertEqual(row["min_free_hbm_mb"], minimum)
                 self.assertEqual(engine_args(row["profile"])[-2:], ["--gpu-memory-utilization", "0.85"])
-                self.assertEqual(json.loads(source.read_text())["mode"], "dsh")
+                self.assertEqual(json.loads(path.read_text())["mode"], "dsh")
                 enough = self.info.replace("7480", str(65536 - minimum))
                 preflight.device_snapshot(enough, row)
                 for used in (65537 - minimum, 58877):
                     with self.assertRaisesRegex(ValueError, "NPU 0 剩余"):
                         preflight.device_snapshot(self.info.replace("7480", str(used), 1), row)
 
-    @unittest.skipUnless(sys.platform.startswith("linux"), "A2 Bash entry")
-    def test_shell_isolates_tls_flags_without_changing_parent_or_proxy(self):
-        script = ROOT / "testcases/kvclient/TC-02/run-shared.sh"
-        with tempfile.TemporaryDirectory() as tmp:
-            simulator = Path(tmp, "run.sh")
-            # Stub the architecture and dispatch only. Do not read an actual site or start a service.
-            setup = script.read_text().split("trial=$(mktemp")[0]
-            body = setup[setup.index("export PYTHONPATH"):]
-            simulator.write_text("set -eu\n" + body + """
-test -z "${GIT_SSL_NO_VERIFY+x}"
-test -z "${HARNESS_ALLOW_INSECURE_TLS+x}"
-test "$UCM_DAILY_INSECURE_DOWNLOADS" = 1
-test "$https_proxy" = http://proxy.invalid:1000
-test "$UCM_NOTIFY_WHEN:$UCM_RC_PUBLISH:$UCM_AUTO_BUILD" = off:0:0
-""")
-            env = dict(os.environ, GIT_SSL_NO_VERIFY="true", HARNESS_ALLOW_INSECURE_TLS="1",
-                       UCM_DAILY_INSECURE_DOWNLOADS="1", https_proxy="http://proxy.invalid:1000")
-            subprocess.run(["bash", str(simulator)], env=env, check=True)
-            self.assertEqual(env["GIT_SSL_NO_VERIFY"], "true")
+    def test_compatibility_entry_uses_site_instead_of_copying_version_proxy_or_mode(self):
+        script = (ROOT / "testcases/kvclient/TC-02/run-shared.sh").read_text()
+        self.assertIn('daily.py run --case TC-02 --shared "$@"', script)
+        for forbidden in ("rc7", "UCM_", "/data/zsx", "https_proxy", "rm -"):
+            self.assertNotIn(forbidden, script)
 
     def test_block_unhealthy_insufficient_and_unknown(self):
         for info in [self.info.replace("OK", "Fault", 1), self.info.replace("7480", "20000", 1),

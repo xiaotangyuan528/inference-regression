@@ -1,10 +1,9 @@
 """Validated per-engine NPU budgets. Sharing is opt-in, independent of the controller."""
 import re
 
-BUDGETS = {
-    "vllm_ascend": ("gpu_memory_utilization", "--gpu-memory-utilization"),
-    "sglang": ("mem_fraction_static", "--mem-fraction-static"),
-}
+from engine_adapters import ENGINES
+
+BUDGETS = {name: engine.memory for name, engine in ENGINES.items()}
 FIELDS = {"exclusive", *(field for field, _ in BUDGETS.values())}
 LAUNCH_ENV = {
     "UCM_ASCEND_INIT": r"[01]",

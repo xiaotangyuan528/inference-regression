@@ -36,17 +36,21 @@ if [[ ! -e $site ]]; then
   trap 'rm -rf -- "$tmp"' EXIT
   checkout "$tmp/checkout"
   parser "$tmp/checkout"
-  if [[ -z ${UCM_DAILY_IMAGE:-} && -z ${ENGINE_IMAGE:-} && -t 0 && $action == prepare ]]; then
-    read -r -p '已跑通 FP8 推理的本地基础镜像 ID 或名称  ' ENGINE_IMAGE
-    export ENGINE_IMAGE
+  if [[ -n ${UCM_INSTALL_SITE:-} ]]; then
+    /usr/bin/python3 "$tmp/checkout/scripts/daily/tc02_site.py" site-inputs "$UCM_INSTALL_SITE"
+  else
+    if [[ -z ${UCM_DAILY_IMAGE:-} && -z ${ENGINE_IMAGE:-} && -t 0 && $action == prepare ]]; then
+      read -r -p '已跑通 FP8 推理的本地基础镜像 ID 或名称  ' ENGINE_IMAGE
+      export ENGINE_IMAGE
+    fi
+    inputs=$(/usr/bin/python3 "$tmp/checkout/scripts/daily/tc02_site.py" inputs "$site")
+    mapfile -t values <<< "$inputs"
+    [[ ${#values[@]} == 2 && ${values[0]} == /* && ${values[1]} =~ ^sha256:[0-9a-f]{64}$ ]] || exit 2
+    export UCM_MODEL="${values[0]}"
+    if [[ -z ${UCM_DAILY_IMAGE:-} ]]; then export ENGINE_IMAGE="${values[1]}"; fi
+    export UCM_DAILY_TOOLS_DIR="$kit/tools"
+    printf '本地镜像 %s\n' "${values[1]}"
   fi
-  inputs=$(/usr/bin/python3 "$tmp/checkout/scripts/daily/tc02_site.py" inputs "$site")
-  mapfile -t values <<< "$inputs"
-  [[ ${#values[@]} == 2 && ${values[0]} == /* && ${values[1]} =~ ^sha256:[0-9a-f]{64}$ ]] || exit 2
-  export UCM_MODEL="${values[0]}"
-  if [[ -z ${UCM_DAILY_IMAGE:-} ]]; then export ENGINE_IMAGE="${values[1]}"; fi
-  export UCM_DAILY_TOOLS_DIR="$kit/tools"
-  printf '本地镜像 %s\n' "${values[1]}"
   if [[ $action == check ]]; then
     echo 'HOST_INPUTS=ready 仅完成安装前检查。尚未配置通知和固定镜像，未安装服务。'
     exit 0

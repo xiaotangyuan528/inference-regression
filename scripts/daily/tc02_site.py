@@ -34,7 +34,7 @@ def bootstrap_case(site):
     cfg = plans.site_config(site)
     selected = nightly.matrix.enabled_cases(cfg)
     if len(selected) != 1:
-        raise ValueError("首次单镜像安装要求套件仅启用一组。多组部署请在 nightly.json 分别配置 images 和 models")
+        raise ValueError("单镜像参数仅适用一组。多组首次部署请用 --site nightly.json，按别名配置 images 和 models")
     name, = selected
     if name in cfg["errors"]:
         raise ValueError(f"{name} 用例配置无效，{cfg['errors'][name]}")
@@ -77,6 +77,38 @@ def output_defaults():
         return output_paths({"UCM_DOCKER_WORK_ROOT": os.environ["UCM_INSTALL_WORK_ROOT"]})
     return dict(line.split("=", 1) for line in TEMPLATE.read_text().splitlines()
                 if line.startswith(("UCM_DOCKER_WORK_ROOT=", "UCM_DAILY_ARCHIVE=")))
+
+
+def site_inputs(path):
+    """Validate all enabled rows before installing the supplied v2 site, with one shared image catalog."""
+    site = plans.read(path)
+    if site.get("version") != 2 or "mode" not in site:
+        raise ValueError("--site 需提供 version=2 和 mode，参考 examples/nightly.json")
+    cfg = plans.site_config(site)
+    selected = nightly.matrix.enabled_cases(cfg)
+    catalog = images.Catalog()
+    issues = []
+    defaults = output_defaults()
+    try:
+        check_outputs(defaults)
+    except Problems as exc:
+        issues.extend(exc.issues)
+    for name in selected:
+        try:
+            if name in cfg["errors"]:
+                raise ValueError(cfg["errors"][name])
+            row = nightly.expand_case(cfg, name, diagnose=True)
+            row["site"] = str(path)
+            preflight.inspect(row, name, {"UCM_DAILY_MC_SHA": cfg["mooncake_sha"]},
+                              Path(defaults["UCM_DAILY_ARCHIVE"]), catalog)
+            print(f"{name} 模型 {row['model']}，镜像 {row['image']}，设备 {row['devices']}", file=sys.stderr)
+        except Problems as exc:
+            issues.extend(f"{name} {item}" for item in exc.issues)
+        except nightly.ERRORS as exc:
+            issues.append(f"{name} {nightly.describe(exc)}")
+    if issues:
+        raise Problems(issues)
+    print(f"已核对 {len(selected)} 组用例，编排模式 {cfg['mode']}。", file=sys.stderr)
 
 
 def inputs(path):
@@ -255,13 +287,7 @@ def verify(path, action="manual"):
         if os.getenv("UCM_RC_PUBLISH", "0") != "0" or os.getenv("UCM_AUTO_BUILD", "0") != "0":
             validate_site(os.environ, mode)
         return
-    for name in selected:
-        try:
-            if name in cfg.get("errors", {}):
-                raise ValueError(cfg["errors"][name])
-            nightly.expand_case(cfg, name)
-        except (ValueError, KeyError, TypeError) as exc:
-            raise ValueError(f"请检查 {path} 的 {name}，{exc}") from None
+    # Case errors belong to the batch. A broken case must never suppress ready peers.
     validate_site(os.environ, mode)
     print(f"站点配置齐全。通知策略 {policy}。")
 
@@ -269,7 +295,7 @@ def verify(path, action="manual"):
 if __name__ == "__main__":
     try:
         action, filename, *args = sys.argv[1:]
-        {"verify": verify, "configure": configure, "settings": settings, "init": init_tc02, "inputs": inputs}[action](Path(filename), *args)
+        {"site-inputs": site_inputs, "verify": verify, "configure": configure, "settings": settings, "init": init_tc02, "inputs": inputs}[action](Path(filename), *args)
     except Problems as exc:
         for issue in exc.issues:
             print("  - " + issue, file=sys.stderr)

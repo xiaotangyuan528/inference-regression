@@ -13,7 +13,7 @@ reasoning_parser: minimax_m2_append_think
 quantization: ascend
 variant: fp8
 resource_profiles:
-  a2: a2.yaml
+  a2: profile.minimax-fp8-tp8.yaml
 supported_variants:
   - default
   - fp8

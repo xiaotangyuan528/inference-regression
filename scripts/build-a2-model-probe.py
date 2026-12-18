@@ -9,6 +9,7 @@ FILES = [
     "scripts/daily/a2_model_probe.py", "scripts/daily/a2_weights.py",
     "scripts/daily/a2_glm52_reference.py", "tasks/daily/cache_evidence.py", "tasks/daily/case_probe.py",
     "scripts/daily/host_paths.py", "scripts/daily/preflight.py", "scripts/daily/images.py", "scripts/daily/matrix.py",
+    "tasks/daily/engine_adapters.py", "tasks/daily/connector_adapters.py", "tasks/daily/scenarios.py",
     "tasks/daily/plans.py", "tasks/daily/case_config.py", "tasks/daily/criteria.py", "tasks/daily/npu_policy.py",
 ]
 ENTRY = """import runpy, sys

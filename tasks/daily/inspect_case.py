@@ -8,6 +8,8 @@ import subprocess
 import sys
 import tempfile
 
+from scenarios import report_phases
+
 
 def health(port):
     client = HTTPConnection("127.0.0.1", int(port), timeout=10)
@@ -27,7 +29,9 @@ def verify(plan, output):
     if digest != profile["verifier_sha256"]:
         raise ValueError("Verifier digest differs from the frozen plan")
     payload = {"case_id": profile["id"]}
-    for phase in ("write", "readback"):
+    for phase in report_phases(profile):
+        if phase == "verify":
+            continue
         payload[phase] = {
             key: json.loads((output / phase / (key + ".json")).read_bytes())
             for key in ("request", "response-1", "observations", "io", "test-report")

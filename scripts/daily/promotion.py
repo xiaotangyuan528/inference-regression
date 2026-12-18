@@ -18,6 +18,9 @@ FAILURES = (HTTPException, OSError, KeyError, IndexError, TypeError, ValueError,
 
 
 def verify_wheel_case(folder, name, row, wheel, *, mode="dsh"):
+    profile = plans.read(folder / "plans" / name / "case.json")
+    if not {"write", "restart", "readback"} <= {step["id"] for step in profile["workflow"]}:
+        raise ValueError("Wheel release requires cache write, restart and external readback")
     return verify_case(folder, name, row, wheel, kind="wheel", mode=mode)
 
 

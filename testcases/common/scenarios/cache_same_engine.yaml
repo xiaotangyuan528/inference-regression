@@ -1,0 +1,8 @@
+# Read back on the same engine. External data reads are still mandatory.
+steps:
+  start: []
+  write: [start]
+  readback: [write]
+required:
+  write: [answer_correct, no_cache_errors]
+  readback: [answer_correct, no_cache_errors, written_objects_read]

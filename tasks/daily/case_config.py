@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 import plans
+from engine_adapters import engine_args
 import npu_policy
 
 
@@ -43,25 +44,6 @@ def resolve(case_id, model, devices, visible_count=None, variant="default", prof
     return {**case, "model_path": model, "visible_devices": cards,
             "npu_selection": "explicit", "model_variant": variant,
             "checkpoint_quantization": checkpoint_quantization}
-
-
-def engine_args(case):
-    args = [
-        "--served-model-name", case["model"],
-        "--tensor-parallel-size", str(case["tensor_parallel_size"]),
-        "--max-model-len", str(case["max_model_len"]),
-        "--max-num-seqs", "1",
-        "--enable-prefix-caching",
-        "--enforce-eager",
-    ]
-    if case.get("reasoning_parser"):
-        args.extend(("--reasoning-parser", case["reasoning_parser"]))
-    if case["quantization"] is not None:
-        args.extend(("--quantization", case["quantization"]))
-    if case["expert_parallel"]:
-        args.append("--enable-expert-parallel")
-    args.extend(npu_policy.arguments(case))
-    return args
 
 
 def main(argv):

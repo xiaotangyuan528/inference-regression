@@ -5,7 +5,10 @@ from pathlib import Path, PurePosixPath
 import re
 import sys
 
-from criteria import adapter_checks
+from criteria import adapter_checks, COMMON
+from connector_adapters import ARTIFACTS as ARTIFACT, validate as validate_connector
+from engine_adapters import ENGINES
+from scenarios import MANDATORY as REQUIRED_STEPS, ordered, workflow
 import npu_policy
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -14,9 +17,7 @@ POLICY = ROOT / "config/release.yaml"
 CASES = ROOT / "testcases"
 CASE_ID = re.compile(r"TC-[0-9]{2,6}")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,95}")
-PHASES = ("write", "readback")
-REQUIRED_STEPS = ("start", "write", "restart", "readback")
-ARTIFACT = {"ucm": "wheel", "mooncake": "mooncake"}
+PHASES = tuple(COMMON)  # Compatibility for legacy tooling. Active phases come from the scenario.
 PARAMS = {"max_model_len", "max_answer_tokens", "quantization", "expert_parallel", "backend",
           "scenario", "dataset", "variant", "npu_count", "tensor_parallel_size", "reasoning_parser"}
 TIMINGS = {"port", "ready_seconds", "timeout_seconds"}
@@ -109,22 +110,9 @@ def rules():
     return policy
 
 
-def workflow(steps):
-    """Only registered actions can enter a workflow. Handlers never come from YAML."""
-    order = ["start", "health", "write", "restart", "health_after_restart", "readback", "verify"]
-    if (not isinstance(steps, list) or steps != [s for s in order if s in steps]
-            or not set(REQUIRED_STEPS) <= set(steps)):
-        raise ValueError("Missing, unsupported or out-of-order cache scenario step")
-    graph = []
-    for action in ["download", "install", *steps]:
-        reports = [action + "/test-report.json"] if action in (*PHASES, "verify") else []
-        graph.append(dict(id=action, needs=[graph[-1]["id"]] if graph else [], reports=reports))
-    return graph
-
-
-def checks(data, label):
-    keys(data, set(PHASES), label)
-    return {phase: names(data[phase], re.compile(r"[\w:.-]+"), label) for phase in PHASES}
+def checks(data, label, phases):
+    keys(data, set(phases), label)
+    return {phase: names(data[phase], re.compile(r"[\w:.-]+"), label) for phase in phases}
 
 
 def dataset(path):
@@ -158,7 +146,11 @@ def compile_case(root, suite, name, defaults=None, *, environment=None):
         raise ValueError("resource_profiles 仅允许环境名和本用例目录内的 YAML 文件名")
     case = {**defaults, **spec}
     if environment in files:
-        case["resource_profile"] = read(beneath(folder, files[environment]))
+        tuning = files[environment]
+        if tuning.startswith("profile."):
+            case["resource_profile"] = read(beneath(ROOT / "environments", "profiles", environment, tuning))
+        else:  # Older suites may keep an intentionally case-specific override.
+            case["resource_profile"] = read(beneath(folder, tuning))
     for key in ("image", "model", "model_type", "dataset", "scenario"):
         if not isinstance(case[key], str) or not NAME.fullmatch(case[key]):
             raise ValueError(f"Invalid {key}")
@@ -167,7 +159,7 @@ def compile_case(root, suite, name, defaults=None, *, environment=None):
             raise ValueError(f"Invalid {key}")
     if (case["max_answer_tokens"] >= case["max_model_len"] or type(case["expert_parallel"]) is not bool
             or type(case["layerwise"]) is not bool or case["backend"] != "FAKE"
-            or case["connector"] not in ARTIFACT or case["engine"] not in ("vllm_ascend", "sglang")):
+            or case["connector"] not in ARTIFACT or case["engine"] not in ENGINES):
         raise ValueError("Unsupported engine, backend, connector or model settings")
     case.setdefault("quantization", None)
     for key in ("quantization", "reasoning_parser"):
@@ -176,13 +168,7 @@ def compile_case(root, suite, name, defaults=None, *, environment=None):
     variants = names(case.get("supported_variants", ["default"]))
     if case.get("variant", "default") not in variants or set(variants) - {"default", "fp8"}:
         raise ValueError("Unsupported checkpoint variant")
-    if case["engine"] == "sglang":
-        direct = case["connector"] == "ucm"
-        if (case["layerwise"] != direct
-                or case.get("transfer_mode") != ("direct_batch_write_layer_load" if direct else None)):
-            raise ValueError("Unsupported SGLang transfer mode")
-    elif case.get("transfer_mode") or (case["connector"] == "mooncake" and not case["layerwise"]):
-        raise ValueError("Unsupported vLLM transfer mode")
+    validate_connector(case)
     keys(case.get("runtime", {}), TIMINGS, "case runtime")
     if any(type(v) is not int or v <= 0 for v in case.get("runtime", {}).values()):
         raise ValueError("Runtime settings must be positive integers")
@@ -190,23 +176,24 @@ def compile_case(root, suite, name, defaults=None, *, environment=None):
             and case["tensor_parallel_size"] != case["npu_count"]):
         raise ValueError("TP must match the requested device count")
     minima = case.get("minimum_deltas", {})
-    keys(minima, set(PHASES), "minimum_deltas")
+    scenario = read(beneath(root, "common", "scenarios", case["scenario"] + ".yaml"))
+    keys(scenario, {"steps", "required"}, "scenario")
+    steps = ordered(scenario["steps"])
+    phases = [step for step in steps if step in COMMON]
+    keys(minima, set(phases), "minimum_deltas")
     for phase, metrics in minima.items():
         if (not isinstance(metrics, dict) or not metrics
                 or any(not re.fullmatch("[a-zA-Z_:][a-zA-Z_:0-9]*", k)
                        or type(v) not in (int, float) or v <= 0 for k, v in metrics.items())):
             raise ValueError("Invalid minimum metric delta for " + phase)
-    scenario = read(beneath(root, "common", "scenarios", case["scenario"] + ".yaml"))
-    keys(scenario, {"steps", "required"}, "scenario")
-    steps = scenario["steps"]
     case["workflow"] = workflow(steps)
-    shared = checks(scenario["required"], "scenario checks")
-    specific = checks(case["acceptance"], "case checks")
+    shared = checks(scenario["required"], "scenario checks", phases)
+    specific = checks(case["acceptance"], "case checks", phases)
     supported = adapter_checks(case)
-    for phase in PHASES:
+    for phase in phases:
         if set(shared[phase] + specific[phase]) != supported[phase]:
             raise ValueError(f"Missing or unknown {phase} checks for this adapter")
-    case["acceptance"] = {p: sorted(set(shared[p] + specific[p])) for p in PHASES}
+    case["acceptance"] = {p: sorted(set(shared[p] + specific[p])) for p in phases}
     local = case["dataset"] == "local"
     path = (beneath(folder, "data.json") if local else
             beneath(root, "common", "datasets", case["dataset"] + ".json"))

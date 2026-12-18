@@ -36,7 +36,8 @@ class Selection:
         if self.version and not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+rc[0-9]+", self.version):
             raise ValueError("指定版本格式应为 0.1.0rc9")
         if self.version or self.local:
-            kinds = matrix.kinds(cfg)
+            kinds = {matrix.artifact(name, cfg["cases"][name]) for name in matrix.enabled_cases(cfg)
+                     if name in cfg["cases"]}
             if len(kinds) != 1 or (self.wheel_only and kinds != {"wheel"}):
                 raise ValueError("指定版本或本地包仅适用于一种制品，请用 --case 选择对应的用例")
         return cfg

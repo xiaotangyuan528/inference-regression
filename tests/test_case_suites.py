@@ -280,6 +280,81 @@ class CaseSuites(unittest.TestCase):
         cfg = self.load(resources={"devices": "1,1"})
         self.assertIn("TC-01", cfg["errors"])
 
+    def test_scenario_without_restart_keeps_external_read_evidence(self):
+        self.add()
+        self.enable("TC-06")
+        path = self.extra / "case.yaml"
+        spec = plans.read(path)
+        spec["scenario"] = "cache_same_engine"
+        path.write_text(json.dumps(spec))
+        profile = self.load()["cases"]["TC-06"]["profile"]
+        ids = [s["id"] for s in profile["workflow"]]
+        self.assertEqual(ids, ["download", "install", "start", "write", "readback"])
+        self.assertIn("written_objects_read", criteria.required_checks("TC-06", "readback", profile))
+        from scenarios import engine_logs
+        self.assertEqual(engine_logs(profile), ("write-engine",))
+        self.assertEqual(criteria.phases(profile), ("write", "readback"))
+        spec["scenario"] = "cache_write"
+        path.write_text(json.dumps(spec))
+        self.assertIn("TC-06", self.load()["errors"])  # no silently ignored read assertion
+        del spec["acceptance"]["readback"]
+        path.write_text(json.dumps(spec))
+        profile = self.load()["cases"]["TC-06"]["profile"]
+        self.assertEqual(criteria.phases(profile), ("write",))
+        self.assertEqual(profile["workflow"][-1]["reports"], ["write/test-report.json"])
+        self.assertEqual(profile["npu_policy"]["gpu_memory_utilization"], 0.85)
+
+    def test_short_scenario_does_not_weaken_release_evidence(self):
+        import promotion
+        import case_evidence
+        for steps in (["start", "write"], ["start", "write", "readback"]):
+            plan = {**self.load()["cases"]["TC-02"]["profile"], "workflow": plans.workflow(steps)}
+            folder = self.work / "plans" / "TC-02"
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "case.json").write_text(json.dumps(plan))
+            with self.assertRaisesRegex(ValueError, "restart"):
+                promotion.verify_wheel_case(self.work, "TC-02", {}, {})
+            output = self.work / "output"
+            output.mkdir(exist_ok=True)
+            (output / "write-engine-argv.json").write_text(json.dumps(["--gpu-memory-utilization", "0.85"]))
+            case_evidence.verify_memory(self.work, plan)
+            with self.assertRaises(OSError):
+                case_evidence.verify_memory(self.work, self.load()["cases"]["TC-02"]["profile"])
+
+    def test_unsafe_scenarios_never_reach_the_controller(self):
+        for spec in ({"start": ["write"], "write": ["start"]},
+                     {"write": [], "start": []}, {"start": [], "write": ["absent"]},
+                     ["start", "write", "restart"], ["start", "write", "health_after_restart", "readback"],
+                     ["start", "write", "write"], ["start", "shell"]):
+            with self.subTest(spec=spec), self.assertRaises(ValueError):
+                plans.workflow(spec)
+
+    def test_multi_site_discovers_all_enabled_cases_and_checks_before_install(self):
+        self.add()
+        self.enable("TC-02", "TC-06")
+        self.config.write_text(json.dumps(dict(self.site, mode="script")))
+        raw = self.config.read_bytes()
+        with patch.object(tc02_site, "check_outputs"), patch.object(tc02_site.preflight, "inspect") as check:
+            tc02_site.site_inputs(self.config)
+            self.assertEqual([c.args[1] for c in check.call_args_list], ["TC-02", "TC-06"])
+            self.assertIs(check.call_args_list[0].args[-1], check.call_args_list[1].args[-1])
+            self.assertEqual(self.config.read_bytes(), raw)
+            check.reset_mock()
+            (self.extra / "case.yaml").write_text("id: broken")
+            with self.assertRaisesRegex(ValueError, "TC-06"):
+                tc02_site.site_inputs(self.config)
+            check.assert_called_once()
+
+    def test_manual_entry_does_not_preempt_batch_isolation(self):
+        self.add()
+        self.enable("TC-06", "TC-02")
+        (self.extra / "case.yaml").write_text("id: invalid")
+        with patch.object(tc02_site, "validate_site") as validate:
+            tc02_site.verify(self.config, "manual")
+            validate.assert_called_once()
+            self.assertIn("TC-06", self.load()["errors"])
+            self.assertIn("TC-02", self.load()["cases"])
+
     def test_only_registered_ordered_steps_reach_dsh(self):
         graph = plans.workflow(["start", "health", "write", "restart", "health_after_restart", "readback"])
         self.assertEqual(graph[2]["needs"], ["install"])

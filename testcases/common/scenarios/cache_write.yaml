@@ -1,0 +1,4 @@
+# Write-only diagnostic. Does not qualify for the weekly release gate.
+steps: [start, write]
+required:
+  write: [answer_correct, no_cache_errors]

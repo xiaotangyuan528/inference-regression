@@ -12,7 +12,7 @@
 
 ## 按环境指定用例资源
 
-在 `case.yaml` 中声明 `resource_profiles: {a2: a2.yaml}`，文件放在同一用例目录。参考 [TC-02 的 A2 配置](kvclient/TC-02/a2.yaml)。vLLM 使用 `gpu_memory_utilization`，SGLang 使用 `mem_fraction_static`。站点显式覆盖的比例优先。用例只能提高空闲显存下限，设备编号和独占策略由站点控制。`launch_env` 仅允许[配置白名单](../tasks/daily/npu_policy.py)中的昇腾初始化、通信和内存分配参数。首次启动与重启必须使用相同预算。
+在 `case.yaml` 中声明 `resource_profiles: {a2: profile.minimax-fp8-tp8.yaml}`。`profile.` 开头的文件从环境层加载，可复用 [A2 调优配置](../environments/profiles/a2/profile.minimax-fp8-tp8.yaml)。兼容同目录内的旧版专用配置。vLLM 使用 `gpu_memory_utilization`，SGLang 使用 `mem_fraction_static`。站点显式覆盖的比例优先。用例只能提高空闲显存下限，设备编号和独占策略由站点控制。`launch_env` 仅允许[配置白名单](../tasks/daily/npu_policy.py)中的昇腾初始化、通信和内存分配参数。首次启动与重启必须使用相同预算。
 
 ## 先看计划，再跑服务
 
@@ -54,6 +54,7 @@ enabled_cases: [TC-02, TC-06]
 
 | 需求 | 修改位置 | 行为 |
 |---|---|---|
+| 仅写入或同引擎回读 | 选择 [cache_write](common/scenarios/cache_write.yaml) 或 [cache_same_engine](common/scenarios/cache_same_engine.yaml) | 仅写入时去掉 readback 断言和阈值。同引擎回读仍要求外部命中和实际读文件，本地命中不算通过。两种诊断场景都不能代替 RC 的重启回读。 |
 | 复用现有步骤 | `case.yaml` 的 `scenario` | 由框架补齐 `download` 和 `install`，DSH 每次选择一个任务。缓存重启场景保留 `start → write → restart → readback` |
 | 单独记录引擎健康检查 | 公共场景的 `steps` | `start` 后可加 `health`，`restart` 后可加 `health_after_restart`。它们分别形成独立任务和决策 |
 | 模型回答 | 数据集 `accepted_answers` | 分别检查首次和回读的最终回答。去掉思考段，做 Unicode、大小写、空白及末尾句号等规范化，再和候选答案完整匹配。两次措辞可不同 |

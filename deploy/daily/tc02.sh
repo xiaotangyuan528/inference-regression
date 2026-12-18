@@ -14,14 +14,16 @@ python=/usr/bin/python3
 "$python" -c 'import sys; sys.exit(0 if sys.version_info >= (3,9) else "需要 /usr/bin/python3 3.9 或更新版本")'
 if [[ $action == prepare ]]; then
   if [[ ! -e $config && ! -L $config ]]; then
-    : "${UCM_MODEL:?Set UCM_MODEL to the enabled model directory}"
-    if [[ -z ${UCM_DAILY_IMAGE:-} ]]; then
-      : "${ENGINE_IMAGE:?Supply a verified base image ID or a prepared UCM_DAILY_IMAGE}"
-      export OUTPUT_IMAGE=${OUTPUT_IMAGE:-"kvclient-daily:prepared-$(date +%Y%m%d%H%M%S)"}
-      bash scripts/build-daily-image.sh
-      UCM_DAILY_IMAGE=$(docker image inspect "$OUTPUT_IMAGE" --format '{{.Id}}')
+    if [[ -z ${UCM_INSTALL_SITE:-} ]]; then
+      : "${UCM_MODEL:?Set UCM_MODEL to the enabled model directory}"
+      if [[ -z ${UCM_DAILY_IMAGE:-} ]]; then
+        : "${ENGINE_IMAGE:?Supply a verified base image ID or a prepared UCM_DAILY_IMAGE}"
+        export OUTPUT_IMAGE=${OUTPUT_IMAGE:-"kvclient-daily:prepared-$(date +%Y%m%d%H%M%S)"}
+        bash scripts/build-daily-image.sh
+        UCM_DAILY_IMAGE=$(docker image inspect "$OUTPUT_IMAGE" --format '{{.Id}}')
+      fi
+      export UCM_DAILY_IMAGE UCM_MODEL
     fi
-    export UCM_DAILY_IMAGE UCM_MODEL
     bash deploy/daily/setup.sh
   else
     echo "保留已有部署配置 $config"

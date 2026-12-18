@@ -5,6 +5,7 @@ import re
 
 from matrix import plans
 import npu_policy
+from scenarios import engine_logs
 import releases
 from criteria import phases, valid_report
 from evidence import document, valid_session_name, workflow_evidence
@@ -19,11 +20,11 @@ def verify_run(run, name, profile, mode):
 
 
 def verify_memory(run, profile):
-    """Require the selected budget exactly once in both recorded engine invocations."""
+    """Require the selected budget exactly once per planned engine invocation."""
     memory = npu_policy.arguments(profile)
     if not memory:
         return
-    for phase in ("write-engine", "readback-engine"):
+    for phase in engine_logs(profile):
         args = json.loads((run / "output" / (phase + "-argv.json")).read_text())
         if (not isinstance(args, list) or not all(isinstance(x, str) for x in args)
                 or args.count(memory[0]) != 1 or any(x.startswith(memory[0] + "=") for x in args)

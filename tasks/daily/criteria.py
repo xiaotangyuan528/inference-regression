@@ -1,31 +1,16 @@
 """Evidence contract shared by the Docker probe, host finalizer and release gate."""
 import re
 
-EXTERNAL = "vllm:external_prefix_cache_hits_total"
-PREFETCH = "sglang:prefetched_tokens_total"
+from connector_adapters import EXTERNAL, PREFETCH, evidence_floor, native_layerwise
+from scenarios import report_phases
 
-
-def native_layerwise(profile):
-    return (profile["engine"] == "vllm_ascend" and profile["connector"] == "ucm"
-            and profile["layerwise"] is True)
+COMMON = {"write": {"answer_correct", "no_cache_errors"},
+          "readback": {"answer_correct", "no_cache_errors", "written_objects_read"}}
 
 
 def adapter_checks(profile):
-    # A suite may add assertions but cannot remove the evidence required by its adapter.
-    write = {"answer_correct", "no_cache_errors"}
-    readback = write | {"written_objects_read"}
-    if native_layerwise(profile):
-        write.update(("kvclient_write_observed", "layerwise_write_observed"))
-        readback.update(("external_hit", "kvclient_load_observed", "layerwise_wait_completed"))
-    else:
-        write.update(("connector_evidence", "new_fake_objects"))
-        readback.add("connector_evidence")
-        if profile["engine"] == "vllm_ascend" and profile["connector"] == "ucm":
-            write.add("ucm:save_bytes_total")
-            readback.update(("ucm:ucm_hit_tokens_total", "ucm:load_bytes_total"))
-        elif profile["connector"] == "mooncake":
-            readback.add(EXTERNAL if profile["engine"] == "vllm_ascend" else PREFETCH)
-    return {"write": write, "readback": readback}
+    # Global proof, connector IO floors and additional per-case assertions are cumulative.
+    return {phase: COMMON[phase] | checks for phase, checks in evidence_floor(profile).items()}
 
 
 def required_checks(case_id, phase, profile=None):
@@ -41,7 +26,7 @@ def required_checks(case_id, phase, profile=None):
 
 
 def phases(profile):
-    return ("write", "readback", "verify") if profile.get("verifier_sha256") else ("write", "readback")
+    return report_phases(profile)
 
 
 def valid_report(data, case_id, phase, profile=None):

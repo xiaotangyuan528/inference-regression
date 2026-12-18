@@ -9,7 +9,10 @@ install -d -m 700 "$dir"
 seed() {
   if [[ ! -e "$dir/$2" ]]; then install -m 600 "$1" "$dir/$2"; fi
 }
-if [[ -n ${UCM_DAILY_IMAGE:-} || -n ${UCM_MODEL:-} ]]; then
+if [[ -n ${UCM_INSTALL_SITE:-} ]]; then
+  [[ ! -e $dir/nightly.json && ! -L $dir/nightly.json && -f $UCM_INSTALL_SITE && ! -L $UCM_INSTALL_SITE ]] || exit 2
+  seed "$UCM_INSTALL_SITE" nightly.json
+elif [[ -n ${UCM_DAILY_IMAGE:-} || -n ${UCM_MODEL:-} ]]; then
   : "${UCM_DAILY_IMAGE:?Supply the full ID of the prepared daily image}"
   : "${UCM_MODEL:?Supply the absolute path to the enabled model directory}"
   /usr/bin/python3 scripts/daily/tc02_site.py init "$dir/nightly.json" "$UCM_DAILY_IMAGE" "$UCM_MODEL"

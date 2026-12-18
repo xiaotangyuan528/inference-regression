@@ -5,6 +5,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from connector_adapters import ARTIFACTS, INSTALLERS
+from scenarios import report_phases
+
 HERE = Path(__file__).resolve().parent
 
 
@@ -41,8 +45,13 @@ def run(profile, step, args, output, run_id):
 
 def load_profile(kind):
     profile = json.loads((HERE / "profile.json").read_text())
-    if kind == "mooncake":
-        profile["tasks"]["install"]["handler"] = "install-plugin.sh"
+    artifact = ARTIFACTS.get(kind, kind or "wheel")
+    profile["tasks"]["install"]["handler"] = INSTALLERS[artifact]
+    case_path = os.environ.get("UCM_CASE_PLAN")
+    if case_path:
+        case = json.loads(Path(case_path).read_bytes())
+        profile["tasks"]["verify"]["inputs"] = [p for p in report_phases(case) if p != "verify"]
+    if artifact == "mooncake":
         profile["artifacts"]["checksum"] = "mooncake.sha256"
         profile["artifacts"]["plugin"] = profile["artifacts"].pop("wheel")
         for task in profile["tasks"].values():

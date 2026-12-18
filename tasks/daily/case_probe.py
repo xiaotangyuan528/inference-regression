@@ -123,8 +123,9 @@ def evaluate(phase, answer, choices, deltas, files_before, files_after, logs, ca
 
 
 def run(profile, out, cache, session, url):
+    from scenarios import engine_logs, report_phases
     phase = out.name
-    if phase not in {"write", "readback"}:
+    if phase not in {"write", "readback"} or phase not in report_phases(profile):
         raise Incomplete(f"Unknown case phase: {phase}")
     minimums = profile.get("minimum_deltas", {}).get(phase, {})
     opener = build_opener(ProxyHandler({}))
@@ -163,7 +164,7 @@ def run(profile, out, cache, session, url):
         keys = set(json.loads((directory / "files-after.json").read_text()))
         keys -= set(json.loads((directory / "files-before.json").read_text()))
         if not keys or not keys.issubset(files_before):
-            raise Incomplete("Cold write objects missing after restart")
+            raise Incomplete("Cold write objects missing before readback")
     watch = evidence.FileReads(cache, keys)
     try:
         reply = json.loads(request("/v1/chat/completions", payload))
@@ -181,7 +182,7 @@ def run(profile, out, cache, session, url):
     while True:
         after, files_after = snapshot("after")
         deltas = difference(before, after)
-        log_name = "write-engine" if phase == "write" else "readback-engine"
+        log_name = engine_logs(profile)[0 if phase == "write" else -1]
         log_files = [session / f"{log_name}.log", *sorted((session / f"{log_name}-ucm").rglob("*.log*"))]
         logs = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in log_files if p.is_file())
         objects = sorted(set(files_after) - set(files_before)) if phase == "write" else accessed

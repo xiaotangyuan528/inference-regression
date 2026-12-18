@@ -312,7 +312,8 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
             if env.get("UCM_AUTO_BUILD", "0") != "0" or env.get("UCM_RC_PUBLISH", "0") != "0":
                 raise ValueError("单次联调仅支持只读模式，请关闭自动构建和 RC 发布")
             env.pop("UCM_KEEP_DAYS", None)
-            if options.version and matrix.kinds(cfg) == {"wheel"}:
+            if options.version and all(matrix.artifact(n, cfg["cases"][n]) == "wheel"
+                                       for n in matrix.enabled_cases(cfg) if n in cfg["cases"]):
                 result["replayWheel"] = options.version
         policy = plans.rules()
         result["configurationSha256"] = plans.configuration_digest(cfg, raw, policy)

@@ -79,8 +79,20 @@ def valid_case_reports():
 status = result.get("status", "incomplete")
 if code == 0:
     steps = result.get("steps", {})
+    # Named daily cases are bound to their exact frozen graph, including optional actions.
     required = {"install", "start", "write", "restart", "readback"}
     required.update({"download"} if "download" in steps else {"source", "build"})
+    if (session / "case.json").is_file() and "download" in steps:
+        try:
+            spec = json.loads((session / "case.json").read_text())
+            if "workflow" in spec:
+                from scenarios import workflow
+                ids = [x["id"] for x in spec["workflow"]]
+                if workflow(ids[2:]) != spec["workflow"] or set(ids) != set(steps):
+                    raise ValueError("Unexpected steps")
+                required = set(ids)
+        except (KeyError, TypeError, ValueError, OSError):
+            required.add("invalid-case-plan")
     if (status != "passed" or result.get("exitCode") != 0 or not required <= steps.keys()
             or result.get("violations") or result.get("interrupted") or result.get("orchestratorError")
             or not isinstance(result.get("cleanup"), dict)

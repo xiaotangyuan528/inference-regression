@@ -94,6 +94,20 @@ class FirstInstall(unittest.TestCase):
             bootstrap.main(["--download-only"])
         self.assertEqual(self.network.call_count, 2)
 
+    def test_install_with_site_snapshot_and_no_single_image_override(self):
+        self.network.side_effect = self.serve
+        site = Path("multi.json")
+        site.write_text('{"version":2,"mode":"script","images":{}}')
+        def capture(command, **kwargs):
+            snapshot = Path(kwargs["UCM_INSTALL_SITE"])
+            self.assertNotEqual(site.resolve(), snapshot)
+            self.assertEqual(site.read_bytes(), snapshot.read_bytes())
+            return 0
+        with patch.object(bootstrap, "check_host"), patch.object(bootstrap, "prepare", side_effect=capture):
+            self.assertEqual(bootstrap.main(["--site", str(site), "--check"]), 0)
+            with self.assertRaisesRegex(ValueError, "--site"):
+                bootstrap.main(["--site", str(site), "--image", "not-used"])
+
     def test_notification_option_is_only_for_new_site(self):
         self.network.side_effect = self.serve
         with patch.object(bootstrap, "check_host"), patch.object(bootstrap, "prepare", return_value=0) as prepare:
