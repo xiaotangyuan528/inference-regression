@@ -183,13 +183,19 @@ python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 - [Mooncake 插件 0.1.0rc2](https://github.com/xiaotangyuan528/Mooncake/releases/tag/kvclient-mooncake-0.1.0rc2) 由[插件仓工作流](https://github.com/xiaotangyuan528/Mooncake/actions/runs/50242151311)生成。接口版本为 `80cfb69d8e04fc5a1c0c3ddcda628b95fbc1fb1c`。两份产物均为候选，未执行周级放行。
 - 出包工作站可执行 `python3 scripts/daily/delivery.py --config examples/nightly.json --both --verify` 做只读核对。仅在已授权的出包环境使用 `--build` 补齐缺包。A2 站点配置保持 `UCM_AUTO_BUILD=0`、`UCM_RC_PUBLISH=0`。
 
+### A2 .8 安装与升级演练 · 2026-12-18
+
+- [部署包与校验清单](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261218.8)使用[框架 8367a68](https://github.com/xiaotangyuan528/inference-regression/commit/8367a68f33de04725dd403ebd71d1fc750fea6ee)。已有 .7 站点下载 [update-tc02.pyz](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261218.8/update-tc02.pyz)，SHA-256 为 `b20ac41cc84fc8226c8b115ed250ce6cd9d60188d61c2f622f710a038732597b`。首次部署的完整包 SHA-256 为 `b14e4dc4793bea5199f0f5b07fb21767433a2f418b0de1289ad3a0f5060f8ef3`。
+- Linux 隔离环境使用版本包内的实际代码和 Git 历史演练 .7 升 .8。更新前检查本机改动，重复执行保留站点配置、模型、镜像和服务单元。另验证自定义安装目录及服务路径、手动入口与指定版本入口。演练模拟了 ARM64 识别和 systemd，未在 A2 上启动定时器或外部通知。
+- A2 当前用 `script`，只启用 TC-02，通知关闭。正常手动运行 `python3 daily.py run` 经过同一定时服务。限流时可用 `python3 daily.py run --case TC-02 --version 0.1.0rc9` 单独验证已核对的候选，保留独占 8 卡要求。这次指定版本的结果只供联调，不计入每日验收或 RC 放行。执行详情见[部署指南](nightly.md)。
+
 ### A2 .7 部署验证 · 2026-12-18
 
 - [更新包](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261218.7/update-tc02.pyz)和完整包绑定[框架 68e8d2b](https://github.com/xiaotangyuan528/inference-regression/commit/68e8d2bba8a3d98b3b9eceaf863f954c17811069)。更新文件 SHA-256 为 `976babeced22f99164edce15da87878b0950ef1a72acd93bd79bfbeafc0b9a23`，完整包 SHA-256 为 `25016866e657381c8d9d5d04fab57bb5fa269bc27d0e1d200098cc6a097d84cc`。
 - Linux Python 3.9.9 与 3.12 各通过同一套 249 项 Python 测试。模拟站点使用实际打包文件验证了首次安装、预检失败后修正模型路径、.5 和 .6 升级、同版复检和转交正式服务。升级前后核对了模型及镜像配置、服务单元、定时器和 YAML 依赖的摘要。系统服务、网络和设备为模拟，未修改 A2。
 - 重新跑隔离 Docker 失败恢复演练。首次启动失败运行 `3d067667-bf65-4402-b255-0052540b1175`，耗时 4.091 秒，报告定位到缓存块分配失败。下一轮 `076a01d6-5455-46e6-97d5-bee9127c9b41` 复用同一测试环境，六步通过。两轮均观测到容器及模拟设备已释放。实际 A2 上请先核对两次启动的 KV 空间、逐层写入、外部命中与回读结果。
 
-### 发布文件回读 · 2026-12-18
+### A2 .7 发布文件回读 · 2026-12-18
 
 - 从 [A2 部署预发布页](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261218.7)匿名下载全部 6 个文件并核对 SHA-256。[安装器 3fd3c6b](https://github.com/xiaotangyuan528/inference-regression/commit/3fd3c6bff29fd33c99cdf0fdf9d38276d1ebd475)在线下载及离线校验均通过。使用回读文件在 Python 3.9.9 隔离环境复跑了首次安装、.5 和 .6 更新及同版重入，服务、设备和网络为模拟，未开启定时器。
 - 工作站以公开下载例外和随包清单摘要 `b39e17d89184ad0fe65be03cce8a9a4e641d58aff2a2afc438fc458c0c44981e` 实际选中 rc9 并核对 Wheel。使用错误摘要复测，在启动容器前阻断。共享卡脚本演练在保留旧锁时通过。正式入口仍以独占 8 卡的 TC-02 为准，现场通知关闭。
@@ -197,7 +203,7 @@ python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 
 ### 框架回归与历史实机结果
 
-当前部署包见 [tc02-a2-20261218.7](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261218.7)。离线环境为 Linux x86_64、Python 3.12、Node.js 24、Docker 和 DSH。使用真实 Docker 和 DSH 程序，模型网关由本地模拟服务响应。设备、候选包、业务推理、缓存观测和通知由测试数据模拟。
+当前部署包见 [tc02-a2-20261218.8](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261218.8)。离线环境为 Linux x86_64、Python 3.12、Node.js 24、Docker 和 DSH。使用真实 Docker 和 DSH 程序，模型网关由本地模拟服务响应。设备、候选包、业务推理、缓存观测和通知由测试数据模拟。
 
 | 验证项 | 证据 | 可得结论 |
 |---|---|---|
