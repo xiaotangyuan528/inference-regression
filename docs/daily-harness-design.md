@@ -10,6 +10,12 @@
 | **进展** | 1. 首批 5 组均已独立配置，当前只启用 **TC-02**，选择 MiniMax-M2.7 W8A8-QuaRot 和 8 卡 TP8。A2 新安装在固定 Docker 内按脚本运行，站点可选 DSH，框架复核结果。<br>2. 已在隔离 Docker 中复现引擎分配 KV 缓存失败，确认框架识别失败、释放资源并能再次启动。在临时副本中只改测试目录就能增加用例、调整顺序、插入健康检查和自定义断言。<br>3. A2 既往单卡脚本验证和 MiniMax 独立推理预检已有结果，TC-02 的正式定时全流程仍待实机验收。 |
 | **下一步计划** | 1. 保持 A2 固定镜像和关闭通知的设置，先跑通 TC-02，保存选包、安装、推理、逐层写入和重启回读的报告。<br>2. **稳定包与解耦分支独立验证**。稳定版只跑 TC-02，解耦分支经离线回归和 A2 对照后再考虑合入。其余 4 组独立验证，通过一组再启用一组。<br>3. 恢复可信下载和通知网络后验收定时触发与实际收件，全流程跑通后再接入蓝区飞书通知。RC 继续独立复核。 |
 
+### 2026-12-21　候选包补发与 A5 复测
+
+- 蓝区 UCM Fork 中的 Wheel 标签已有提交，但未查到对应的推送构建。已通过[只读 ARM64 构建](https://github.com/xiaotangyuan528/inference-regression/actions/runs/50718556360)补齐 [Wheel rc11](https://github.com/xiaotangyuan528/unified-cache-management/releases/tag/kvclient-ascend-0.1.0rc11)。实测匿名下载并校验该 Wheel 和 [Mooncake 插件 rc4](https://github.com/xiaotangyuan528/Mooncake/releases/tag/kvclient-mooncake-0.1.0rc4)，两者均对应官方 KV Client 提交 `9ab97778d52d349bc8d257a4ab346fe7ebd91959`。这两份候选配套供不同 Connector 使用，未放行周版。
+- 新增蓝区补构建流程。只有获授权的出包入口才能在标签缺少触发记录时调用。先核对标签、源码和工作流，再校验构建产物，上传完整后发布测试预发行版。已运行、已失败或已取消的原任务均不由补构建替代。绿区继续只读下载。生产者异常按仓库隔离。
+- A5 手动脚本批次 `feea54f9-5195-4bcc-9e2b-4e8be8835867` 下载并安装了 rc10，首次启动用时 182.513 秒。关闭融合后，W8A8 路径在 `aclnnDequantSwigluQuantV2` 收到零值 `clamp_limit`，触发 `EZ0026`。本次配置只在 A5 W8A8 上关闭专家并行，保留 TP8、逐层与 FAKE 路径。待真机核对引擎启动和写入回读，不能从离线参数检查推断已恢复。
+
 ### 2026-12-21　A5 首次加载与共享策略
 
 - **现场进展**　A5 的 `script` 手动批次 `d7bf8576-c7d8-4150-8b82-72969542c128` 已下载并安装 rc10。八个 Worker 的 W8A8 权重均加载完成，首次启动在 MoE 算子 `WeightNZ` 报 `EZ1013`，耗时 222.526 秒。未执行写入或回读。详见[日志定位及重跑步骤](tc02-a5-trial.md)。

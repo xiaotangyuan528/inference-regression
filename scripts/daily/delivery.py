@@ -86,7 +86,7 @@ def _pending(marker, version, source, interface, seconds):
 
 
 def _one(kind, source, interface, auto, credential, archive, seconds, interval, transport, refs):
-    record = {"status": "incomplete", "phase": "lookup"}
+    record = {"status": "incomplete", "phase": "lookup", "source": source}
     try:
         if kind == "mooncake":
             candidates.pin(interface)
@@ -102,6 +102,15 @@ def _one(kind, source, interface, auto, credential, archive, seconds, interval, 
                 return dict(record, status="ready", phase="reuse", version=latest), item
         marker = archive / (kind + "-pending.json") if archive else None
         remaining = _pending(marker, latest, source, interface, seconds) if latest and not item else 0
+        # The authorized blue builder can recover an orphan tag even if another
+        # producer made it or the previous local waiting window has expired.
+        recovery = None
+        if auto and kind == "wheel" and credential is not None:
+            import wheel_recovery
+            recovery = wheel_recovery.Recovery(credential)
+            if latest and not item and not remaining and recovery.matches(latest, source):
+                remaining = seconds
+                record["resumedTag"] = True
         version = latest if remaining else bump(latest)
         record.update(version=version, phase="waiting" if remaining else "build-required")
         if not auto:
@@ -120,10 +129,21 @@ def _one(kind, source, interface, auto, credential, archive, seconds, interval, 
         record["phase"] = "waiting"
         print(f"{kind} {version}: waiting for the pinned Release", flush=True)
         deadline = time.monotonic() + remaining
+        if recovery:
+            earliest = time.monotonic() + wheel_recovery.GRACE
         while True:
             item = _manifest(kind, version, source, interface)
             if item:
+                if record.get("recoveredManifest") and record["recoveredManifest"] != item["lock"]:
+                    raise ValueError("Public manifest differs from the validated build")
                 return dict(record, status="ready", phase="built"), item
+            if recovery and time.monotonic() >= earliest:
+                record["phase"] = "wheel-recovery"
+                recovery.tick(record)
+                record["phase"] = "waiting"
+                if recovery.completed:
+                    recovery = None
+                    continue
             delay = min(interval, deadline - time.monotonic())
             if delay <= 0:
                 raise TimeoutError("Release wait expired")
@@ -148,7 +168,15 @@ def resolve(kinds, interface, *, auto=False, credential=None, archive=None, seco
     with ThreadPoolExecutor(max_workers=2) as pool:
         pending = {kind: pool.submit(_one, kind, source, interface, auto, credential,
                                      archive, seconds, interval, transport, refs) for kind in kinds}
-        outcomes = {kind: job.result() for kind, job in pending.items()}
+        outcomes = {}
+        for kind, job in pending.items():
+            try:
+                outcomes[kind] = job.result()
+            except Exception as exc:
+                # A malformed API response or adapter defect must not discard the
+                # validated candidate from another fork. Never include raw secrets.
+                outcomes[kind] = (dict(status="incomplete", phase="producer",
+                                       error=type(exc).__name__), None)
     return {"source": source, "repositories": {k: r for k, (r, _) in outcomes.items()},
             "candidates": {k: item for k, (_, item) in outcomes.items() if item}}
 
