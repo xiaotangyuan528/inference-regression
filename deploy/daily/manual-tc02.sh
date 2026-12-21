@@ -2,6 +2,26 @@
 # One read-only candidate trial. No credentials, site installation or systemd changes.
 set -euo pipefail
 umask 077
+repo=https://github.com/xiaotangyuan528/inference-regression
+release_tag=tc02-a2-20261221.3
+rev=
+archive_sha=
+trial_version=
+wheel_pin=
+# The repository copy is only a TLS-verified bootstrap. Packaged launchers carry immutable pins.
+if [[ -z $rev ]]; then
+  dir=$(mktemp -d)
+  trap 'rm -f -- "$dir/entry.sh" "$dir/SHA256SUMS"; rmdir "$dir"' EXIT
+  url="$repo/releases/download/$release_tag"
+  get=(curl -q -fLsS --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 90 --retry 2)
+  "${get[@]}" -o "$dir/entry.sh" "$url/manual-tc02.sh"
+  "${get[@]}" -o "$dir/SHA256SUMS" "$url/SHA256SUMS"
+  hash=$(awk '$2=="manual-tc02.sh"{print $1}' "$dir/SHA256SUMS")
+  [[ "$hash" =~ ^[0-9a-f]{64}$ ]] && grep -Eq '^rev=[0-9a-f]{40}$' "$dir/entry.sh" && grep -Fxq "release_tag=$release_tag" "$dir/entry.sh" || exit 2
+  printf '%s  %s\n' "$hash" "$dir/entry.sh" | sha256sum -c -
+  bash "$dir/entry.sh" "$@"
+  exit 0
+fi
 target=${1:-a5}
 case "$target" in
   a5) base=${2:-quay.io/ascend/vllm-ascend:v0.30.0-a5}; parent=${TC02_WORK:-/home}; root=/home/models ;;
@@ -16,15 +36,13 @@ docker image inspect "$base" --format '{{.Id}} {{.Os}}/{{.Architecture}}' ||
   { echo "请传入本机已有的 $target 基础镜像或完整镜像 ID，未自动拉取镜像" >&2; exit 2; }
 work=$(mktemp -d "$parent/tc02-$target.XXXXXXXX")
 echo "TC02_WORK=$work"
-echo "TC-02 | $target | script | TP8 | W8A8 | rc10 | 不通知、不发布"
+echo "TC-02 | $target | script | TP8 | W8A8 | $trial_version | 不通知、不发布"
 unset UCM_DSH_API_KEY UCM_DSH_MODEL UCM_DSH_UPSTREAM UCM_XIAOLUBAN_TOKEN UCM_XIAOLUBAN_RECEIVER GITHUB_TOKEN GH_TOKEN GIT_SSL_NO_VERIFY HARNESS_ALLOW_INSECURE_TLS UCM_DAILY_IMAGE UCM_KEEP_DAYS UCM_DAILY_DRILL UCM_INSTALL_SITE UCM_INSTALL_PUBLIC_PINS UCM_INSTALL_IMPORT_PROXY UCM_DAILY_INSECURE_DOWNLOADS
-unset UCM_ARTIFACT_MIRROR UCM_DAILY_SOURCE_REF UCM_DAILY_WHEEL_BASE UCM_DAILY_FIXED_IMAGE
+unset UCM_CANDIDATE_MIRROR UCM_BUILD_TOKEN_FILE UCM_DAILY_WHEEL_MANIFEST_SHA256 UCM_DAILY_MOONCAKE_MANIFEST_SHA256 UCM_ARTIFACT_MIRROR UCM_DAILY_SOURCE_REF UCM_DAILY_WHEEL_BASE UCM_DAILY_FIXED_IMAGE
 export UCM_INSTALL_MODE=script UCM_INSTALL_ENVIRONMENT=$target ENGINE_IMAGE=$base
 export UCM_INSTALL_WORK_ROOT=$work UCM_DOCKER_WORK_ROOT=$work UCM_DAILY_ARCHIVE="$work/reports/ucm-daily"
 export UCM_NOTIFY_WHEN=off UCM_RC_PUBLISH=0 UCM_AUTO_BUILD=0 GIT_TERMINAL_PROMPT=0 PYTHONDONTWRITEBYTECODE=1
 exec > >(tee -a "$work/launch.log") 2>&1
-repo=https://github.com/xiaotangyuan528/inference-regression
-rev=3d560ac22f6a9cb1723ebb5da5354eba6c6d2e0b
 shared=${TC02_SHARED:-1}
 trial=()
 case "$shared" in
@@ -43,27 +61,31 @@ elif [[ -n $fraction ]]; then
   [[ $shared == 1 && $fraction =~ ^0[.][0-9]{1,6}$ && ! $fraction =~ ^0[.]0+$ ]] ||
     { echo 'TC02_GPU_MEMORY_UTILIZATION 仅允许在共享时设置，例如 0.50' >&2; exit 2; }
 fi
-transport=()
 download=()
-if [[ ${TC02_PINNED_TLS_EXCEPTION:-0} == 1 ]]; then
-  echo '临时允许公开下载跳过证书验证，按固定提交和独立摘要校验。'
-  transport=(-c http.sslVerify=false -c http.extraHeader=)
-  download=(-k)
-  export UCM_DAILY_INSECURE_DOWNLOADS=1 UCM_DAILY_WHEEL_MANIFEST_SHA256=4d088948176ae8b88f21da8f0e91f86a27eb4ba67657ea1f4565240dbf066f2c
-fi
-git init -q "$work/app"
-cd "$work/app"
-git -c credential.helper= "${transport[@]}" fetch --no-tags --depth=1 "$repo.git" "$rev"
-test "$(git rev-parse FETCH_HEAD)" = "$rev"
-git checkout -q --detach "$rev"
+case "${TC02_PINNED_TLS_EXCEPTION:-0}" in
+  0) ;;
+  1) echo '仅本轮允许公开下载跳过证书验证，核对工具包、清单和 Wheel 的独立摘要。'
+     download=(-k)
+     export UCM_DAILY_INSECURE_DOWNLOADS=1 UCM_DAILY_WHEEL_MANIFEST_SHA256="$wheel_pin" ;;
+  *) echo 'TC02_PINNED_TLS_EXCEPTION 仅允许 0 或 1' >&2; exit 2 ;;
+esac
 archive=${TC02_TOOLS_ARCHIVE:-$work/tc02-a2.tar}
 if [[ ! -f $archive ]]; then
   test -z "${TC02_TOOLS_ARCHIVE:-}" || { echo '指定归档不存在' >&2; exit 2; }
   echo '下载 ARM64 工具包，约 237 MB，下载后校验 SHA-256'
-  curl -q "${download[@]}" -fLsS --proto '=https' --proto-redir '=https' --retry 2 --connect-timeout 15 --max-time 1800 -o "$archive" "$repo/releases/download/tc02-a2-20261221.2/tc02-a2.tar"
+  curl -q "${download[@]}" -fLsS --proto '=https' --proto-redir '=https' --retry 2 --connect-timeout 15 --max-time 1800 -o "$archive" "$repo/releases/download/$release_tag/tc02-a2.tar"
 fi
-printf '%s  %s\n' 64df2bcd5a72174d9d936c6f721cca8a763dd0014eacee8ecd503c63ee575eae "$archive" | sha256sum -c -
+printf '%s  %s\n' "$archive_sha" "$archive" | sha256sum -c - || { echo "归档与 $release_tag 不匹配。请取消 TC02_TOOLS_ARCHIVE 或提供本版归档。" >&2; exit 2; }
 tar -xf "$archive" -C "$work"
+kit="$work/tc02-a2"
+(cd "$kit" && sha256sum -c SHA256SUMS)
+[[ "$(cat "$kit/framework-commit.txt")" == "$rev" ]] || { echo '归档内框架版本与手动入口不一致' >&2; exit 2; }
+branch=$(cat "$kit/framework-branch.txt")
+git check-ref-format "refs/heads/$branch"
+git clone --quiet --no-local --single-branch --branch "$branch" "$kit/framework.bundle" "$work/app"
+cd "$work/app"
+test "$(git rev-parse HEAD)" = "$rev"
+echo "TC02_FRAMEWORK=$rev"
 mkdir .daily-deps
 cp "$work/tc02-a2/pyyaml.zip" .daily-deps/
 export UCM_DAILY_TOOLS_DIR="$work/tc02-a2/tools"
@@ -104,4 +126,4 @@ if not (plan["environment"] == environment and plan["mode"] == "script"
 print("本轮引擎选项", case.get("engineOptions", {}), "显存参数", case["engineMemoryArgs"], flush=True)
 PY
 echo "TC02_REPORT_ROOT=$UCM_DAILY_ARCHIVE"
-exec python3 -u scripts/daily/nightly.py "$site" --case TC-02 --version 0.1.0rc10 "${trial[@]}"
+exec python3 -u scripts/daily/nightly.py "$site" --case TC-02 --version "$trial_version" --manifest-sha256 "$wheel_pin" "${trial[@]}"

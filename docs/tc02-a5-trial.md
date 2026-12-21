@@ -57,7 +57,7 @@ A5 批次 `feea54f9-5195-4bcc-9e2b-4e8be8835867` 使用脚本模式、TP8、W8A8
 
 - 基础镜像 `quay.io/ascend/vllm-ascend:v0.30.0-a5`，现场为 ARM64、Python 3.12.16。已确认模块版本和权重加载，拆分算子兼容性仍需实跑。
 - 模型为 MiniMax-M2.7 W8A8-QuaRot，TP8，UCM Connector 经 KV Client 访问 FAKE。沿用 TC-02 的逐层写入、引擎重启、外部命中、逐层加载与回答校验。
-- [手动入口](../deploy/daily/manual-tc02.sh)固定运行代码与候选 `0.1.0rc10`。离线 DSH 自检只检查镜像工具。实际批次从 `DAILY_MODE=script` 起算，关闭通知、定时和发布。`TC02_TOOLS_ARCHIVE` 可指定已有工具包，仍会核对摘要。
+- [当前手动入口](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261221.3/manual-tc02.sh)固定运行代码与候选 `0.1.0rc11`。上文两次 A5 现场记录均使用 rc10。离线 DSH 自检只检查镜像工具。实际批次从 `DAILY_MODE=script` 起算，关闭通知、定时和发布。`TC02_TOOLS_ARCHIVE` 可指定已有工具包，仍会核对摘要。
 - A5 默认共享。程序只检查已分配的卡，按最小空闲值减去预留量，再向下取整到 GiB，最后以配置的比例为上限。现场 76,658 MiB 的样本可用 66 GiB，换算为 0.515625。启动前仍要求每张卡至少空闲 75,776 MiB。快照在本轮 `hbm.json`，其他进程仍可能改变实际可用量。
 - 首次排查建议固定原比例对照，后续使用自动预算。以下命令任选一条，不并行运行。
 

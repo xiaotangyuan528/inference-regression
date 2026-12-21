@@ -38,8 +38,8 @@ class Selection:
             cfg = dict(cfg, enabled_cases=list(cases))
         if self.local and self.version:
             raise ValueError("本地包与指定版本不能同时选择")
-        if self.manifest and (not self.local or not re.fullmatch("[0-9a-f]{64}", self.manifest)):
-            raise ValueError("--manifest-sha256 仅适用于本地包，需要 64 位小写十六进制摘要")
+        if self.manifest and (not (self.local or self.version) or not re.fullmatch("[0-9a-f]{64}", self.manifest)):
+            raise ValueError("--manifest-sha256 仅适用于本地包或指定版本，需要 64 位小写十六进制摘要")
         if self.local and not Path(self.local).is_absolute():
             raise ValueError("--local 需要本机候选包目录的绝对路径")
         if self.version and not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+rc[0-9]+", self.version):
@@ -69,7 +69,7 @@ def arguments(parser, *, allow_all=True):
     group.add_argument("--version", help="指定候选版本，如 0.1.0rc10")
     group.add_argument("--replay-wheel", help="仅复跑指定 Wheel 版本，兼容旧入口")
     group.add_argument("--local", help="已下载的候选清单与包所在目录")
-    parser.add_argument("--manifest-sha256", help="本地候选清单的独立可信摘要")
+    parser.add_argument("--manifest-sha256", help="本地包或指定版本候选清单的独立可信摘要")
 
 
 def parse(args):

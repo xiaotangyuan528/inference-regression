@@ -373,6 +373,10 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
         if kinds:
             result.update(candidate_inputs.select(options, kinds, env, folder, cfg, check, pins))
             public_downloads.filter_selection(result, pins)
+            if options.version and options.manifest:
+                # Pin a specific replay even under normal HTTPS. Never weaken site policy.
+                public_downloads.filter_selection(result, {kind: options.manifest for kind in kinds},
+                                                  origin="--manifest-sha256")
             env["UCM_DAILY_SDK_SHA"] = result["source"]
             if not check:
                 if not options.trial:

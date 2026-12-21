@@ -56,12 +56,13 @@ def public_get(url, *, limit=65536):
     return fetch(url, limit=limit, options={"context": ssl._create_unverified_context()})
 
 
-def filter_selection(result, pins):
+def filter_selection(result, pins, origin=None):
     """Reject a changed manifest before any package is fetched or case is considered ready."""
     for kind, pin in pins.items():
         item = result["candidates"].get(kind)
         if item and item.get("lock") != pin:
+            label = origin or f"{ENV_FILE} 的 {PINS[kind]}"
             result["repositories"][kind].update(
                 status="incomplete", phase="manifest",
-                error=f"清单与 {ENV_FILE} 的 {PINS[kind]} 不符。请从可信通道重新核实或恢复证书校验")
+                error=f"清单与 {label} 不符。请从可信通道重新核实或恢复证书校验")
             del result["candidates"][kind]

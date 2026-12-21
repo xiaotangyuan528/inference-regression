@@ -22,9 +22,13 @@
 - **分支变更**　手动入口和新装站点默认共享。旧站点保留原策略。A5 手动试跑按空闲最少的卡计算预算，默认预留 8 GiB，首启和重启沿用同一参数。只在该环境的 W8A8 配置里关闭 GMM 融合，并核对两个阶段的实际命令。共享批次用于功能回归，正式验收和 RC 继续要求独占。
 - **验证边界**　已用现场卡表回放并核对[手动入口 3b10055](https://github.com/xiaotangyuan528/inference-regression/blob/3b10055a62fcf4426fdb0a4660913ff9f0250737/deploy/daily/manual-tc02.sh)的启动参数。[环境隔离回归](../tests/test_trial_budget.py)和 A3 离线预览均确认 A2、A3 不继承 A5 融合开关。实际引擎能否通过初始化、写入与重启回读仍须在 A5 验证。镜像构建时的本地 DSH 自检不能代替这轮结果。
 
-### 2026-12-21　A2 联调与独立分支
+### 2026-12-21　统一部署入口
 
-- **可下载版**　沿用 [tc02-a2-20261221.2](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261221.2) 和 [新装、升级、手动触发步骤](tc02-download.md)。在隔离 Linux 中复核了安装器、升级包、离线包及 rc10 清单与 Wheel 的摘要。用模拟设备、容器和服务验证到 Docker 调用边界，未启动真实模型。A2 尚无 W8A8 八卡验收结果。
+本次打包用同一个 Git bundle 生成安装器、升级包和[手动试跑入口](tc02-download.md)。手动入口在新目录运行，不再单独向 GitHub 拉取框架源码。它默认用脚本模式与 rc11，安装后的模式和定时选包仍由站点配置决定。显式复跑可附加清单摘要。新装默认共享，已有站点沿用原策略。离线核对了版本、摘要、错误清单拦截和入口参数，未接入 A2、A5 真机。
+
+### 2026-12-21　前版 A2 联调与独立分支
+
+- **上版记录**　 [tc02-a2-20261221.2](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261221.2) 和 [新装、升级、手动触发步骤](tc02-download.md)。在隔离 Linux 中复核了安装器、升级包、离线包及 rc10 清单与 Wheel 的摘要。用模拟设备、容器和服务验证到 Docker 调用边界，未启动真实模型。A2 尚无 W8A8 八卡验收结果。
 - **独立分支**　基于 `e809d82`，已集中维护启动参数、权重版本选择和时间预算，按用例和制品源隔离故障。手动、定时运行共用站点配置，A2 选 `script`。隔离 Linux 的 331 项 Python、17 项 Node 测试通过。另用临时 Docker 运行 16 项 CPU 容器测试，无 NPU 推理。DSH CLI 使用本机模拟模型，TC-02 记录 7 个决策，测试副本 TC-06 记录 10 个决策。用 `bash scripts/check-daily-offline.sh --dsh` 复核，详见[分支记录](daily-decoupling-review.md)。
 
 ## 02 每日构建守护总体架构

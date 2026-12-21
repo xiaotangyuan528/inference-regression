@@ -81,6 +81,37 @@ def installer(source, commit, size, digest, pins=None, *, tag=""):
     return text.encode("utf-8")
 
 
+def trial_candidates(content, supplied=None):
+    """Independently reviewed manifests. Never learn a TLS exception pin from a download."""
+    rows = json.loads(content, object_pairs_hook=toolchain.unique)
+    if (set(rows) != {"source_sha", "wheel", "mooncake"}
+            or not all(re.fullmatch("[0-9a-f]{40}", sha)
+                       for sha in (rows["source_sha"], rows["mooncake"]["store_sha"]))):
+        raise ValueError("Invalid trial source lock")
+    pins = {}
+    for kind in ("wheel", "mooncake"):
+        row = rows[kind]
+        if (not re.fullmatch(r"\d+\.\d+\.\d+rc\d+", row["version"])
+                or not re.fullmatch("[0-9a-f]{64}", row["manifest_sha256"])):
+            raise ValueError("Invalid trial version or manifest")
+        pins[kind] = row["manifest_sha256"]
+    if any(pins.get(k) != v for k, v in (supplied or {}).items()):
+        raise ValueError("Candidate pins differ from config/trial-candidates.json")
+    return rows["wheel"]["version"], pins
+
+
+def manual_entry(source, commit, digest, version, manifest, tag):
+    """Use exactly the same checked Git bundle as install.py, including for TLS exceptions."""
+    text = release_text(source, tag).decode()
+    for key, value, pattern in (("rev", commit, "[0-9a-f]{40}"), ("archive_sha", digest, "[0-9a-f]{64}"),
+                                ("trial_version", version, r"\d+\.\d+\.\d+rc\d+"),
+                                ("wheel_pin", manifest, "[0-9a-f]{64}")):
+        if not re.fullmatch(pattern, value) or re.findall("^" + key + "=(.*)$", text, re.M) != [""]:
+            raise ValueError("Missing, stale or invalid manual pin " + key)
+        text = text.replace("\n" + key + "=\n", "\n" + key + "=" + value + "\n")
+    return text.encode()
+
+
 def framework_template(source):
     # A previous standalone pin inside a new checkout breaks install.py --check on that host.
     template = installer(source, "", 0, "", {})
@@ -127,6 +158,8 @@ def build(offline, output, manifest=None, *, tag, revision, branch=None, mooncak
     commit = git("rev-parse", "HEAD").decode().strip()
     if commit != revision or git("rev-parse", "--is-shallow-repository").strip() != b"false":
         raise ValueError("Kit creation requires a complete checkout at the requested commit")
+    version, manifests = trial_candidates(git("show", commit + ":config/trial-candidates.json"), manifests)
+    manual = git("show", commit + ":deploy/daily/manual-tc02.sh")
     template = framework_template(git("show", commit + ":install.py"))
     guide = release_text(git("show", commit + ":docs/tc02-download.md"), tag)
     downloader = release_text(git("show", commit + ":deploy/daily/download-tc02.sh"), tag)
@@ -175,6 +208,7 @@ def build(offline, output, manifest=None, *, tag, revision, branch=None, mooncak
     entry = installer(template, commit, archive.stat().st_size, digest, manifests, tag=tag)
     (output / "install.py").write_bytes(entry)
     (output / "download-tc02.sh").write_bytes(downloader)
+    (output / "manual-tc02.sh").write_bytes(manual_entry(manual, commit, digest, version, manifests["wheel"], tag))
     sums = "".join(sha(path) + "  " + path.name + "\n" for path in sorted(output.iterdir()) if path.is_file())
     (output / "SHA256SUMS").write_bytes(sums.encode("ascii"))
     print(f"COMMIT={commit}\nSHA256={digest}\nRELEASE_FILES={output}")
