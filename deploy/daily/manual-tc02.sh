@@ -24,13 +24,20 @@ export UCM_INSTALL_WORK_ROOT=$work UCM_DOCKER_WORK_ROOT=$work UCM_DAILY_ARCHIVE=
 export UCM_NOTIFY_WHEN=off UCM_RC_PUBLISH=0 UCM_AUTO_BUILD=0 GIT_TERMINAL_PROMPT=0 PYTHONDONTWRITEBYTECODE=1
 exec > >(tee -a "$work/launch.log") 2>&1
 repo=https://github.com/xiaotangyuan528/inference-regression
-rev=c2dcf7dd308e64bb2057278bd9d53b0a802ed335
+rev=89c5db833b031298bc9ccc2fc7c6110e9d76a333
 trial=()
 case "${TC02_SHARED:-0}" in
   0) echo '本次使用空闲卡，要求独占' ;;
   1) trial=(--shared); echo '本次按共享模式检查八张卡的健康、进程和剩余 HBM，不操作已有进程' ;;
   *) echo 'TC02_SHARED 只支持 0 或 1' >&2; exit 2 ;;
 esac
+setup=("${trial[@]}")
+if [[ -n ${TC02_GPU_MEMORY_UTILIZATION:-} ]]; then
+  [[ ${TC02_SHARED:-0} == 1 && $TC02_GPU_MEMORY_UTILIZATION =~ ^0[.][0-9]{1,4}$ && ! $TC02_GPU_MEMORY_UTILIZATION =~ ^0[.]0+$ ]] ||
+    { echo 'TC02_GPU_MEMORY_UTILIZATION 仅允许在共享时设置，例如 0.50' >&2; exit 2; }
+  setup+=("$TC02_GPU_MEMORY_UTILIZATION")
+  echo "本轮每卡显存预算比例为 $TC02_GPU_MEMORY_UTILIZATION，预检和引擎使用相同配置"
+fi
 transport=()
 download=()
 if [[ ${TC02_PINNED_TLS_EXCEPTION:-0} == 1 ]]; then
@@ -57,14 +64,14 @@ cp "$work/tc02-a2/pyyaml.zip" .daily-deps/
 export UCM_DAILY_TOOLS_DIR="$work/tc02-a2/tools"
 site="$work/nightly.json"
 echo "检查模型、基础镜像、设备和工作盘"
-python3 scripts/daily/tc02_site.py inputs "$site" "${trial[@]}" > "$work/inputs"
+python3 scripts/daily/tc02_site.py inputs "$site" "${setup[@]}" > "$work/inputs"
 mapfile -t chosen < "$work/inputs"
 [[ ${#chosen[@]} == 2 && ${chosen[1]} =~ ^sha256:[a-f0-9]{64}$ ]] || exit 2
 export ENGINE_IMAGE="${chosen[1]}" OUTPUT_IMAGE="kvclient-daily:trial-$(basename "$work" | tr '[:upper:]' '[:lower:]')"
 bash scripts/build-daily-image.sh
 image=$(docker image inspect "$OUTPUT_IMAGE" --format '{{.Id}}')
-python3 scripts/daily/tc02_site.py init "$site" "$image" "${chosen[0]}"
+python3 scripts/daily/tc02_site.py init "$site" "$image" "${chosen[0]}" "${setup[@]}"
 python3 scripts/daily/nightly.py "$site" --plan --case TC-02 "${trial[@]}" > "$work/plan.json"
-python3 -c 'import json,sys; p=json.load(open(sys.argv[1])); c=p["cases"]["TC-02"]; sys.exit(0 if p["environment"]==sys.argv[2] and p["mode"]=="script" and p["enabledCases"]==["TC-02"] and c["variant"]=="w8a8" and c["model"]==sys.argv[3] and c["layerwise"] and c["exclusive"]==(sys.argv[4]=="0") else "Unexpected case configuration")' "$work/plan.json" "$target" "$UCM_MODEL" "${TC02_SHARED:-0}"
+python3 -c 'import json,sys; p=json.load(open(sys.argv[1])); c=p["cases"]["TC-02"]; sys.exit(0 if p["environment"]==sys.argv[2] and p["mode"]=="script" and p["enabledCases"]==["TC-02"] and c["variant"]=="w8a8" and c["model"]==sys.argv[3] and c["layerwise"] and c["exclusive"]==(sys.argv[4]=="0") and (not sys.argv[5] or float(c["engineMemoryArgs"][-1])==float(sys.argv[5])) else "Unexpected case configuration")' "$work/plan.json" "$target" "$UCM_MODEL" "${TC02_SHARED:-0}" "${TC02_GPU_MEMORY_UTILIZATION:-}"
 echo "TC02_REPORT_ROOT=$UCM_DAILY_ARCHIVE"
 exec python3 -u scripts/daily/nightly.py "$site" --case TC-02 --version 0.1.0rc10 "${trial[@]}"
