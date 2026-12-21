@@ -166,10 +166,14 @@ python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 
 ### TC-02 切换 W8A8 主模型 · 2026-12-21
 
+[8 卡部署包 tc02-a2-20261221.2](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261221.2)使用[框架提交 b889395](https://github.com/xiaotangyuan528/inference-regression/commit/b88939560dd67ac82763171cf78d7171daf58d1a)。现有站点使用 `update-tc02.pyz`，新装使用 `install.py`。附件摘要见 [SHA256SUMS](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261221.2/SHA256SUMS)。
+
 - [用例配置](../testcases/kvclient/TC-02/case.yaml)保留服务名 MiniMax-M2.7，权重默认目录为 `/data/models/MiniMax-M2.7-w8a8-QuaRot`。可用站点 `models["MiniMax-M2.7"]` 指定实际位置。原 FP8 预检只能作为历史证据。
 - [升级入口](tc02-download.md)先核对 W8A8 量化描述、模型层数、分词器和权重分片。启动与重启均使用 TP8、专家并行和 `--quantization ascend`。不启用 EAGLE、四卡或自动降卡。写入、重启回读和参考答案判据保持不变。
 - 定时器和手动正式入口共用站点配置。单次指定版本只用于联调。A2 仍采用 script 和固定 Docker 镜像，DSH 使用同一份任务计划并逐步决策。实机加载、逐层写入和回读结果待 A2 验证。
 - 在隔离 Linux 环境运行 `bash scripts/check-daily-offline.sh --dsh`，291 项 Python 测试和 17 项 Node 测试通过。[新增回归](../tests/test_minimax_w8a8.py)覆盖选卡数量、错误权重拦截、升级预览和两次启动参数。真实 DSH 配合本地模拟网关和任务完成 TC-02 的 7 次决策与扩展用例的 10 次决策。
+
+隔离 Linux 演练覆盖全新安装、从 20261218.7 和 20261221.1 升级、重复升级，以及安装器和站点目录两处复检。错误目录或旧 FP8 权重在切换前被拦截。手动指定 Wheel 0.1.0rc10 的脚本入口核对到 Docker 启动参数。演练采用真实候选包、发布的量化描述和分片索引，模拟权重内容、服务管理和设备，不计入 A2 业务验收。
 
 ### TC-02 启动失败与恢复 · 2026-12-18
 
@@ -184,7 +188,7 @@ python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 
 ### A2 安装、手动触发与离线证据 · 2026-12-21
 
-[本次预发布](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261221.1)对应[框架提交 394c645](https://github.com/xiaotangyuan528/inference-regression/commit/394c6457458236bd5652c2976ac1de97b468cd2e)。[操作指南](tc02-download.md)分别给出新装、更新与复跑命令。新装和更新均不自动启用定时器。
+[上一版预发布](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261221.1)对应[框架提交 394c645](https://github.com/xiaotangyuan528/inference-regression/commit/394c6457458236bd5652c2976ac1de97b468cd2e)。[操作指南](tc02-download.md)分别给出新装、更新与复跑命令。新装和更新均不自动启用定时器。
 
 | 检查 | 结果与边界 |
 |---|---|
