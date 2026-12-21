@@ -1,6 +1,6 @@
 # 核心功能每日构建守护 Harness 方案与进展
 
-更新于 2026-12-21 · [用例清单与接入规范](../testcases/README.md) · [A2 部署与验收](nightly.md) · [A5 联调记录](tc02-a5-trial.md) · [历史验证记录](daily-evidence-history.md) · [框架解耦审查与实施清单](daily-decoupling-review.md)
+更新于 2026-12-21 · [用例清单与接入规范](../testcases/README.md) · [A2 部署与验收](nightly.md) · [A5 联调记录](tc02-a5-trial.md) · [其余四组的 A2 权重选择](a2-model-feasibility.md) · [历史验证记录](daily-evidence-history.md) · [框架解耦审查与实施清单](daily-decoupling-review.md)
 
 ## 01 目标与当前进展
 
@@ -13,7 +13,7 @@
 ### 2026-12-21　A2 联调与独立分支
 
 - **可下载版**　沿用 [tc02-a2-20261221.2](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261221.2) 和 [新装、升级、手动触发步骤](tc02-download.md)。在隔离 Linux 中复核了安装器、升级包、离线包及 rc10 清单与 Wheel 的摘要。用模拟设备、容器和服务验证到 Docker 调用边界，未启动真实模型。A2 尚无 W8A8 八卡验收结果。
-- **独立分支**　基于 `e809d82`，先统一启动参数、权重版本选择、时间预算和用例及制品源隔离。手动、定时运行共用站点配置，A2 选 `script`。隔离 Linux 的 301 项 Python、17 项 Node 测试通过。DSH CLI 使用本机模拟模型，TC-02 记录 7 个决策，测试副本 TC-06 记录 10 个决策。用 `bash scripts/check-daily-offline.sh --dsh` 复核，详见[分支记录](daily-decoupling-review.md)。
+- **独立分支**　基于 `e809d82`，已集中维护启动参数、权重版本选择和时间预算，按用例和制品源隔离故障。手动、定时运行共用站点配置，A2 选 `script`。隔离 Linux 的 325 项 Python、17 项 Node 测试通过。另用临时 Docker 运行 16 项 CPU 容器测试，无 NPU 推理。DSH CLI 使用本机模拟模型，TC-02 记录 7 个决策，测试副本 TC-06 记录 10 个决策。用 `bash scripts/check-daily-offline.sh --dsh` 复核，详见[分支记录](daily-decoupling-review.md)。
 
 ## 02 每日构建守护总体架构
 
@@ -319,7 +319,7 @@ python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 | 2. 跑通 TC-02 | 在 A2 用固定镜像、W8A8-QuaRot、TP8 和 `script` 运行，保留当轮输入与报告 | 两次回答均符合预期，逐层写入、重启后外部命中及加载完成有证据，报告可复核，设备已释放 |
 | 3. 解耦对照 | 对照[独立分支清单](daily-decoupling-review.md#11-独立分支验证记录)复测相同版本与配置 | 生效配置与启动参数一致，同名权重可分别定位，独立组故障不阻断其余就绪组。对照第 2 步复测 |
 | 4. 验收定时看护 | 按[验收流程](nightly.md#a2-验收操作)执行一次异常演练，让下一轮由定时器触发 | [验收报告](../scripts/daily/tc02_acceptance.py)核对系统日志、候选、任务执行记录、答案、缓存证据、资源释放和两次实际收件 |
-| 5. 扩大范围 | 四组单独验证后逐个加入清单，复测单仓缺包和单组异常 | 其他可执行组继续运行，汇总能定位各组失败原因，下一批可恢复 |
+| 5. 扩大范围 | 按[其余四组 A2 权重与适配调查](a2-model-feasibility.md)逐组验证后加入清单，复测单仓缺包和单组异常 | 其他可执行组继续运行，汇总能定位各组失败原因，下一批可恢复 |
 | 6. 迁移和发布 | 在蓝区核对硬件和镜像兼容性，替换通知适配器，在授权环境演练出包与放行 | 同一套用例和入口运行。缺组、错包或证据不足阻断 RC，重复执行不重复发布 |
 
 升级前保留原部署版本、镜像 ID 和站点配置。回退时先暂停定时触发，确认没有执行中的批次，再恢复匹配的版本和配置。保留历史报告，预检无误后恢复调度。

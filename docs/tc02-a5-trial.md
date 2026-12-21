@@ -37,3 +37,11 @@ TC02_SHARED=1 TC02_GPU_MEMORY_UTILIZATION=0.50 bash deploy/daily/manual-tc02.sh 
 ```
 
 [设备与共享策略回归](../tests/test_shared_tc02.py)覆盖现场格式、两次空闲量、异常卡和预算边界。工作站用真实候选包和模拟设备、模拟 Docker 演练至容器调用处。现场仍需记录本轮 `BATCH_REPORT`、`RUN_ID`、镜像完整 ID、两阶段引擎日志和用例报告。缺少上述运行证据时保持 **未完成**，不能计作业务失败、DSH 验收或 RC 放行。
+
+## 变更与回归定位
+
+| 变更 | 对应文件与证据 |
+|---|---|
+| [950PR 表格修复](https://github.com/xiaotangyuan528/inference-regression/commit/c2dcf7dd308e64bb2057278bd9d53b0a802ed335) | 设备解析和临时预检兼容两种卡表。独占时仍须空闲，缺失进程表或异常健康状态仍阻断 |
+| [共享试跑](https://github.com/xiaotangyuan528/inference-regression/commit/35acd28c1a290a6a29390247bafaa8d2f691a563) | 显式选择后在首次检查、计划和实际运行应用同一共享策略 |
+| [显存预算](https://github.com/xiaotangyuan528/inference-regression/commit/89c5db833b031298bc9ccc2fc7c6110e9d76a333)与[手动入口](https://github.com/xiaotangyuan528/inference-regression/commit/97ed8f3eeac0065cb8bf197375cc901d95372c93) | 共享时可以指定比例。比例无效或单卡预算不足即停止，[分支回归汇总](daily-decoupling-review.md#共享显存调整后的回归)记录离线验证范围 |
