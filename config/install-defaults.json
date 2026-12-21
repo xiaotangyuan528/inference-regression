@@ -1,0 +1,7 @@
+{
+  "a5": {
+    "base_image": "quay.io/ascend/vllm-ascend:v0.30.0-a5",
+    "work_root": "/home/kvclient-daily",
+    "shared_hbm_reserve_gib": 8
+  }
+}

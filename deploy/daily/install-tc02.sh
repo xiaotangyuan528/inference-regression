@@ -14,7 +14,7 @@ done
 action=${1:-prepare}
 [[ $action == prepare || $action == check ]] || exit 64
 [[ $(uname -s) == Linux && $(uname -m) == aarch64 && $EUID == 0 ]] ||
-  { echo '请在 Linux ARM64 的 A2 宿主机上以 root 运行。' >&2; exit 2; }
+  { echo '请在 Linux ARM64 昇腾宿主机上以 root 运行。' >&2; exit 2; }
 sha256sum -c SHA256SUMS
 for command in git docker systemd-run systemctl npu-smi journalctl; do
   command -v "$command" >/dev/null || { echo "找不到 $command" >&2; exit 2; }
@@ -46,6 +46,14 @@ if [[ ! -e $site ]]; then
   if [[ -n ${UCM_INSTALL_SITE:-} ]]; then
     /usr/bin/python3 "$tmp/checkout/scripts/daily/tc02_site.py" site-inputs "$UCM_INSTALL_SITE"
   else
+    /usr/bin/python3 "$tmp/checkout/scripts/daily/tc02_site.py" defaults "$site" > "$tmp/defaults"
+    mapfile -t defaults < "$tmp/defaults"
+    [[ ${#defaults[@]} == 3 ]] || exit 2
+    if [[ -z ${UCM_DAILY_IMAGE:-} && -z ${ENGINE_IMAGE:-} && -n ${defaults[0]} ]]; then
+      export ENGINE_IMAGE="${defaults[0]}"
+    fi
+    if [[ -z ${UCM_INSTALL_WORK_ROOT:-} && -n ${defaults[1]} ]]; then export UCM_INSTALL_WORK_ROOT="${defaults[1]}"; fi
+    if [[ -n ${defaults[2]} ]]; then export UCM_SHARED_HBM_RESERVE_GIB="${defaults[2]}"; fi
     if [[ -z ${UCM_DAILY_IMAGE:-} && -z ${ENGINE_IMAGE:-} && -t 0 && $action == prepare ]]; then
       read -r -p '支持昇腾 W8A8 的本地 vLLM-Ascend 基础镜像 ID 或名称  ' ENGINE_IMAGE
       export ENGINE_IMAGE

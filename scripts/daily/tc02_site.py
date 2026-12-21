@@ -19,6 +19,7 @@ import plans
 import images
 import preflight
 import checkpoints
+import trial_budget
 
 TEMPLATE = Path(__file__).resolve().parents[2] / "deploy/daily/daily.env.example"
 
@@ -48,6 +49,17 @@ def site_template(trial=None, fraction=None, minimum=None):
             raise ValueError(f"自动预算不得降低用例显存下限 {floor} MiB")
         site["resources"]["min_free_hbm_mb"] = int(minimum)
     return site
+
+
+def install_defaults(_target):
+    """Print three data lines for install-tc02.sh. Never evaluate user input as shell."""
+    profile = site_template()["environment"]
+    values = plans.read(plans.ROOT / "config/install-defaults.json").get(profile, {})
+    for key in ("base_image", "work_root", "shared_hbm_reserve_gib"):
+        value = str(values.get(key, ""))
+        if not value.isprintable():
+            raise ValueError(f"Invalid install default: {key}")
+        print(value)
 
 
 def bootstrap_case(site):
@@ -181,6 +193,8 @@ def inputs(path, trial=None, fraction=None, minimum=None):
         issues.extend(exc.issues)
         issues.append("首次部署可用 --work-root 指定工作目录，报告将写入该目录下的 reports/ucm-daily")
     try:
+        if trial is None:
+            trial_budget.apply(row, os.environ)
         info = preflight.inspect(row, name, {"UCM_DAILY_MC_SHA": cfg["mooncake_sha"]},
                                  Path(defaults["UCM_DAILY_ARCHIVE"]), catalog)
     except Problems as exc:
@@ -240,7 +254,8 @@ def configure(target):
     if current != raw:
         print("保留已有 daily.env。仅检查配置，不输出凭据。")
         return
-    if not sys.stdin.isatty():
+    unattended = os.getenv("UCM_INSTALL_UNATTENDED") == "1" and mode == "script"
+    if not unattended and not sys.stdin.isatty():
         raise ValueError("请在本机终端首次配置 daily.env")
     values = first_network_settings()
     if mode == "dsh":
@@ -257,7 +272,21 @@ def configure(target):
         values["UCM_XIAOLUBAN_TOKEN"] = getpass.getpass("小鲁班发送 Token  ").strip()
     elif policy == "off":
         print("小鲁班通知已关闭。启用时请在 daily.env 配置通知策略、接收人和 Token。")
-    ca = input("可信 CA 文件绝对路径，使用系统证书直接回车  ").strip()
+    if os.getenv("UCM_INSTALL_PIN_WHEEL") == "1":
+        cfg = plans.load(target.with_name("nightly.json"))
+        enabled = nightly.matrix.enabled_cases(cfg)
+        if len(enabled) != 1 or nightly.matrix.artifact(enabled[0], cfg["cases"][enabled[0]]) != "wheel":
+            raise ValueError("固定 Wheel 仅支持已启用一个 Wheel 用例的站点")
+        candidate = plans.read(plans.ROOT / "config/trial-candidates.json")["wheel"]
+        key = public_downloads.PINS["wheel"]
+        if values.get(key, candidate["manifest_sha256"]) != candidate["manifest_sha256"]:
+            raise ValueError("站点摘要与部署包的固定候选不一致")
+        values["UCM_DAILY_REPLAY_WHEEL"] = candidate["version"]
+        values[key] = candidate["manifest_sha256"]
+        print("已固定 Wheel " + candidate["version"] + "。此站点按固定版本复验，禁止 RC 放行。")
+    if os.getenv("UCM_SHARED_HBM_RESERVE_GIB"):
+        values["UCM_SHARED_HBM_RESERVE_GIB"] = os.environ["UCM_SHARED_HBM_RESERVE_GIB"]
+    ca = os.getenv("UCM_INSTALL_CA", "") if unattended else input("可信 CA 文件绝对路径，使用系统证书直接回车  ").strip()
     if ca:
         values["UCM_CA_BUNDLE"] = ca
     if os.getenv("UCM_INSTALL_WORK_ROOT"):
@@ -421,7 +450,7 @@ def verify(path, action="manual"):
 if __name__ == "__main__":
     try:
         action, filename, *args = sys.argv[1:]
-        {"site-inputs": site_inputs, "seed-site": seed_site, "verify": verify, "configure": configure, "settings": settings,
+        {"defaults": install_defaults, "site-inputs": site_inputs, "seed-site": seed_site, "verify": verify, "configure": configure, "settings": settings,
          "check-upgrade": check_upgrade, "init": init_tc02, "inputs": inputs}[action](Path(filename), *args)
     except Problems as exc:
         for issue in exc.issues:

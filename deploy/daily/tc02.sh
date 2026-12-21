@@ -11,7 +11,7 @@ site=$("$python" scripts/daily/site_layout.py site)
 config=$site/nightly.json
 envfile=$site/daily.env
 [[ $(uname -s) == Linux && $(uname -m) == aarch64 && $EUID == 0 ]] ||
-  { echo "需要在 A2 宿主机以 root 从 $root 运行" >&2; exit 2; }
+  { echo "需要在昇腾宿主机以 root 从 $root 运行" >&2; exit 2; }
 "$python" -c 'import sys; sys.exit(0 if sys.version_info >= (3,9) else "需要 /usr/bin/python3 3.9 或更新版本")'
 if [[ $action == prepare ]]; then
   if [[ ! -e $config && ! -L $config ]]; then

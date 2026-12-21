@@ -1,4 +1,4 @@
-"""Choose one shared vLLM budget for a manual TP run. Never change the installed site."""
+"""Calculate shared vLLM memory for one run without changing the site configuration."""
 import json
 import math
 from pathlib import Path
@@ -6,7 +6,8 @@ import re
 import subprocess
 import sys
 
-import tc02_site
+# This module is also a standalone manual launcher with no environment bootstrap.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tasks/daily"))
 import ascend_devices
 
 
@@ -43,7 +44,36 @@ def choose(info, row, reserve_gib):
                 budgetMiB=budget, minFreeMiB=budget + reserve, utilization=fraction, cap=cap)
 
 
+def reserve_gib(row, env):
+    reserve = env.get("UCM_SHARED_HBM_RESERVE_GIB")
+    if not reserve or row.get("exclusive", True) or row["profile"]["engine"] != "vllm_ascend":
+        return None
+    if not re.fullmatch(r"[1-9][0-9]{0,4}", reserve):
+        raise ValueError("UCM_SHARED_HBM_RESERVE_GIB 需填写正整数")
+    return int(reserve)
+
+
+def apply(row, env):
+    """Bind the measured budget before staging a plan, and retain the floor for the launch recheck."""
+    reserve = reserve_gib(row, env)
+    if reserve is None:
+        return None
+    try:
+        info = subprocess.check_output(["npu-smi", "info"], text=True, timeout=30, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ValueError("共享预算无法读取 npu-smi info，请检查驱动") from exc
+    result = choose(info, row, reserve)
+    policy = dict(row["profile"]["npu_policy"], gpu_memory_utilization=result["utilization"])
+    row.update(profile=dict(row["profile"], npu_policy=policy),
+               min_free_hbm_mb=result["minFreeMiB"], gpu_memory_utilization=result["utilization"])
+    print(f"共享预算依据 NPU {result['limitingDevice']}，每卡预算 {result['budgetMiB']} MiB，"
+          f"预留 {result['reserveMiB']} MiB，启动前至少空闲 {result['minFreeMiB']} MiB",
+          file=sys.stderr, flush=True)
+    return result
+
+
 def prepare(destination, reserve):
+    import tc02_site
     if not re.fullmatch(r"[1-9][0-9]{0,4}", reserve):
         raise ValueError("TC02_HBM_RESERVE_GIB 需填写正整数，默认预留 8 GiB")
     _, cfg, case = tc02_site.bootstrap_case(tc02_site.site_template("--shared"))

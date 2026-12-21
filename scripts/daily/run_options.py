@@ -1,5 +1,5 @@
 """One-run overrides. The normal timer and manual launch use the same site defaults."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 import re
 
@@ -20,6 +20,17 @@ class Selection:
     @property
     def trial(self):
         return bool(self.cases or self.version or self.local or self.shared or self.all_cases)
+
+    def site_selection(self, env):
+        version = env.get("UCM_DAILY_REPLAY_WHEEL", "")
+        if not version or self.version or self.local:
+            return self
+        if self.manifest:
+            raise ValueError("--manifest-sha256 必须搭配显式 --version 或 --local")
+        pin = env.get("UCM_DAILY_WHEEL_MANIFEST_SHA256", "")
+        if not re.fullmatch(r"[0-9a-f]{64}", pin):
+            raise ValueError("UCM_DAILY_REPLAY_WHEEL 需要可信的 UCM_DAILY_WHEEL_MANIFEST_SHA256")
+        return replace(self, version=version, manifest=pin, wheel_only=True)
 
     def configure(self, config, raw):
         cfg = plans.load(config, raw, shared=self.shared)

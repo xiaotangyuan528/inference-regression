@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Single host entry for the A2 Docker daily service, one-off trials and local reports."""
+"""Single host entry for the Ascend Docker daily service, one-off trials and local reports."""
 import argparse
 import os
 from pathlib import Path
@@ -40,7 +40,7 @@ def system_command(action, override):
             "-p", f"WorkingDirectory={ROOT}", "-p", "UMask=0077", "/usr/bin/env",
             "UCM_AUTO_BUILD=0", "UCM_RC_PUBLISH=0", "UCM_KEEP_DAYS=", "/usr/bin/python3", "-u",
             str(ROOT / "scripts/daily/nightly.py"), str(host_paths.SITE),
-            *(["--check"] if action == "check" else []), *override]
+            *(["--" + action] if action in ("check", "plan") else []), *override]
 
 
 def main(argv=None):
@@ -62,6 +62,9 @@ def main(argv=None):
         return batch_view.show(args, Path(archive))
     options = run_options.parse(args)
     if args.action == "plan":
+        if args.config is None and host_paths.SITE.is_file() and host_paths.ENV_FILE.is_file():
+            # Report the installed version and policy without parsing the private site file in the CLI.
+            return subprocess.run(system_command("plan", argv[1:]), cwd=ROOT).returncode
         import nightly
         config = args.config or (host_paths.SITE if host_paths.SITE.is_file() else ROOT / "config/a2-site.json")
         return nightly.preview(config, options=options)

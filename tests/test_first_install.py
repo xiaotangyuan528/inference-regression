@@ -109,6 +109,37 @@ class FirstInstall(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "--site"):
                 bootstrap.main(["--site", str(site), "--image", "not-used"])
 
+    def test_a5_one_shot_requires_success_then_starts_only_manual_service(self):
+        self.network.side_effect = self.serve
+        args = ["--environment", "a5", "--notify", "off", "--mode", "script", "--pin-tested-wheel",
+                "--import-https-proxy-if-set", "--run"]
+        with patch.dict(os.environ, {"HTTPS_PROXY": "", "https_proxy": ""}), patch.object(bootstrap, "check_host") as host, \
+                patch.object(bootstrap, "prepare", return_value=2) as prepare, patch.object(bootstrap.subprocess, "run") as service:
+            self.assertEqual(bootstrap.main(args), 2)
+            service.assert_not_called()
+            self.assertNotIn("UCM_INSTALL_IMPORT_PROXY", prepare.call_args.kwargs)
+            host.assert_called_once_with(check_only=False, unattended=True)
+            os.environ["HTTPS_PROXY"] = "http://example.invalid:3128"
+            prepare.return_value = 0
+            service.return_value.returncode = 1
+            self.assertEqual(bootstrap.main(args), 1)
+            service.assert_called_once_with(["bash", self.checkout / "deploy/daily/tc02.sh", "manual"])
+            inputs = prepare.call_args.kwargs
+            self.assertEqual(inputs["UCM_INSTALL_PIN_WHEEL"], "1")
+            self.assertEqual(inputs["UCM_INSTALL_ENVIRONMENT"], "a5")
+            self.assertEqual(inputs["UCM_INSTALL_UNATTENDED"], "1")
+            self.assertEqual(inputs["UCM_INSTALL_IMPORT_PROXY"], "1")
+
+    def test_install_pin_never_rewrites_an_existing_site(self):
+        for extra in (["--check"], ["--verify-only"], ["--download-only"], ["--site", str(self.config)]):
+            with self.assertRaisesRegex(ValueError, "新装"):
+                bootstrap.main(["--pin-tested-wheel"] + extra)
+        self.config.mkdir()
+        (self.config / "nightly.json").write_text("{}")
+        with self.assertRaisesRegex(ValueError, "已有站点"):
+            bootstrap.main(["--pin-tested-wheel", "--run"])
+        self.network.assert_not_called()
+
     def test_environment_name_is_an_explicit_site_input(self):
         self.network.side_effect = self.serve
         with patch.object(bootstrap, "check_host"), patch.object(bootstrap, "prepare", return_value=0) as prepare:

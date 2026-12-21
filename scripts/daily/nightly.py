@@ -20,6 +20,7 @@ import artifact_sources
 import artifact_specs
 import connector_adapters
 import run_options
+import trial_budget
 from candidates import read_token
 import images
 import matrix
@@ -273,6 +274,7 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
         raw = config.read_bytes()
         if options.all_cases and not check:
             raise ValueError("--all 仅用于预览和预检，不允许直接执行全部用例")
+        options = options.site_selection(env)
         result.update(trial=options.trial, selection=options.describe())
         cfg = options.configure(config, raw)
         mode = plans.execution_mode(cfg)
@@ -291,6 +293,7 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
             if options.version and all(matrix.artifact(n, cfg["cases"][n]) == "wheel"
                                        for n in matrix.enabled_cases(cfg) if n in cfg["cases"]):
                 result["replayWheel"] = options.version
+                print(f"固定 Wheel {options.version}，本轮不追踪最新源码，不参与 RC 放行。", flush=True)
         enabled = matrix.enabled_cases(cfg)
         result.update(plans.identities(cfg, raw), environment=cfg.get('environment', 'legacy'),
                       **promotion.policy_snapshot(enabled))
@@ -311,6 +314,9 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
                 row = expand_case(cfg, name, diagnose=check)
                 row["site"] = str(config)
                 artifact_sources.spec(matrix.artifact(name, row))
+                observed = trial_budget.apply(row, env)
+                if observed:
+                    result.setdefault("sharedHbm", {})[name] = observed
                 plans.stage(folder / "plans" / name, cfg, name, row["profile"])
                 result["artifacts"][name] = matrix.artifact(name, row)
                 rows[name] = row
@@ -480,9 +486,10 @@ def describe_check(folder, env):
     print(f"CHECK_RESULT={report['status']} 预检不计入正式验收。")
 
 
-def preview(config, *, shared=False, options=None):
+def preview(config, *, shared=False, options=None, env=None):
     raw = config.read_bytes()
-    options = options or run_options.Selection(shared=shared)
+    env = env or {}
+    options = (options or run_options.Selection(shared=shared)).site_selection(env)
     cfg = options.configure(config, raw)
     selected = matrix.enabled_cases(cfg)
     overview = dict(environment=cfg.get("environment", "legacy"), trial=options.trial, selection=options.describe(), mode=plans.execution_mode(cfg),
@@ -511,6 +518,7 @@ def preview(config, *, shared=False, options=None):
                 modelSource=row.get("model_source", "legacy"),
                 limits=runtime_limits.describe({**cfg["defaults"], **row}),
                 engineMemoryArgs=npu_policy.arguments(profile), engineOptions=profile.get("engine_options", {}),
+                sharedHbmReserveGiB=trial_budget.reserve_gib({**cfg["defaults"], **row, "profile": profile}, env),
                 cardModel=cfg["defaults"].get("card_model"), cardFamily=cfg["defaults"].get("card_family"),
                 variant=row.get("variant", "default"), scenario=profile["scenario"],
                 dataset=profile["dataset"], backend=profile["backend"],
@@ -545,12 +553,19 @@ def main():
         parser.error("--all 仅用于 --check 或 --plan")
     if args.plan:
         try:
-            return preview(args.config, options=options)
+            return preview(args.config, options=options, env=os.environ)
         except ERRORS as exc:
             print("Invalid plan:", describe(exc), file=sys.stderr)
             return 2
     import fcntl
     os.umask(0o077)
+    # The read-only replay CLI must never inherit global TLS bypasses from a login shell.
+    # Public downloads still require an independently pinned digest in public_downloads.
+    if ((options.version or os.getenv("UCM_DAILY_REPLAY_WHEEL"))
+            and os.getenv("UCM_AUTO_BUILD", "0") == os.getenv("UCM_RC_PUBLISH", "0") == "0"):
+        for key in ("GIT_SSL_NO_VERIFY", "HARNESS_ALLOW_INSECURE_TLS"):
+            if os.environ.pop(key, None):
+                print(f"本次固定版本复验已清除全局 {key}，仅使用站点下载策略。", flush=True)
     env = dict(os.environ)
     if env.get("UCM_CA_BUNDLE"):
         os.environ["SSL_CERT_FILE"] = os.environ["GIT_SSL_CAINFO"] = env["UCM_CA_BUNDLE"]

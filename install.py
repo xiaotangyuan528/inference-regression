@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Standalone, standard-library bootstrap for the immutable TC-02 A2 deployment kit.
+"""Standalone, standard-library bootstrap for the immutable TC-02 Ascend deployment kit.
 
 Run this file on the host, not inside the inference container. The kit owns
 image preparation, credential prompts, systemd installation and site preflight.
@@ -172,9 +172,9 @@ def unpack(archive):
     return root
 
 
-def check_host(*, check_only=False):
+def check_host(*, check_only=False, unattended=False):
     if platform.system() != "Linux" or platform.machine() != "aarch64" or os.geteuid() != 0:
-        raise ValueError("请在 A2 Linux ARM64 宿主机上以 root 运行。仅取包可用 --download-only")
+        raise ValueError("请在昇腾 Linux ARM64 宿主机上以 root 运行。仅取包可用 --download-only")
     required = ("bash", "git", "docker", "systemctl", "systemd-run", "journalctl",
                 "npu-smi", "sha256sum", "install", "tar", "/usr/bin/python3")
     missing = [tool for tool in required if not shutil.which(tool)]
@@ -205,7 +205,7 @@ def check_host(*, check_only=False):
             src = ROOT / "deploy/daily" / name
             if dest.is_symlink() or (dest.exists() and (not src.is_file() or digest(src) != digest(dest))):
                 raise ValueError(f"已有不同的服务文件，未覆盖 {dest}")
-    if not check_only and not sys.stdin.isatty() and not (SITE / "daily.env").is_file():
+    if not check_only and not unattended and not sys.stdin.isatty() and not (SITE / "daily.env").is_file():
         raise ValueError("首次配置需要交互终端，请下载 install.py 后在终端执行")
 
 
@@ -224,7 +224,10 @@ def prepare(command, **inputs):
     for key in ("BASH_ENV", "ENV", "PYTHONPATH", "PYTHONHOME", "GITHUB_TOKEN", "GH_TOKEN",
                 "UCM_BUILD_TOKEN_FILE", "UCM_DSH_API_KEY", "UCM_XIAOLUBAN_TOKEN", "UCM_INSTALL_WORK_ROOT",
                 "UCM_DSH_MODEL", "UCM_DSH_UPSTREAM", "UCM_INSTALL_MODE", "UCM_INSTALL_NOTIFY", "UCM_INSTALL_SITE", "UCM_INSTALL_ENVIRONMENT",
-                "UCM_INSTALL_IMPORT_PROXY", "UCM_INSTALL_PUBLIC_PINS", "UCM_DAILY_DRILL"):
+                "UCM_INSTALL_IMPORT_PROXY", "UCM_INSTALL_PUBLIC_PINS", "UCM_DAILY_DRILL",
+                "UCM_INSTALL_PIN_WHEEL", "UCM_INSTALL_UNATTENDED", "UCM_INSTALL_CA",
+                "UCM_SHARED_HBM_RESERVE_GIB", "UCM_DAILY_REPLAY_WHEEL",
+                "GIT_SSL_NO_VERIFY", "HARNESS_ALLOW_INSECURE_TLS"):
         env.pop(key, None)
     env.update(UCM_AUTO_BUILD="0", UCM_RC_PUBLISH="0", UCM_INSTALL_ROOT=str(ROOT), UCM_SITE_DIR=str(SITE), **inputs)
     rc = subprocess.run(["bash", *command], env=env).returncode
@@ -273,6 +276,9 @@ def main(argv=None):
     mode.add_argument("--download-only", action="store_true", help="仅取包和校验，生成可转移目录")
     mode.add_argument("--verify-only", action="store_true", help="仅校验本地部署包，不联网")
     mode.add_argument("--check", action="store_true", help="仅检查首次安装输入或已有站点，不安装或启用服务")
+    mode.add_argument("--run", action="store_true", help="安装和预检成功后手动启动一次服务，保持定时器原状")
+    parser.add_argument("--pin-tested-wheel", action="store_true",
+                        help="新装单组站点固定使用部署包中已验证的 Wheel，禁用自动选新及发布")
     parser.add_argument("--environment", help="首次安装选择 environments 下的配置名，默认 a2")
     parser.add_argument("--mode", choices=("script", "dsh"), help="首次安装的编排模式，A2 默认 script")
     parser.add_argument("--notify", choices=("off", "failure", "always"), help="首次安装的通知策略，默认取部署模板")
@@ -283,39 +289,52 @@ def main(argv=None):
     parser.add_argument("--archive", type=Path, help="指定本地 tc02-a2.tar，默认查找当前目录和脚本目录")
     parser.add_argument("--ca-bundle", type=Path, help="下载用的可信 CA，默认读取 UCM_CA_BUNDLE")
     parser.add_argument("--insecure-downloads", action="store_true", help="仅跳过部署包下载的证书校验，仍核对内置 SHA-256")
-    parser.add_argument("--import-https-proxy", action="store_true", help="首次安装将当前 HTTPS 代理存入本机 daily.env")
+    proxy = parser.add_mutually_exclusive_group()
+    proxy.add_argument("--import-https-proxy", action="store_true", help="首次安装将当前 HTTPS 代理存入本机 daily.env")
+    proxy.add_argument("--import-https-proxy-if-set", action="store_true",
+                       help="首次安装仅在当前终端设置了 HTTPS 代理时写入本机 daily.env")
     parser.add_argument("--site-insecure-downloads", action="store_true",
                         help="首次安装仅为本站的 GitHub 公开候选启用证书例外，仍需随包固定的清单摘要")
     parser.add_argument("--install-root", type=Path, help="框架绝对路径，默认 /opt/inference-regression")
     parser.add_argument("--site-dir", type=Path, help="配置目录，默认 /etc/ucm-daily，首次安装后固定")
     args = parser.parse_args(argv)
+    def deploy():
+        status = run(args)
+        if status or not args.run:
+            return status
+        log("预检通过，正在手动触发一次每日服务。")
+        return subprocess.run(["bash", ROOT / "deploy/daily/tc02.sh", "manual"]).returncode
+
     if not (args.install_root or args.site_dir):
-        return run(args)
+        return deploy()
     if args.download_only or args.verify_only:
         raise ValueError("--install-root、--site-dir 仅用于安装或 --check")
     previous = ROOT, SITE
     try:
         ROOT, SITE = layout_paths(args.install_root or ROOT, args.site_dir)
-        return run(args)
+        return deploy()
     finally:
         ROOT, SITE = previous
 
 
 def run(args):
-    source = local_archive(args.archive)
-    if args.verify_only and source is None:
-        raise ValueError("未找到本地包，请将 tc02-a2.tar 与脚本放在一起或指定 --archive")
     deploying = not (args.download_only or args.verify_only)
     custom = any(value is not None for value in (args.mode, args.model, args.image, args.work_root, args.notify, args.site,
                                                       args.environment))
-    network_setup = args.import_https_proxy or args.site_insecure_downloads
+    if args.pin_tested_wheel and (not deploying or args.check or args.site or (SITE / "nightly.json").exists()):
+        raise ValueError("--pin-tested-wheel 仅用于新装单组站点。已有站点请用 daily.py run --version 指定单次版本")
+    source = local_archive(args.archive)
+    if args.verify_only and source is None:
+        raise ValueError("未找到本地包，请将 tc02-a2.tar 与脚本放在一起或指定 --archive")
+    has_proxy = bool(os.getenv("https_proxy") or os.getenv("HTTPS_PROXY"))
+    network_setup = args.import_https_proxy or args.import_https_proxy_if_set or args.site_insecure_downloads
     if network_setup and (not deploying or args.check or (SITE / "nightly.json").exists()):
         raise ValueError("站点网络选项仅供首次部署。已有站点用 deploy/daily/tc02.sh settings")
     if args.site_insecure_downloads and (not CANDIDATE_PINS or not isinstance(CANDIDATE_PINS, dict)
             or any(k not in {"wheel", "mooncake"} or not isinstance(v, str) or not re.fullmatch("[0-9a-f]{64}", v)
                    for k, v in CANDIDATE_PINS.items())):
         raise ValueError("部署包缺少有效的可信候选清单摘要，请使用可信 CA")
-    if args.import_https_proxy and not (os.getenv("https_proxy") or os.getenv("HTTPS_PROXY")):
+    if args.import_https_proxy and not has_proxy:
         raise ValueError("请在能够访问 GitHub 的终端设置 https_proxy，或去掉 --import-https-proxy")
     if args.environment is not None and not re.fullmatch("[A-Za-z0-9][A-Za-z0-9_-]*", args.environment):
         raise ValueError("--environment 需填写配置名，例如 a2 或 a5")
@@ -327,7 +346,11 @@ def run(args):
     if args.notify and args.check:
         raise ValueError(f"--notify 只用于首次安装。已有站点请修改 {SITE}/daily.env 的 UCM_NOTIFY_WHEN")
     if deploying:
-        check_host(check_only=args.check)
+        unattended = (args.pin_tested_wheel or args.run) and args.mode != "dsh" and args.notify in (None, "off")
+        if unattended:
+            check_host(check_only=args.check, unattended=True)
+        else:
+            check_host(check_only=args.check)
         if args.notify and (SITE / "nightly.json").exists():
             raise ValueError(f"已有站点请修改 {SITE}/daily.env 的 UCM_NOTIFY_WHEN，再执行 python3 install.py --check")
         if custom and (SITE / "nightly.json").exists():
@@ -359,7 +382,7 @@ def run(args):
             shutil.copyfile(Path(__file__).resolve(), dest / "install.py")
             archive.rename(dest / ARCHIVE)
             (dest / (ARCHIVE + ".sha256")).write_bytes(f"{SHA256}  {ARCHIVE}\n".encode("ascii"))
-            log(f"请将整个目录传到 A2，在目录中运行 python3 install.py。目录为 {dest}")
+            log(f"请将整个目录传到目标宿主机，在目录中运行 python3 install.py。目录为 {dest}")
         elif deploying:
             command = [kit / "install-tc02.sh"]
             if args.check:
@@ -369,7 +392,13 @@ def run(args):
                                          ("UCM_INSTALL_ENVIRONMENT", args.environment),
                                          ("UCM_INSTALL_NOTIFY", args.notify))
                        if v is not None}
-            if args.import_https_proxy:
+            if args.pin_tested_wheel:
+                options["UCM_INSTALL_PIN_WHEEL"] = "1"
+            if unattended:
+                options["UCM_INSTALL_UNATTENDED"] = "1"
+                if ca:
+                    options["UCM_INSTALL_CA"] = str(Path(ca).resolve(strict=True))
+            if args.import_https_proxy or (args.import_https_proxy_if_set and has_proxy):
                 options["UCM_INSTALL_IMPORT_PROXY"] = "1"
             if args.site_insecure_downloads:
                 options["UCM_INSTALL_PUBLIC_PINS"] = json.dumps(CANDIDATE_PINS)

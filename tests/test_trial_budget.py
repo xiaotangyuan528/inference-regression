@@ -38,6 +38,35 @@ class TrialBudget(unittest.TestCase):
         self.free = [76937, 76956, 76953, 76957, 76937, 76955, 76658, 76940]
         self.info = host(self.free)
 
+    def test_installed_a5_service_recalculates_each_batch_without_editing_case(self):
+        policy = {"UCM_SHARED_HBM_RESERVE_GIB": "8"}
+        original = json.dumps(self.row)
+        row = self.row.copy()
+        with patch.object(trial_budget.subprocess, "check_output", side_effect=[self.info, host([100000]*8)]):
+            first = trial_budget.apply(row, policy)
+            second = trial_budget.apply(self.row.copy(), policy)
+        self.assertEqual(json.dumps(self.row), original)
+        self.assertEqual(first["budgetMiB"], 67584)
+        self.assertEqual(row["min_free_hbm_mb"], 75776)
+        self.assertEqual(row["gpu_memory_utilization"], 0.515625)
+        self.assertEqual(engine_args(row["profile"])[-2:], ["--gpu-memory-utilization", "0.515625"])
+        self.assertGreater(second["budgetMiB"], first["budgetMiB"])
+        with self.assertRaisesRegex(ValueError, "75776"):
+            trial_budget.ascend_devices.device_snapshot(host([75775]*8), row)
+
+    def test_optional_shared_cap_never_changes_exclusive_or_another_engine(self):
+        env = {"UCM_SHARED_HBM_RESERVE_GIB": "8"}
+        with patch.object(trial_budget.subprocess, "check_output") as npu:
+            self.assertIsNone(trial_budget.apply(self.row, {}))
+            self.assertIsNone(trial_budget.apply(dict(self.row, exclusive=True), env))
+            self.assertIsNone(trial_budget.apply(dict(self.row, profile={"engine": "sglang"}), env))
+            with self.assertRaisesRegex(ValueError, "UCM_SHARED_HBM"):
+                trial_budget.apply(self.row, {"UCM_SHARED_HBM_RESERVE_GIB": "0"})
+            npu.assert_not_called()
+            npu.side_effect = OSError()
+            with self.assertRaisesRegex(ValueError, "npu-smi"):
+                trial_budget.apply(self.row, env)
+
     def test_lowest_free_card_and_both_launches_use_one_frozen_budget(self):
         result = trial_budget.choose(self.info, self.row, 8)
         self.assertEqual(result["limitingDevice"], "6")
