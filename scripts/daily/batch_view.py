@@ -8,6 +8,8 @@ import time
 import plans
 import progress
 import execution_archive
+from case_evidence import verify_case
+from ascend_devices import verified_session_resources
 
 BATCH = re.compile(r"batch\.[a-zA-Z0-9_-]+")
 
@@ -102,7 +104,7 @@ def tail(path, positions, lines):
 def review(folder, report):
     """Only use archived inputs. A successful consistency check never authorizes publication."""
     status = execution_archive.verify(folder, report)
-    checked = []
+    checked, proof, released = [], [], []
     cases = report.get("cases")
     if not isinstance(cases, dict):
         status, cases = "incomplete", {}
@@ -122,11 +124,25 @@ def review(folder, report):
                 status = "incomplete"
             continue
         try:
-            plans.verify_snapshot(folder, name, row["planSha256"])
+            plan = plans.verify_snapshot(folder, name, row["planSha256"])
             checked.append(name)
-        except (OSError, ValueError, TypeError, RuntimeError):
+            if row.get("status") != "passed":
+                continue
+            kind = report["artifacts"][name]
+            candidate = report["candidates"][kind]
+            if candidate["source_sha"] != report["source"]:
+                raise ValueError("Candidate revision mismatch")
+            verify_case(folder, name, row, candidate, kind=kind, mode=report["mode"])
+            proof.append(name)
+            if not verified_session_resources(row, plan, report["exclusive"]):
+                raise ValueError("Incomplete resource evidence")
+            released.append(name)
+        except (OSError, ValueError, TypeError, RuntimeError, KeyError, IndexError, AttributeError):
             status = "incomplete"
-    return dict(status=status, plans=checked, caseStatus=report.get("caseStatus", "unknown"))
+    return dict(status=status, plans=checked, caseStatus=report.get("caseStatus", "unknown"),
+                functionalEvidence=proof, resourcesReleased=released,
+                resourcePolicy="exclusive" if report.get("exclusive") is True else "shared",
+                trial=report.get("trial", True), rc=report.get("rc", {}).get("status", "unavailable"))
 
 
 def show(args, root):

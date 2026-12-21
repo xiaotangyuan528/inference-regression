@@ -334,7 +334,7 @@ class SuiteCopy(unittest.TestCase):
         import tarfile
 
         kinds = {"wheel", "mooncake"}
-        result = dict(source="a"*40, candidates={k: {} for k in kinds}, repositories={k: {} for k in kinds})
+        result = dict(source="a"*40, candidates={k: {} for k in kinds}, repositories={k: {"status": "ready"} for k in kinds})
         with patch("releases.stage", side_effect=[tarfile.ReadError("incomplete plugin"), None]) as stage:
             candidate_inputs.stage(result, kinds, self.tmp, "b"*40, {}, run_options.Selection(), "")
         self.assertEqual([call.args[0] for call in stage.call_args_list], ["mooncake", "wheel"])
@@ -380,6 +380,23 @@ class SuiteCopy(unittest.TestCase):
         self.assertEqual(seen, names[1:] if invalidate_first else names)
         self.assertEqual(result["cases"]["TC-02"]["status"], "passed")
         return code, result["cases"]["TC-01"]
+
+    def test_missing_session_cannot_succeed(self):
+        import batch_cases
+        entry = {"status": "passed"}
+        self.assertEqual(batch_cases.complete("TC-02", {}, entry, None, 0), 2)
+        self.assertEqual(entry["phase"], "report-validation")
+
+    def test_isolation_on_unexpected_plugin_errors(self):
+        import candidate_inputs
+        kinds = {"wheel", "mooncake"}
+        result = dict(source="a"*40, candidates={k: {} for k in kinds},
+                      repositories={k: {"status": "ready"} for k in kinds})
+        with patch("releases.stage", side_effect=[AttributeError("private"), None]):
+            candidate_inputs.stage(result, kinds, self.tmp, "b"*40, {}, run_options.Selection(), "")
+        self.assertEqual(list(result["candidates"]), ["wheel"])
+        self.assertEqual(result["repositories"]["mooncake"]["error"], "AttributeError")
+        self.assertNotIn("private", str(result))
 
     def test_failed_business_assertion_survives_secondary_cleanup_failure(self):
         code, entry = self.simulate_cases(True)
@@ -503,7 +520,8 @@ class SuiteCopy(unittest.TestCase):
             report = dict(batch=folder.name, caseStatus=verdict, enabledCases=["TC-02"], cases={"TC-02": row})
             self.assertTrue(execution_archive.record(folder, report, nightly.save))
             nightly.save(folder / "summary.json", report)
-            self.assertEqual(check(0, verdict), ["TC-02"])
+            # A plan alone can document a failure but cannot prove a successful run.
+            self.assertEqual(check(2 if verdict == "passed" else 0, verdict), ["TC-02"])
         verifier.write_bytes(b"changed")
         self.assertEqual(check(2, "passed"), [])
         verifier.unlink()

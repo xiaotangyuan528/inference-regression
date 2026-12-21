@@ -1,6 +1,7 @@
 """Read-only Ascend admission and release observations. Ownership remains under the host flock."""
 import math
 import re
+from pathlib import Path
 import subprocess
 import time
 
@@ -83,18 +84,71 @@ def card_family_matches(models, row):
             and re.fullmatch(r"(?:Ascend)?" + re.escape(family) + r"[A-Za-z0-9_.-]*", names[0], re.I) is not None)
 
 
-def device_snapshot(info, row):
+def device_snapshot(info, row, *, releasing=False):
     policy = row.get("profile", {}).get("npu_policy", {})
     if row.get("exclusive", True) is not policy.get("exclusive", True):
         raise ValueError("站点与用例的 NPU 共享策略不一致")
     ids = row["devices"].split(",")
-    data = snapshot(info, ids, row["min_free_hbm_mb"], policy)
+    if releasing and policy.get("exclusive") is False:
+        data = snapshot(info, ids, 0, {"exclusive": False})
+    else:
+        data = snapshot(info, ids, row["min_free_hbm_mb"], policy)
     if not card_family_matches(data["cardModels"], row):
         raise ValueError(f'请核对设备与环境，要求同型号 {row["card_family"]} 系列，实际 {data["cardModels"]}')
     expected = row.get("card_model")
     if expected and any(model != expected for model in data["cardModels"].values()):
         raise ValueError(f"分配卡型号与 {expected} 不一致，请核对 resources.card_model")
     return data
+
+
+def valid_observations(before, after, devices, policy, minimum=0):
+    """Recheck saved device evidence without querying the live host or claiming other people's PIDs."""
+    if not isinstance(before, dict) or not isinstance(after, dict) or not isinstance(policy, dict):
+        return False
+    exclusive = policy.get("exclusive", True)
+    if (type(exclusive) is not bool or after.get("status") != "observed"
+            or after.get("containerRemoved") is not True or not devices
+            or len(set(devices)) != len(devices) or any(not re.fullmatch(r"0|[1-9]\d*", d) for d in devices)):
+        return False
+    try:
+        npu_policy.validate(policy)
+        fraction = max(policy.get(field, 0) for field, _ in npu_policy.BUDGETS.values())
+        for sample in (before, after):
+            if sample["exclusive"] is not exclusive:
+                return False
+            for field in ("cardModels", "totalHBMmb", "freeHBMmb", "devicePids"):
+                if not isinstance(sample[field], dict) or set(sample[field]) != set(devices):
+                    return False
+            for device in devices:
+                model, total = sample["cardModels"][device], sample["totalHBMmb"][device]
+                free, pids = sample["freeHBMmb"][device], sample["devicePids"][device]
+                if (not isinstance(model, str) or not model or model == "unknown"
+                        or model != before["cardModels"][device] or type(total) is not int or total <= 0
+                        or total != before["totalHBMmb"][device] or type(free) is not int or not 0 <= free <= total
+                        or not isinstance(pids, list) or any(type(pid) is not int or pid < 1 for pid in pids)
+                        or len(set(pids)) != len(pids) or (exclusive and pids)
+                        or not set(pids).issubset(before["devicePids"][device])):
+                    return False
+                # An existing shared process can allocate more memory while the trial is running.
+                # A later case always receives a fresh admission check.
+                if (exclusive or sample is before) and free < max(minimum, math.ceil(total * fraction)):
+                    return False
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return False
+    return True
+
+
+def verified_session_resources(entry, profile, exclusive):
+    """Only inspect a session after verifying its index and real run identity with verify_case."""
+    policy = profile.get("npu_policy", {})
+    if policy.get("exclusive", True) is not exclusive:
+        return False
+    path = Path(entry["session"]) / "physical-npus.txt"
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > 4096:
+        return False
+    devices = path.read_text().strip().split(",")
+    return (len(devices) == profile.get("npu_count", len(devices))
+            and valid_observations(entry.get("resources"), entry.get("release"), devices, policy))
 
 
 def release_state(run, row, before=None):
@@ -114,7 +168,7 @@ def release_state(run, row, before=None):
                 continue
             info = subprocess.check_output(["npu-smi", "info"], text=True, timeout=30,
                                            stderr=subprocess.DEVNULL)
-            observed = device_snapshot(info, row)
+            observed = device_snapshot(info, row, releasing=True)
             if not observed["exclusive"]:
                 previous = (before or {}).get("devicePids", {})
                 if not all(device in previous for device in ids):
@@ -123,7 +177,12 @@ def release_state(run, row, before=None):
                 if any(set(observed["devicePids"][i]) - set(previous[i]) for i in ids):
                     state = "unverified-new-processes"
                     continue
-            return dict(status="observed", containerRemoved=True, **observed)
+            result = dict(status="observed", containerRemoved=True, **observed)
+            if before is not None and not valid_observations(
+                    before, result, ids, row.get("profile", {}).get("npu_policy", {}), row["min_free_hbm_mb"]):
+                state = "inconsistent-device-evidence"
+                continue
+            return result
         except (OSError, subprocess.SubprocessError):
             state = "unverified"
         except ValueError:

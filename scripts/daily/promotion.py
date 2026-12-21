@@ -11,6 +11,7 @@ from matrix import plans
 import releases
 import execution_archive
 from case_evidence import verify_case
+from ascend_devices import verified_session_resources
 
 def api_url():
     return "https://api.github.com/repos/" + candidates.SOURCES["owner"] + "/" + releases.repository("wheel")[0] + "/releases/"
@@ -156,6 +157,9 @@ def evaluate(folder, report, env, policy=None):
                     or release.get("containerRemoved") is not True):
                 raise ValueError("Wheel case resource release could not be verified")
             run_id = verify_wheel_case(folder, name, report["cases"][name], wheel, mode=report["mode"])
+            profile = plans.verify_snapshot(folder, name, report["cases"][name]["planSha256"])
+            if not verified_session_resources(report["cases"][name], profile, True):
+                raise ValueError("Wheel case has incomplete or inconsistent exclusive NPU evidence")
             if run_id in gate["verified"].values():
                 raise ValueError("Duplicate run ID")
             gate["verified"][name] = run_id

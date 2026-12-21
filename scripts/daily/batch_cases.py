@@ -5,7 +5,7 @@ import sys
 import time
 from typing import Callable
 
-from batch_record import ERRORS, blocked, describe, save
+from batch_record import blocked, describe, save
 import host_paths
 import matrix
 import artifact_specs
@@ -28,9 +28,12 @@ def selected_rows(rows, resources_by_case, result, env):
     for name, resources in resources_by_case.items():
         kind = result["artifacts"][name]
         item = result["candidates"].get(kind)
-        if not item:
-            issue = result["repositories"][kind]
-            entry = blocked("release-" + issue["phase"], issue["error"])
+        if (not isinstance(item, dict) or not all(isinstance(item.get(key), str) and item[key]
+                                                  for key in ("base", "lock"))):
+            issue = result["repositories"].get(kind)
+            if not isinstance(issue, dict):
+                issue = {}
+            entry = blocked("release-" + str(issue.get("phase", "selection")), issue.get("error", "候选来源或摘要缺失"))
             result["cases"][name] = dict(entry, resources=resources)
             continue
         env[artifact_specs.get(kind).base] = item["base"]
@@ -40,6 +43,10 @@ def selected_rows(rows, resources_by_case, result, env):
 
 def complete(name, row, entry, run_dir, rc):
     if not run_dir:
+        if rc == 0:
+            entry.update(workflowStatus=entry.get("status"), status="incomplete", phase="report-validation",
+                         error="缺少有效的运行目录和任务证据")
+            return 2
         return rc
     entry.update(session=str(run_dir.parent), runId=run_dir.name)
     try:
@@ -54,7 +61,7 @@ def complete(name, row, entry, run_dir, rc):
         if entry["stepDurationsSeconds"]:
             elapsed = " ".join(f"{k}={v:g}s" for k, v in entry["stepDurationsSeconds"].items())
             print(f"[{name}] 各步骤耗时 {elapsed}", flush=True)
-    except ERRORS as exc:
+    except Exception as exc:
         entry["progressWarning"] = describe(exc)
         if rc == 0:
             entry.update(workflowStatus=entry["status"], status="incomplete", phase="report-validation",
@@ -63,7 +70,9 @@ def complete(name, row, entry, run_dir, rc):
     # Always attempt the release check, even when diagnostic logs are malformed.
     try:
         entry["release"] = preflight.release_state(entry["runId"], row, entry.get("resources"))
-    except ERRORS as exc:
+        if not isinstance(entry["release"], dict) or not entry["release"].get("status"):
+            raise ValueError("资源释放记录无效")
+    except Exception as exc:
         entry["release"] = {"status": "unknown", "error": describe(exc)}
     if entry["release"]["status"] != "observed":
         print(f"[{name}] 资源释放未确认 {entry['release']['status']}，未终止其他进程", file=sys.stderr)
@@ -102,7 +111,7 @@ class CaseRunner:
             if not self.check:
                 child["UCM_STAGED_CANDIDATE"] = str(Path(self.staging.name) / self.result["artifacts"][name])
             rc = self.execute(name, row, cmd, child, self.folder, entry, self.check, self.catalog)
-        except ERRORS as exc:
+        except Exception as exc:
             entry.update(status="incomplete", error=describe(exc))
             if isinstance(exc, host_paths.Problems):
                 entry["issues"] = exc.issues
@@ -110,7 +119,7 @@ class CaseRunner:
             try:
                 run_dir = progress.identify(self.folder / name, self.result["mode"])
                 rc = complete(name, row, entry, run_dir, rc)
-            except ERRORS as exc:
+            except Exception as exc:
                 entry["progressWarning"] = describe(exc)
                 if rc == 0:
                     rc = 2

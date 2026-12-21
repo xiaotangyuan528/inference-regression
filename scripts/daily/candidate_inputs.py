@@ -69,18 +69,24 @@ STAGE_ERRORS = ERRORS + (tarfile.TarError,)
 def stage(result, kinds, directory, interface, pins, options, mirror):
     """Stage one verified candidate per kind. A broken archive affects only its own consumers."""
     for kind in sorted(kinds & result["candidates"].keys()):
-        item = result["candidates"][kind]
-        repo = result["repositories"][kind]
         transfer_start = time.monotonic()
+        repo = result["repositories"].get(kind)
+        if not isinstance(repo, dict) or repo.get("status") != "ready":
+            result["repositories"][kind] = dict(status="incomplete", phase="selection",
+                                                error="候选缺少对应的仓库就绪记录")
+            del result["candidates"][kind]
+            continue
         try:
+            item = result["candidates"][kind]
             releases.stage(kind, item, directory / kind,
                            result["source"], interface,
                            **({"manifest_sha": pins[kind]} if pins else {}),
                            **({"staged": Path(options.local)} if options.local else {}),
                            **({"mirror": mirror} if mirror else {}))
             repo["download"] = "verified"
-        except STAGE_ERRORS as exc:
-            repo.update(status="incomplete", phase="download", error=delivery.problem(exc))
+        except Exception as exc:
+            message = delivery.problem(exc) if isinstance(exc, STAGE_ERRORS) else type(exc).__name__
+            repo.update(status="incomplete", phase="download", error=message)
             del result["candidates"][kind]
         finally:
             repo["downloadSeconds"] = round(time.monotonic() - transfer_start, 3)

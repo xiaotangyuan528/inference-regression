@@ -32,6 +32,9 @@ def describe(exc):
         return f"{Path(exc.cmd[0]).name} exited {exc.returncode}"
     if isinstance(exc, subprocess.TimeoutExpired):
         return f"{Path(exc.cmd[0]).name} timed out"
+    # Unexpected adapter defects may include request payloads or credentials in the message.
+    if not isinstance(exc, ERRORS):
+        return type(exc).__name__
     return str(exc)[:512]
 
 

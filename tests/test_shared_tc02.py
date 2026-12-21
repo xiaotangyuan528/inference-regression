@@ -148,6 +148,30 @@ class SharedTC02(unittest.TestCase):
             with self.assertRaises(ValueError):
                 preflight.device_snapshot(info, self.row)
 
+    def test_shared_release_is_not_a_second_admission_check(self):
+        from ascend_devices import valid_observations
+        baseline = preflight.device_snapshot(self.info, self.row)
+        busy = self.info.replace("7480", "28700")
+        with patch.object(subprocess, "check_output", side_effect=["", busy]):
+            release = preflight.release_state("a"*36, self.row, baseline)
+        self.assertEqual(release["status"], "observed")
+        with self.assertRaisesRegex(ValueError, "剩余"):
+            preflight.device_snapshot(busy, self.row)
+        args = (self.row["devices"].split(","), self.row["profile"]["npu_policy"])
+        self.assertTrue(valid_observations(baseline, release, *args))
+        for field, value in (("devicePids", [101, 333]), ("devicePids", [True]), ("devicePids", [101, 101]),
+                             ("devicePids", "101"), ("cardModels", "910B4"), ("totalHBMmb", 40000),
+                             ("freeHBMmb", -1), ("freeHBMmb", True)):
+            wrong = dict(release, **{field: {**release[field], "0": value}})
+            self.assertFalse(valid_observations(baseline, wrong, *args))
+        for key in ("exclusive", "devicePids", "freeHBMmb", "cardModels", "totalHBMmb"):
+            missing = dict(baseline)
+            del missing[key]
+            self.assertFalse(valid_observations(missing, release, *args))
+        reduced = dict(release, devicePids={**release["devicePids"], "0": [101]})
+        self.assertTrue(valid_observations(baseline, reduced, *args))
+        self.assertFalse(valid_observations(baseline, reduced, args[0], {"exclusive": True}))
+
     def test_shared_release_observes_without_stopping_other_jobs(self):
         baseline = preflight.device_snapshot(self.info, self.row)
         for after, status in [(self.info, "observed"), (self.info.replace("101", "999"), "unverified-new-processes")]:

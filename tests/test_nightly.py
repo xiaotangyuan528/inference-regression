@@ -55,9 +55,13 @@ class Nightly(unittest.TestCase):
         self.item = dict(base="https://example.org", lock=hashlib.sha256(b"{}").hexdigest(),
                          source_sha="a" * 40, mooncake_sha=cfg["mooncake_sha"])
         self.choice = {"wheel": self.item, "mooncake": self.item}
-        self.resources = dict(image=cfg["images"]["vllm"])
+        self.hardware = dict(cardModels={str(i): "910B3" for i in range(8)},
+                             freeHBMmb={str(i): 60000 for i in range(8)},
+                             totalHBMmb={str(i): 65536 for i in range(8)}, exclusive=True,
+                             devicePids={str(i): [] for i in range(8)})
+        self.resources = dict(image=cfg["images"]["vllm"], **self.hardware)
         self.release_patch = patch.object(preflight, "release_state",
-                                          return_value={"status": "observed", "containerRemoved": True})
+                                          return_value={"status": "observed", "containerRemoved": True, **self.hardware})
         self.release = self.release_patch.start()
         self.addCleanup(self.release_patch.stop)
         package = io.BytesIO()
@@ -923,8 +927,7 @@ class Nightly(unittest.TestCase):
     def acceptance_fixture(self):
         self.enable(["TC-02"])
         self.plan["repositories"]["wheel"]["version"] = self.wheel["version"]
-        hardware = dict(cardModels={str(i): "910B3" for i in range(8)},
-                        freeHBMmb={str(i): 60000 for i in range(8)})
+        hardware = self.hardware
         self.resources.update(**hardware, tpSize=8, weightBytes=1024, engine="vllm_ascend",
                               modelVariant="fp8", model="MiniMax-M2.7", connector="ucm")
         self.env.update(INVOCATION_ID="a"*32, TRIGGER_UNIT=acceptance.TIMER,
@@ -1167,6 +1170,31 @@ class Nightly(unittest.TestCase):
             saved = report["cases"][name].pop("release")
             self.assertEqual(promotion.evaluate(self.folder, report, self.env)["status"], "blocked")
             report["cases"][name]["release"] = saved
+
+    def test_rc_rejects_shared_or_missing_device_observation_even_when_rearchived(self):
+        import batch_view
+        rc, report = self.simulate()
+        self.assertEqual(rc, 0)
+        report["phase"] = "rc-gate"
+        reviewed = batch_view.review(self.folder, report)
+        self.assertEqual(reviewed["status"], "verified")
+        self.assertEqual(sorted(reviewed["functionalEvidence"]), sorted(report["enabledCases"]))
+        self.assertEqual(reviewed["resourcesReleased"], reviewed["functionalEvidence"])
+        for change in (dict(exclusive=False), dict(devicePids={}),
+                       dict(devicePids={**self.hardware["devicePids"], "3": [110]})):
+            entry = report["cases"]["TC-02"]
+            original = entry["release"]
+            entry["release"] = dict(original, **change)
+            self.assertTrue(nightly.execution_archive.record(self.folder, report, nightly.save))
+            with patch.object(promotion, "publish") as publish:
+                gate = promotion.evaluate(self.folder, report, dict(self.env, UCM_RC_PUBLISH="1"))
+                self.assertEqual(gate["status"], "blocked")
+                publish.assert_not_called()
+            audit = batch_view.review(self.folder, report)
+            self.assertEqual(audit["status"], "incomplete")
+            self.assertIn("TC-02", audit["functionalEvidence"])
+            self.assertNotIn("TC-02", audit["resourcesReleased"])
+            entry["release"] = original
 
     def test_release_scope_is_independent_of_inactive_drafts(self):
         _, report = self.simulate()

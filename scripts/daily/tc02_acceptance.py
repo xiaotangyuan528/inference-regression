@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 import nightly
-from ascend_devices import card_family_matches
+from ascend_devices import card_family_matches, valid_observations
 import execution_archive
 import artifact_mirror
 from case_evidence import verify_case
@@ -105,14 +105,13 @@ def resources_released(entry, row):
     expected = row.get("card_model")
     count = profile.get("npu_count", len(devices))
     parallel = profile.get("tensor_parallel_size", len(devices))
-    return (after.get("status") == "observed" and after.get("containerRemoved") is True
+    return (valid_observations(before, after, devices, profile.get("npu_policy", {}), row["min_free_hbm_mb"])
             and len(devices) == len(set(devices)) == count and before["tpSize"] == parallel
             and before.get("weightBytes", 0) > 0 and before["modelVariant"] == row.get("variant", "default")
             and all(before[key] == profile[key] for key in ("model", "connector", "engine"))
             and all(card_family_matches(data.get("cardModels", {}), row) for data in (before, after))
             and all(data.get("cardModels", {}).get(device) == (expected or before["cardModels"].get(device))
                     and data["cardModels"].get(device) not in (None, "unknown")
-                    and data.get("freeHBMmb", {}).get(device, -1) >= row["min_free_hbm_mb"]
                     for data in (before, after) for device in devices))
 
 
@@ -134,10 +133,12 @@ def check(root, config, received=(), batch=None):
     mode = plans.execution_mode(cfg)
     result["mode"] = mode
     selected = nightly.matrix.enabled_cases(cfg)
-    if report.get("exclusive", True) is not True or not cfg["defaults"].get("exclusive", True):
-        return dict(result, reason="shared-npu")
-    if not matching_scope(report, plans.configuration_digest(cfg, raw), mode, selected):
-        return dict(result, reason="missing-or-conflicting-daily-scope")
+    exclusive = cfg["defaults"].get("exclusive", True)
+    shared = report.get("exclusive", True) is not True or not exclusive
+    result["resourcePolicy"] = "shared" if shared else "exclusive"
+    if (report.get("exclusive", True) is not exclusive
+            or not matching_scope(report, plans.configuration_digest(cfg, raw), mode, selected)):
+        return dict(result, reason="shared-npu" if shared else "missing-or-conflicting-daily-scope")
     if len(selected) == 1:
         result["phase"] = report["cases"][selected[0]].get("phase", report.get("phase"))
     result["archiveStatus"] = execution_archive.verify(folder, report)
@@ -188,12 +189,15 @@ def check(root, config, received=(), batch=None):
             result.update(item)
             if item["artifact"] == "wheel":
                 result["wheelSha256"] = item["sha256"]
+        result["functionalStatus"] = "passed"
         result["executionStatus"] = "passed" if result["resourcesReleased"] else "incomplete"
         result["recovery"] = recovery(rows[1] if len(rows) > 1 else None, report, received)
     except nightly.ERRORS as exc:
         return dict(result, reason="evidence-recheck-failed", errorType=type(exc).__name__)
     if result["archiveStatus"] == "incomplete":
         return dict(result, reason="execution-archive-incomplete")
+    if shared:
+        return dict(result, reason="shared-npu")
     if report.get("downloadTlsVerified", True) is not True:
         return dict(result, reason="download-tls-exception")
     if (result["timerJournal"] and result["notificationReceipt"] and result["confirmedByOperator"]

@@ -88,7 +88,7 @@ def submit(config, environ, runner=None, *, mode="dsh", on_invalid=None):
     for name, row in config.items():
         try:
             jobs.append((name, case_environment(name, row, environ, standalone=runner is None)))
-        except (KeyError, TypeError, ValueError, OSError) as exc:
+        except Exception as exc:
             if on_invalid is None:
                 raise
             on_invalid(name, exc)

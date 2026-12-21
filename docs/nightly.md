@@ -259,6 +259,8 @@ systemctl list-timers kvclient-daily.timer
 
 本分支的安装器默认写入 `resources.exclusive=false`。`--site` 提供的显式设置优先，已有站点升级时保留原文件中的资源策略。手动调用站点服务和定时触发都读取同一份 `nightly.json`。共享允许保留已有进程，仍然检查卡数、设备健康、进程表和每卡可用显存。切换独占在站点 `nightly.json` 将 `resources.exclusive` 设为 `true`，并重新生成预检和运行证据。
 
+查看已结束批次时，可执行 `python3 daily.py report --verify --batch batch.实际批次名`。其中 `functionalEvidence` 列出已复核任务、回答、缓存和制品证据的用例，`resourcesReleased` 列出已核实本轮容器删除及进程释放的用例。归档完整也可能记录业务失败，须同时看 `caseStatus`。共享批次不用于正式验收或 RC。旧报告如缺少设备进程快照，按证据不足处理，不补造历史数据。
+
 单独的 [TC-02 临时手动脚本](../deploy/daily/manual-tc02.sh) 默认共享，不修改站点。仅 A5 共享试跑按本轮 HBM 快照自动计算，见 [A5 预算及启动参数](tc02-a5-trial.md)。A2 仍使用原显存预算。共享批次即使业务通过也不能用于正式验收或发布。
 
 ### 蓝区迁移

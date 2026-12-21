@@ -314,7 +314,7 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
                 plans.stage(folder / "plans" / name, cfg, name, row["profile"])
                 result["artifacts"][name] = matrix.artifact(name, row)
                 rows[name] = row
-            except ERRORS as exc:
+            except Exception as exc:
                 result["cases"][name] = blocked("configuration", f"{config} · {name} · {describe(exc)}")
         result["budget"] = batch_limits(rows, cfg)
         mirror = "" if options.local else artifact_mirror.configured(env)
@@ -354,7 +354,7 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
         for name, row in rows.items():
             try:
                 available[name] = preflight.inspect(row, name, env, folder, catalog)
-            except ERRORS as exc:
+            except Exception as exc:
                 entry = result["cases"][name] = blocked("preflight", describe(exc))
                 entry["resourceError"] = entry["error"]
                 entry["issues"] = getattr(exc, "issues", [entry["error"]])
