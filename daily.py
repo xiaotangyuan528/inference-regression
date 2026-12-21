@@ -61,7 +61,7 @@ def main(argv=None):
     options = run_options.parse(args)
     if args.action == "plan":
         import nightly
-        config = args.config or (host_paths.SITE if host_paths.SITE.is_file() else ROOT / "examples/nightly.json")
+        config = args.config or (host_paths.SITE if host_paths.SITE.is_file() else ROOT / "config/a2-site.json")
         return nightly.preview(config, options=options)
     if not options.trial and not options.manifest:
         command = ["bash", str(ROOT / "deploy/daily/tc02.sh"), "manual" if args.action == "run" else "check"]

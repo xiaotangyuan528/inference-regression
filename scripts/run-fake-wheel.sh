@@ -120,17 +120,5 @@ use_layerwise: false
 persist_token_threshold: 0
 YAML
 
-runner="$repo/examples/existing-vllm/run-managed.sh"
-launcher=$(python - "$runner" <<'PY'
-import sys
-from pathlib import Path
-
-text = Path(sys.argv[1]).read_text()
-original = 'git -C "$source_root" rev-parse HEAD > "$session/ucm-commit.txt"'
-if text.count(original) != 1:
-    raise SystemExit("Managed runner commit recording has changed")
-print(text.replace(original, 'cp "$UCM_BUILD_COMMIT_FILE" "$session/ucm-commit.txt"'))
-PY
-)
-bash -c "$launcher" "$runner" 2>&1 | tee "$check/validation.log"
+bash "$repo/tasks/legacy/run-managed.sh" 2>&1 | tee "$check/validation.log"
 printf 'WHEEL_VALIDATION_PASSED=%s\n' "$check"

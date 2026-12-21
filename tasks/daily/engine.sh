@@ -3,7 +3,7 @@ set -euo pipefail
 job=${RUN_OUTPUT:?}
 check="${DAILY_RUNTIME:-$job/runtime}"
 repo=$(cd "$(dirname "$0")/../.." && pwd)
-handler="$repo/examples/existing-vllm/managed-task.sh"
+handler="$repo/tasks/daily/managed-task.sh"
 if [[ $1 == cleanup ]]; then exec bash "$handler" cleanup; fi
 (cd "$job" && sha256sum -c "${DAILY_CHECKSUM:-$job/wheel.sha256}")
 if [[ ${UCM_ARTIFACT_KIND:-} == mooncake ]]; then

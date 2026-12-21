@@ -11,9 +11,11 @@ for flag in "$@"; do
     *) echo "Usage: bash scripts/check-daily-offline.sh [--docker] [--dsh]" >&2; exit 64 ;;
   esac
 done
+paths=(scripts tasks deploy docker)
+if [[ -d examples ]]; then paths+=(examples); fi
 while IFS= read -r -d '' script; do
   bash -n "$script"
-done < <(find scripts tasks examples deploy docker -name '*.sh' -type f -print0)
+done < <(find "${paths[@]}" -name '*.sh' -type f -print0)
 python3 scripts/daily/nightly.py --plan >/dev/null
 python3 -m unittest discover -s tests -p '*.py'
 node --test tests/regression.test.mjs tests/daily.test.mjs

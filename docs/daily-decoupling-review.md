@@ -219,3 +219,4 @@ bash scripts/check-daily-offline.sh --dsh
 | 03 引擎 | 各引擎声明启动和复核需要的参数，复核首次启动与回读的实际命令 | vLLM 使用 `--tensor-parallel-size`，SGLang 使用 `--tp-size`，未注册的量化参数会在预览前被拒绝 |
 | 04 隔离 | 逐组解析已声明的制品源和用例目录。未选组错误显示在 `inactiveErrors`，全量检查仍返回失败 | 删除 Mooncake 节点再启动全新进程，TC-02 可预览，`--all` 报 TC-03、TC-04 来源错误。共同上游错误仍会阻断 |
 | 09 时限 | [时间预算](../tasks/daily/runtime_limits.py)在预览、预检和运行时统一解析 | 启动就绪上限小于单步上限，整组上限须覆盖本场景所有引擎启动，Docker 在其后保留清理时间 |
+| 06 示例隔离 | Docker、安装器和 DSH 直接加载运行目录，旧探测程序保留在 tasks/legacy | 隐藏示例目录后仍可运行手动计划和 DSH 回环。兼容入口保留 |

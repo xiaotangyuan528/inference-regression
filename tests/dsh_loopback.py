@@ -117,7 +117,7 @@ if sys.argv[1] in ("write", "readback"):
     if extended:
         env.update(UCM_CASE_PLAN=str(root / "frozen/case.json"), UCM_TEST_PORT=str(port),
                    CHECK_SCRIPT=str(ROOT / "tasks/daily/inspect_case.py"))
-    result = subprocess.run(["node", "examples/existing-vllm/run-dsh.mjs"], cwd=ROOT, env=env, timeout=150)
+    result = subprocess.run(["node", "scripts/daily/run-dsh.mjs"], cwd=ROOT, env=env, timeout=150)
     run = root / run_id
     if result.returncode:
         for path in sorted(run.glob("decision-*.log")):

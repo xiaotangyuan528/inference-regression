@@ -169,3 +169,21 @@ class SuiteCopy(unittest.TestCase):
         result = subprocess.run([*cli, "--all"], cwd=checkout, capture_output=True, text=True, timeout=15)
         self.assertEqual(result.returncode, 2)
         self.assertEqual(sorted(json.loads(result.stdout)["errors"]), ["TC-03", "TC-04"])
+
+    def test_installer_and_engine_use_runtime_tree_without_examples(self):
+        checkout = self.tmp / "checkout"
+        for name in ("config", "tasks", "scripts", "testcases", "environments", "deploy"):
+            shutil.copytree(ROOT / name, checkout / name)
+        shutil.copyfile(ROOT / "daily.py", checkout / "daily.py")
+        script = "import sys; sys.path.insert(0, 'scripts/daily'); import tc02_site; " \
+                 "print(tc02_site.bootstrap_case(tc02_site.site_template())[0])"
+        for command in ([sys.executable, "-c", script],
+                        [sys.executable, "daily.py", "plan"]):
+            result = subprocess.run(command, cwd=checkout, capture_output=True, text=True, timeout=20)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("TC-02", result.stdout)
+        # Cleanup must work even after a failed install with no venv or engine pid.
+        result = subprocess.run(["bash", "tasks/daily/engine.sh", "cleanup"], cwd=checkout,
+                                env={"RUN_OUTPUT": str(self.tmp / "job")}, capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(plans.read(checkout / "config/a2-site.json"), plans.read(ROOT / "examples/nightly.json"))

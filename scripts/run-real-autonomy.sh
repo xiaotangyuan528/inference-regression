@@ -18,7 +18,7 @@ export UCM_DSH_DRIVER="$repo/scripts/real-autonomy-batch.mjs"
 export UCM_DSH_BIN="$(command -v dsh)"
 printf 'LAUNCH_DIRECTORY=%s\n' "$session"
 set +e
-node examples/existing-vllm/run-dsh.mjs 2>&1 | tee "$session/launch.log"
+node scripts/daily/run-dsh.mjs 2>&1 | tee "$session/launch.log"
 rc=${PIPESTATUS[0]}
 set -e
 printf '%s\n' "$rc" > "$session/exit-code"

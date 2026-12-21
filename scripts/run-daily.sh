@@ -74,9 +74,9 @@ if [[ $mode == dsh ]]; then
   command -v "${UCM_DSH_BIN:-dsh}" >/dev/null
   phase=workflow
   if [[ -n ${UCM_DAILY_TIMEOUT:-} ]]; then
-    timeout --foreground --kill-after=30s "$UCM_DAILY_TIMEOUT" node "$repo/examples/existing-vllm/run-dsh.mjs"
+    timeout --foreground --kill-after=30s "$UCM_DAILY_TIMEOUT" node "$repo/scripts/daily/run-dsh.mjs"
   else
-    node "$repo/examples/existing-vllm/run-dsh.mjs"
+    node "$repo/scripts/daily/run-dsh.mjs"
   fi
 else
   unset UCM_DSH_API_KEY

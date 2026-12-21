@@ -44,7 +44,8 @@ keys=['store_pipeline','asu_mode','asu_trans_provider_backend','asu_fake_backend
 print(json.dumps([{'connector':c.get('ucm_connector_name'),'settings':{k:c.get('ucm_connector_config',{}).get(k) for k in keys}} for c in cfg.get('ucm_connectors',[])]))`, config]);
 const paths = ['cli.mjs','adapters.mjs','lib/dsh.mjs','examples/existing-vllm/managed-config.json',
   'examples/existing-vllm/managed-workflow.json','examples/existing-vllm/managed-task.sh',
-  'examples/existing-vllm/probe.mjs','examples/existing-vllm/run-dsh.mjs'];
+  'examples/existing-vllm/probe.mjs','examples/existing-vllm/run-dsh.mjs',
+      'tasks/daily/managed-task.sh','tasks/legacy/probe.mjs','scripts/daily/run-dsh.mjs'];
 const report = { collectedAt: new Date().toISOString(), node: process.version, platform: process.platform,
   repo, ucm, model, modelExists: existsSync(model), checks,
   fingerprints: [...paths.map(p => fingerprint(join(repo,p))), fingerprint(config), fingerprint(join(model,'config.json'))],

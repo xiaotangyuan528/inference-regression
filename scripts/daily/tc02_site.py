@@ -24,7 +24,7 @@ TEMPLATE = Path(__file__).resolve().parents[2] / "deploy/daily/daily.env.example
 
 
 def site_template():
-    site = plans.read(plans.ROOT / "examples/nightly.json")
+    site = plans.read(plans.ROOT / "config/a2-site.json")
     if "UCM_INSTALL_MODE" in os.environ:
         site["mode"] = os.environ["UCM_INSTALL_MODE"]
     if ENV_FILE.parent != Path("/etc/ucm-daily"):
@@ -87,7 +87,7 @@ def site_inputs(path):
     first_network_settings()
     site = plans.read(path)
     if site.get("version") != 2 or "mode" not in site:
-        raise ValueError("--site 需提供 version=2 和 mode，参考 examples/nightly.json")
+        raise ValueError("--site 需提供 version=2 和 mode，参考 config/a2-site.json")
     cfg = plans.site_config(site)
     selected = nightly.matrix.enabled_cases(cfg)
     catalog = images.Catalog()
