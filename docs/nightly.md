@@ -38,7 +38,7 @@ python3 install.py --site /data/kvclient/nightly.json --notify off
 
 ## 首先在 A2 跑通 TC-02
 
-**A2 联调和蓝区日常运行共用同一条正式流水线。** 先在 A2 上用固定 Docker 镜像、MiniMax-M2.7 FP8 权重和 8 张已分配的卡执行 TC-02。其余四组保留在配置中，逐组验证通过后再启用。A2 当前关闭小鲁班，先验证用例与报告。通知网络恢复后单独核对收件，后续再接入蓝区飞书。
+**A2 联调和蓝区日常运行共用同一条正式流水线。** 先在 A2 上用固定 Docker 镜像、MiniMax-M2.7 W8A8-QuaRot 权重和 8 张已分配的卡执行 TC-02。其余四组保留在配置中，逐组验证通过后再启用。A2 当前关闭小鲁班，先验证用例与报告。通知网络恢复后单独核对收件，后续再接入蓝区飞书。
 
 | 顺序 | 执行位置 | 具体动作与证据 |
 |---|---|---|
@@ -57,11 +57,11 @@ Linux ARM64 宿主机需要 Python 3.9+、Git、Docker、systemd、Ascend 驱动
 
 ### A2 验收操作
 
-**首次部署优先使用 [install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261221.1/install.py)。** 在 A2 宿主机以 root 运行 `python3 install.py`，按提示提供本地镜像和站点信息。默认在 `/data/models` 下核对 MiniMax-M2.7，改地址见[主机检查与修改位置](tc02-download.md#主机检查与修改位置)。仅转移文件可先在下载机执行 `python3 install.py --download-only`。详见[首次部署](tc02-download.md#1-首次部署)。安装成功后可直接手动运行，开启通知后再进行异常演练和定时验收，无需再解包或运行其他安装器。
+**首次部署优先使用 [install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261221.2/install.py)。** 在 A2 宿主机以 root 运行 `python3 install.py`，按提示提供本地镜像和站点信息。默认在 `/data/models` 下核对 MiniMax-M2.7，改地址见[主机检查与修改位置](tc02-download.md#主机检查与修改位置)。仅转移文件可先在下载机执行 `python3 install.py --download-only`。详见[首次部署](tc02-download.md#1-首次部署)。安装成功后可直接手动运行，开启通知后再进行异常演练和定时验收，无需再解包或运行其他安装器。
 
-如需手动部署，从 [TC-02 下载页](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261221.1) 获取安装包和校验文件，或使用[一行下载命令](tc02-download.md)。绿区只使用 HTTPS 读取官方 develop 提交、候选标签及 Release 文件。Git 只在本地读取包内的 Git bundle。保持 `UCM_AUTO_BUILD=0` 和 `UCM_RC_PUBLISH=0`，不要在绿区配置 GitHub 写入凭据。
+如需手动部署，从 [TC-02 下载页](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261221.2) 获取安装包和校验文件，或使用[一行下载命令](tc02-download.md)。绿区只使用 HTTPS 读取官方 develop 提交、候选标签及 Release 文件。Git 只在本地读取包内的 Git bundle。保持 `UCM_AUTO_BUILD=0` 和 `UCM_RC_PUBLISH=0`，不要在绿区配置 GitHub 写入凭据。
 
-在 A2 宿主机上准备一份经过核对的推理基础镜像、MiniMax-M2.7 FP8 权重、8 张已分配的空闲 910B3。只有 dsh 模式需要可用的模型网关。只在首次部署时配置这些信息。长期运行时宿主机需能校验 GitHub HTTPS 证书。A2 临时取包与服务代理设置见[已有站点的通知、代理和证书](tc02-download.md#已有站点的通知代理和证书)。
+在 A2 宿主机上准备一份经过核对的推理基础镜像、MiniMax-M2.7 W8A8-QuaRot 权重、8 张已分配的空闲 910B3。只有 dsh 模式需要可用的模型网关。只在首次部署时配置这些信息。长期运行时宿主机需能校验 GitHub HTTPS 证书。A2 临时取包与服务代理设置见[已有站点的通知、代理和证书](tc02-download.md#已有站点的通知代理和证书)。
 
 **手动安装备选方式**。使用离线移交包时，先在独立目录核对外层文件摘要，再执行下面的命令。输入已验证的基础镜像、权重目录和本机凭据。只在 A2 终端输入凭据。接收人填自己的工号。
 
@@ -115,7 +115,7 @@ systemd 252 起提供 [TRIGGER_UNIT 等触发信息](https://man7.org/linux/man-
 
 | 镜像别名 | 使用场景 | 依赖与待验证项 |
 |---|---|---|
-| minimax | TC-02 | vLLM-Ascend、torch_npu、UCM Connector，MiniMax-M2.7 FP8，TP8 与专家并行。固定成品镜像仍需上机验证 |
+| minimax | TC-02 | vLLM-Ascend、torch_npu、UCM Connector，MiniMax-M2.7 W8A8-QuaRot，TP8 与专家并行。固定成品镜像仍需上机验证 |
 | vllm | TC-01、TC-03 | vLLM、vllm-ascend、torch_npu。TC-03 另需 Mooncake Store |
 | sglang | TC-04、TC-05 | SGLang、torch_npu。TC-04 需 Mooncake Store。TC-05 需要支持动态 External Linker 和 GLM-5.3，rc5 中的补丁映射覆盖 0.5.20 至 0.5.22，须核对实际版本 |
 
@@ -139,7 +139,7 @@ docker image inspect "$OUTPUT_IMAGE" --format '{{.Id}} {{.Architecture}} {{json 
 ```bash
 cd /opt/inference-regression
 export ENGINE_IMAGE='sha256:<已核实的基础镜像完整ID，替换尖括号内容>'
-export OUTPUT_IMAGE='kvclient-daily-minimax:fp8-v1'
+export OUTPUT_IMAGE='kvclient-daily-minimax:w8a8-tp8'
 bash scripts/build-daily-image.sh
 ```
 
@@ -168,22 +168,22 @@ python3 scripts/daily/images.py /etc/ucm-daily/nightly.json
 
 ## 2. 首次安装
 
-首次部署可用成品镜像 ID 和实际模型目录初始化 TC-02。脚本检查镜像、模型类型、FP8 配置和权重分片，安装本项目的 systemd 单元。此步骤不会启动定时器。
+首次部署可用成品镜像 ID 和实际模型目录初始化 TC-02。脚本检查镜像、模型类型、W8A8 量化描述和权重分片，安装本项目的 systemd 单元。此步骤不会启动定时器。
 
 ```bash
 cd /opt/inference-regression
 export UCM_DAILY_IMAGE="$(docker image inspect "$OUTPUT_IMAGE" --format '{{.Id}}')"
-export UCM_MODEL=/data/models/MiniMax-M2.7
+export UCM_MODEL=/data/models/MiniMax-M2.7-w8a8-QuaRot
 bash deploy/daily/setup.sh
 ```
 
-将示例模型目录换成主机上已有的完整 FP8 权重目录。上面的命令接续构建时使用的 `OUTPUT_IMAGE`，需与脚本输出的 `DAILY_IMAGE` 核对。若 `nightly.json` 已存在，带参数的安装会停止，避免覆盖部署。仅更新单元文件时，先取消 `UCM_DAILY_IMAGE` 和 `UCM_MODEL` 环境变量，再执行 `bash deploy/daily/setup.sh`。无参数首次安装仅生成模板。
+将示例模型目录换成主机上已有的完整 W8A8-QuaRot 主模型目录。上面的命令接续构建时使用的 `OUTPUT_IMAGE`，需与脚本输出的 `DAILY_IMAGE` 核对。若 `nightly.json` 已存在，带参数的安装会停止，避免覆盖部署。仅更新单元文件时，先取消 `UCM_DAILY_IMAGE` 和 `UCM_MODEL` 环境变量，再执行 `bash deploy/daily/setup.sh`。无参数首次安装仅生成模板。
 
 按实际需要配置 `/etc/ucm-daily` 中的文件。
 
 | 文件 | 需要填写 |
 |---|---|
-| nightly.json | 新版只指定 `version: 2` 和站点差异，如 `images.minimax` 的完整成品镜像 ID、`models.MiniMax-M2.7` 的实际绝对路径、`resources.devices` 的物理卡列表。TC-02 默认使用八卡 FP8。其他量化版本要独立验证。 |
+| nightly.json | 新版只指定 `version: 2` 和站点差异，如 `images.minimax` 的完整成品镜像 ID、`models.MiniMax-M2.7` 的实际绝对路径、`resources.devices` 的物理卡列表。TC-02 固定使用 8 卡 TP8 和 MiniMax-M2.7 W8A8-QuaRot 主模型。 |
 | daily.env | 仅 dsh 模式需填写 UCM_DSH_API_KEY、UCM_DSH_MODEL 和支持 Anthropic 流式协议的 /v1/messages 地址 UCM_DSH_UPSTREAM。新部署默认 `UCM_NOTIFY_WHEN=off`，启用后填写小鲁班接收人和 Token。收件验收使用 `always`。按需填写可信 CA、代理。凭据文件权限 600，使用 systemd EnvironmentFile 语法 |
 | mooncake.json | 只启用 TC-02 时无需配置。启用 Mooncake 用例时按引擎和传输网络核对实际地址、协议及正数本地缓冲区。模板用于本机 Master。框架强制将 global_segment_size 设为 0，以便验证 FAKE 回读 |
 
@@ -251,7 +251,7 @@ systemctl list-timers kvclient-daily.timer
 
 ### TC-02 启动与异常处理
 
-- 默认执行脚本编排，按 [A2 参数](../environments/profiles/a2/profile.minimax-fp8-tp8.yaml) 在首次启动和重启使用同一显存比例 0.85。每卡至少 58,000 MB 空闲，正式运行还要求独占。站点可在 `nightly.json` 的 `resources.gpu_memory_utilization` 显式覆盖。比例为引擎预算，预检通过后仍须检查实际 KV 空间。
+- 默认执行脚本编排，按 [A2 参数](../environments/profiles/a2/profile.minimax-w8a8-tp8.yaml) 在首次启动和重启使用同一显存比例 0.85。每卡至少 58,000 MB 空闲，正式运行还要求独占。站点可在 `nightly.json` 的 `resources.gpu_memory_utilization` 显式覆盖。比例为引擎预算，预检通过后仍须检查实际 KV 空间。
 - `bash deploy/daily/tc02.sh manual` 跟随正式服务日志。服务加载大模型时每分钟输出进度，能识别分片时显示已加载数量。仅出现负值或长时间没有新日志不会提前判失败。明确的缓存分配失败、OOM、量化不匹配、端口占用或工作进程异常会结束等待。
 - 在 `summary.json` 查看 `repositories.wheel.downloadSeconds`、`cases.TC-02.stepDurationsSeconds` 及失败时的 `failure`。首次启动和重启分别定位 `output/write-engine.log` 与 `output/readback-engine.log`。发现残留先核对本轮容器与设备，保留原报告。旧版控制器锁可留在原处。
 

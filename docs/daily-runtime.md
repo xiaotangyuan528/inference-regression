@@ -36,7 +36,7 @@ Docker 宿主机拥有最终归档和通知；容器只回传退出码、工作�
 
 ## TC-02 单机 A2 逐层用例
 
-首次部署由[套件清单](../testcases/kvclient/suite.yaml)仅启用 TC-02。[站点配置](../examples/nightly.json)绑定成品镜像 ID、MiniMax-M2.7 FP8 权重目录与 8 张物理卡。[用例配置](../testcases/kvclient/TC-02/case.yaml)的 `variant: fp8` 让引擎读取权重内的量化信息。容器按逻辑卡号校验 TP8，从本批只读计划生成 `workflow.json`。A2 验收与蓝区运行均从 `kvclient-daily.service` 进入。指定候选的独立调试不计入定时验收。
+首次部署由[套件清单](../testcases/kvclient/suite.yaml)仅启用 TC-02。[站点配置](../examples/nightly.json)绑定成品镜像 ID、MiniMax-M2.7 W8A8-QuaRot 权重目录与 8 张物理卡。[用例配置](../testcases/kvclient/TC-02/case.yaml)的 `variant: w8a8` 对应昇腾 W8A8 主模型，两次引擎启动都指定 `--quantization ascend`。容器按逻辑卡号校验 TP8，从本批只读计划生成 `workflow.json`。A2 验收与蓝区运行均从 `kvclient-daily.service` 进入。指定候选的独立调试不计入定时验收。
 
 归档包含 `case.json`、物理卡号、镜像 ID、Wheel 校验值、两次请求与回答、指标快照及引擎日志。通过要求两次回答分别符合参考答案，逐层写入产生新的 FAKE 文件，重启后外部命中且逐层加载完成。UCM 的阶段指标结合原生 ASU 的 FAKE 路径日志确认缓存来源，需要的指标或日志缺失时记录为未完成。
 
@@ -54,7 +54,7 @@ A2 Docker 上的候选 Wheel 联调使用实际模型目录和镜像。对需要
 
 临时 TLS 例外仅适用于脚本模式的候选 Wheel 联调。设置 UCM_DAILY_INSECURE_DOWNLOADS=1，同时提供由可信渠道取得的 UCM_DAILY_WHEEL_MANIFEST_SHA256。框架会先验证清单，再验证 Wheel。ARM64 Node 和 wrapt 使用各自固定的 SHA-256。默认路径及 DSH 继续使用正常的 TLS 校验。
 
-TC-02 可在现有 Docker 入口设置 UCM_DAILY_MODEL_VARIANT=fp8。启动前检查 checkpoint 的 quant_method 为 fp8，随后由 vLLM 按 checkpoint 配置加载，报告记录该变体。2026-12-14，镜像 660ce23a8357 在 A2 使用 8 卡完成 MiniMax-M2.7 FP8 基础推理，返回 HTTP 200 和回答。候选包的逐层写入和重启回读仍需运行确认。
+当前 TC-02 默认目录为 `/data/models/MiniMax-M2.7-w8a8-QuaRot`，固定 TP8 和专家并行。旧版清单中显式指定的 FP8 仅用于历史复现。2026-12-14，镜像 660ce23a8357 在 A2 使用 8 卡完成 MiniMax-M2.7 FP8 基础推理，返回 HTTP 200 和回答。候选包的逐层写入和重启回读仍需运行确认。
 
 其余首批用例的 Docker 联调步骤、Mooncake 插件准备及通过判据见 [每日核心看护自动化用例](daily-additional-cases.md)。
 

@@ -135,7 +135,7 @@ def compile_case(root, suite, name, defaults=None, *, environment=None):
         defaults = read(beneath(root, suite, "suite.yaml")).get("defaults", {})
     keys(defaults, PARAMS, "suite defaults")
     keys(spec, PARAMS | {"id", "engine", "connector", "image", "model", "model_type",
-                         "layerwise", "transfer_mode", "supported_variants", "acceptance",
+                         "layerwise", "transfer_mode", "supported_variants", "acceptance", "checkpoint",
                          "runtime", "verifier", "minimum_deltas", "resource_profiles"}, name)
     if spec.get("id") != name:
         raise ValueError("Case ID must match its directory")
@@ -166,8 +166,16 @@ def compile_case(root, suite, name, defaults=None, *, environment=None):
         if case.get(key) is not None and not NAME.fullmatch(case[key]):
             raise ValueError(f"Invalid {key}")
     variants = names(case.get("supported_variants", ["default"]))
-    if case.get("variant", "default") not in variants or set(variants) - {"default", "fp8"}:
+    if case.get("variant", "default") not in variants or set(variants) - {"default", "fp8", "w8a8"}:
         raise ValueError("Unsupported checkpoint variant")
+    if "checkpoint" in case:
+        checkpoint = case["checkpoint"]
+        keys(checkpoint, {"directory", "num_hidden_layers"}, "checkpoint")
+        if (not isinstance(checkpoint.get("directory"), str) or not NAME.fullmatch(checkpoint["directory"])
+                or type(checkpoint.get("num_hidden_layers")) is not int or checkpoint["num_hidden_layers"] <= 0):
+            raise ValueError("Invalid checkpoint directory or layer count")
+    if case.get("variant") == "w8a8" and ("checkpoint" not in case or case["quantization"] != "ascend"):
+        raise ValueError("W8A8 requires a checkpoint and quantization: ascend")
     validate_connector(case)
     keys(case.get("runtime", {}), TIMINGS, "case runtime")
     if any(type(v) is not int or v <= 0 for v in case.get("runtime", {}).values()):
@@ -303,7 +311,8 @@ def site_config(overrides):
             local = npu_policy.settings(profile["engine"], tuning, resources, cfg.get("resources", {}))
             profile = npu_policy.bind(profile, {**resources, **local})
             model = profile["model"]
-            model_path = models.get(model, str(model_root / model))
+            directory = profile.get("checkpoint", {}).get("directory", model)
+            model_path = models.get(model, str(model_root / directory))
             if not isinstance(model_path, str) or not PurePosixPath(model_path).is_absolute():
                 raise ValueError(f'请在 models["{model}"] 填写模型完整目录的绝对路径')
             row = dict(image=profile["image"], model=model_path, **local,

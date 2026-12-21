@@ -23,6 +23,8 @@ import retention
 import audit
 import tc02_acceptance as acceptance
 import tc02_site
+import w8a8_fixture
+from case_config import engine_args
 from evidence import service_context
 import download
 import delivery
@@ -242,14 +244,13 @@ class Nightly(unittest.TestCase):
         (self.root / "two").write_bytes(b"bb")
         self.assertEqual(preflight.check_weights(self.root), 3)
 
-    def test_fresh_deployment_requires_fixed_tools_and_fp8_and_preserves_existing_config(self):
+    def test_fresh_deployment_requires_fixed_tools_and_w8a8_and_preserves_existing_config(self):
         path = self.folder / "nightly.json"
         image = "sha256:" + "8"*64
-        cfg = {"model_type": "minimax_m2", "quantization_config": {"quant_method": "fp8"}}
-        nightly.save(self.root / "config.json", cfg)
+        w8a8_fixture.metadata(self.root)
         with self.assertRaisesRegex(ValueError, "weights"):
             tc02_site.init_tc02(path, image, str(self.root))
-        (self.root / "weights.safetensors").write_bytes(b"fixture")
+        (self.root / "weights.safetensors").write_bytes(w8a8_fixture.shard())
         with self.assertRaisesRegex(ValueError, "complete local"):
             tc02_site.init_tc02(path, "untrusted:latest", str(self.root))
         self.assertFalse(path.exists())
@@ -343,13 +344,17 @@ class Nightly(unittest.TestCase):
         model = dict(model_type=case["model_type"])
         if env["UCM_DAILY_MODEL_VARIANT"] == "fp8":
             model.update(quantization_config=dict(quant_method="fp8"))
-        nightly.save(Path(env["UCM_MODEL"]) / "config.json", model)
+        if env["UCM_DAILY_MODEL_VARIANT"] == "w8a8":
+            w8a8_fixture.metadata(Path(env["UCM_MODEL"]))
+        else:
+            nightly.save(Path(env["UCM_MODEL"]) / "config.json", model)
         profile = nightly.resolve_case(name, env["UCM_MODEL"], env["UCM_TEST_NPU"],
                                        variant=env["UCM_DAILY_MODEL_VARIANT"], profile=case)
         profile["model_path"] = "/models/daily"
         nightly.save(session / "case.json", profile)
         for engine in ("write-engine", "readback-engine"):
-            nightly.save(output / (engine + "-argv.json"), nightly.npu_policy.arguments(profile))
+            nightly.save(output / (engine + "-argv.json"), engine_args(profile) if profile["model_variant"] == "w8a8"
+                         else nightly.npu_policy.arguments(profile))
         nightly.save(session / "daily-result.json", dict(runId=run, mode=mode, exitCode=0,
                                                          status="passed", phase="passed"))
         return Mock(returncode=0)

@@ -316,10 +316,10 @@ class CaseSuites(unittest.TestCase):
                 promotion.verify_wheel_case(self.work, "TC-02", {}, {})
             output = self.work / "output"
             output.mkdir(exist_ok=True)
-            (output / "write-engine-argv.json").write_text(json.dumps(["--gpu-memory-utilization", "0.85"]))
-            case_evidence.verify_memory(self.work, plan)
+            (output / "write-engine-argv.json").write_text(json.dumps(case_config.engine_args(plan)))
+            case_evidence.verify_engine_args(self.work, plan)
             with self.assertRaises(OSError):
-                case_evidence.verify_memory(self.work, self.load()["cases"]["TC-02"]["profile"])
+                case_evidence.verify_engine_args(self.work, self.load()["cases"]["TC-02"]["profile"])
 
     def test_unsafe_scenarios_never_reach_the_controller(self):
         for spec in ({"start": ["write"], "write": ["start"]},

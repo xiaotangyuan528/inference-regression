@@ -23,7 +23,7 @@ import time
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
-TAG = "tc02-a2-20261221.1"
+TAG = "tc02-a2-20261221.2"
 # The release builder pins the standalone copy after it has the final Git bundle and tar digest.
 COMMIT = "394c6457458236bd5652c2976ac1de97b468cd2e"
 ARCHIVE = "tc02-a2.tar"
@@ -218,7 +218,7 @@ def prepare(command, **inputs):
     if "UCM_INSTALL_SITE" in inputs:
         log("按首次部署的站点清单核对所有已启用用例。")
     elif not (SITE / "nightly.json").exists():
-        log("默认在 /data/models 下检查 MiniMax-M2.7 FP8。其他目录可通过 --model 指定。")
+        log("默认检查 /data/models/MiniMax-M2.7-w8a8-QuaRot，固定 8 卡 TP8。其他目录可通过 --model 指定。")
     env = os.environ.copy()
     for key in ("BASH_ENV", "ENV", "PYTHONPATH", "PYTHONHOME", "GITHUB_TOKEN", "GH_TOKEN",
                 "UCM_BUILD_TOKEN_FILE", "UCM_DSH_API_KEY", "UCM_XIAOLUBAN_TOKEN", "UCM_INSTALL_WORK_ROOT",
@@ -276,7 +276,7 @@ def main(argv=None):
     parser.add_argument("--notify", choices=("off", "failure", "always"), help="首次安装的通知策略，默认取部署模板")
     parser.add_argument("--work-root", help="首次部署的工作目录，默认 /data/zsx，报告写入其下的 reports/ucm-daily")
     parser.add_argument("--site", type=Path, help="首次部署使用 v2 nightly.json，按套件检查全部模型和固定镜像")
-    parser.add_argument("--model", help="首次部署时指定 MiniMax-M2.7 FP8 完整目录，默认在 /data/models 下查找")
+    parser.add_argument("--model", help="首次部署时指定 MiniMax-M2.7 W8A8-QuaRot 完整目录，默认在 /data/models 下查找")
     parser.add_argument("--image", help="首次部署时指定本机 vLLM-Ascend 基础镜像名称或 ID")
     parser.add_argument("--archive", type=Path, help="指定本地 tc02-a2.tar，默认查找当前目录和脚本目录")
     parser.add_argument("--ca-bundle", type=Path, help="下载用的可信 CA，默认读取 UCM_CA_BUNDLE")
@@ -332,7 +332,7 @@ def run(args):
         if args.work_root is not None and ("'" in args.work_root or not Path(args.work_root).is_absolute()):
             raise ValueError("--work-root 需填写不含单引号的绝对路径")
         if args.model is not None and not Path(args.model).is_absolute():
-            raise ValueError("--model 需填写容器外模型完整目录，如 /data/models/MiniMax-M2.7")
+            raise ValueError("--model 需填写容器外模型完整目录，如 /data/models/MiniMax-M2.7-w8a8-QuaRot")
         if args.image is not None and (not args.image.strip() or os.getenv("UCM_DAILY_IMAGE")):
             raise ValueError("--image 需要有效的基础镜像，不能与成品镜像 UCM_DAILY_IMAGE 同时设置")
         parser_zip = ROOT / ".daily-deps/pyyaml.zip"

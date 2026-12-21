@@ -23,7 +23,7 @@ import matrix
 import promotion
 import releases
 from evidence import decision_failure, document, service_context, verify_decisions
-from case_evidence import verify_run, verify_memory
+from case_evidence import verify_run, verify_engine_args
 import preflight
 import public_downloads
 import host_paths
@@ -69,6 +69,8 @@ def expand_case(cfg, name, *, diagnose=False):
     row = {**cfg["defaults"], **spec, "mode": plans.execution_mode(cfg)}
     if cfg.get("version") != 2:
         row["profile"] = npu_policy.bind(plans.definition(name), row)
+        row.setdefault("variant", row["profile"].get("variant", "default"))
+        row["profile"]["variant"] = row["variant"]
     alias = row["image_alias"] = row["image"]
     row["legacy"] = cfg.get("version") != 2
     try:
@@ -144,7 +146,7 @@ def verify_runtime(session, name, row):
     expected["model_path"] = "/models/daily"
     if document(session / "case.json") != expected:
         raise ValueError("Running model profile differs from the selected case")
-    verify_memory(session / (session / "run-id").read_text().strip(), expected)
+    verify_engine_args(session / (session / "run-id").read_text().strip(), expected)
     return framework
 
 
@@ -566,7 +568,8 @@ def describe_check(folder, env):
                   if env.get("UCM_AUTO_BUILD") == "1" else "当前未启用自动出包。"))
         if entry.get("resources"):
             data = entry["resources"]
-            print(f"IMAGE={data['image']} MODEL={data['model']} TP={data['tpSize']}")
+            print(f"IMAGE={data['image']} MODEL={data['model']} TP={data['tpSize']} "
+                  f"VARIANT={data.get('modelVariant', 'default')}")
             if data.get("modelPath"):
                 print(f"模型路径 {data['modelPath']}，权重 {data['weightBytes'] / 2**30:.2f} GiB")
     if report.get("trial") and report.get("scheduledCases"):

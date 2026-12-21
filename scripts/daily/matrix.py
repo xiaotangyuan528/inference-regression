@@ -64,9 +64,10 @@ def submit(config, environ, runner=None, *, mode="dsh"):
     for name, row in config.items():
         if not all(isinstance(row.get(k), str) and row[k] for k in ("image", "model", "devices")):
             raise ValueError(f"{name} requires image, model and devices strings")
+        profile = row.get("profile") or plans.definition(name)
         env = dict(environ, UCM_DAILY_CASE=name, UCM_DAILY_IMAGE=row["image"],
                    UCM_MODEL=row["model"], UCM_TEST_NPU=row["devices"],
-                   UCM_DAILY_MODEL_VARIANT=row.get("variant", "default"))
+                   UCM_DAILY_MODEL_VARIANT=row.get("variant", profile.get("variant", "default")))
         env.pop("UCM_MOONCAKE_CONFIG", None)
         env.pop("UCM_RELEASE_LOCK", None)
         if row.get("launch_env"):

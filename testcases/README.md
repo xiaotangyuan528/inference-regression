@@ -27,7 +27,7 @@
 
 ## 按环境指定用例资源
 
-在 `case.yaml` 中声明 `resource_profiles: {a2: profile.minimax-fp8-tp8.yaml}`。`profile.` 开头的文件从环境层加载，可复用 [A2 调优配置](../environments/profiles/a2/profile.minimax-fp8-tp8.yaml)。兼容同目录内的旧版专用配置。vLLM 使用 `gpu_memory_utilization`，SGLang 使用 `mem_fraction_static`。站点显式覆盖的比例优先。用例只能提高空闲显存下限，设备编号和独占策略由站点控制。`launch_env` 仅允许[配置白名单](../tasks/daily/npu_policy.py)中的昇腾初始化、通信和内存分配参数。首次启动与重启必须使用相同预算。
+在 `case.yaml` 中声明 `resource_profiles: {a2: profile.minimax-w8a8-tp8.yaml}`。`profile.` 开头的文件从环境层加载，可复用 [A2 调优配置](../environments/profiles/a2/profile.minimax-w8a8-tp8.yaml)。兼容同目录内的旧版专用配置。vLLM 使用 `gpu_memory_utilization`，SGLang 使用 `mem_fraction_static`。站点显式覆盖的比例优先。用例只能提高空闲显存下限，设备编号和独占策略由站点控制。`launch_env` 仅允许[配置白名单](../tasks/daily/npu_policy.py)中的昇腾初始化、通信和内存分配参数。首次启动与重启必须使用相同预算。
 
 ## 先看计划，再跑服务
 

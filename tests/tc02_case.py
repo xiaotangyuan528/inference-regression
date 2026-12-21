@@ -11,6 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tasks/daily"))
 import case_config
 import case_probe
+import w8a8_fixture
 
 
 class TC02(unittest.TestCase):
@@ -18,7 +19,7 @@ class TC02(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
-        (self.root / "config.json").write_text('{"model_type":"minimax_m2"}', encoding="utf-8")
+        w8a8_fixture.metadata(self.root)
         self.cards = "0,1,2,3,4,5,6,7"
         self.profile = case_config.resolve("TC-02", self.root.as_posix(), self.cards)
 
@@ -38,7 +39,7 @@ class TC02(unittest.TestCase):
         (self.root / "config.json").write_text(json.dumps({
             "model_type": "minimax_m2", "quantization_config": {"quant_method": "fp8"},
         }), encoding="utf-8")
-        with self.assertRaisesRegex(ValueError, "UCM_DAILY_MODEL_VARIANT"):
+        with self.assertRaisesRegex(ValueError, "W8A8"):
             case_config.resolve("TC-02", str(self.root), self.cards)
         profile = case_config.resolve("TC-02", str(self.root), self.cards, variant="fp8")
         self.assertEqual(profile["checkpoint_quantization"], "fp8")

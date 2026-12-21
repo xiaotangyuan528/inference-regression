@@ -10,6 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tasks/daily"))
 from case_config import resolve
+from a2_weights import checked_size
 import npu_policy
 from images import Catalog
 from host_paths import ENV_FILE, SITE, Problems, check_space, master_endpoint, mount_dir
@@ -24,9 +25,11 @@ def readable_file(path, root):
         return bool(stream.read(1))
 
 
-def check_weights(folder):
+def check_weights(folder, *, check_headers=False):
     root = Path(folder).resolve()
     indexes = list(root.glob("*.safetensors.index.json")) or list(root.glob("pytorch_model*.bin.index.json"))
+    if check_headers and len(indexes) > 1:
+        raise ValueError("模型目录中存在多套权重索引，请使用独立的 W8A8 目录")
     files = set()
     for index in indexes:
         try:
@@ -54,13 +57,15 @@ def check_weights(folder):
     for path in sorted(files):
         try:
             if readable_file(path, root):
-                size += path.stat().st_size
+                if check_headers and path.suffix != ".safetensors":
+                    raise ValueError("W8A8 需要 safetensors 权重")
+                size += checked_size(path) if check_headers else path.stat().st_size
                 continue
         except (OSError, ValueError, RuntimeError):
             pass
         invalid.append(str(path.relative_to(root)))
     if invalid:
-        raise ValueError(f"有 {len(invalid)} 个权重分片缺失、为空、不可读或在挂载目录外，"
+        raise ValueError(f"有 {len(invalid)} 个权重分片缺失、损坏、不可读或在挂载目录外，"
                          + "、".join(invalid[:6]) + ("…" if len(invalid) > 6 else ""))
     return size
 
@@ -75,13 +80,13 @@ def check_model(row, name, hint):
     try:
         if not readable_file(root / "config.json", root):
             raise ValueError("缺少可读且非空的 config.json")
-        case = resolve(name, str(path), row["devices"], variant=row.get("variant", "default"),
+        case = resolve(name, str(path), row["devices"], variant=row.get("variant"),
                        profile=row.get("profile"))
     except (OSError, ValueError, TypeError, RuntimeError) as exc:
         reason = str(exc) if isinstance(exc, ValueError) else "无法读取配置"
-        issues.append(f"{path}/config.json 校验失败（{reason}）。{hint}")
+        issues.append(f"{path}/config.json 或量化描述校验失败（{reason}）。{hint}")
     try:
-        size = check_weights(root)
+        size = check_weights(root, check_headers=row.get("variant") == "w8a8")
     except (OSError, ValueError, RuntimeError) as exc:
         issues.append(f"{path} 权重检查失败（{exc}）。{hint}")
     try:

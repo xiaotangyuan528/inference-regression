@@ -6,6 +6,8 @@ import os
 from pathlib import Path
 import platform
 import re
+import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -16,7 +18,8 @@ SITE = Path("/etc/ucm-daily")
 BASES = {"bed332b77644f45ef4c22ad8f13b4181e0cdba06",  # .5
          "2c080d326fd1281f77affcc3f320ea13f463f2f5",  # .6
          "68e8d2bba8a3d98b3b9eceaf863f954c17811069",  # .7
-         "8367a68f33de04725dd403ebd71d1fc750fea6ee"}  # .8
+         "8367a68f33de04725dd403ebd71d1fc750fea6ee",  # .8
+         "394c6457458236bd5652c2976ac1de97b468cd2e"}  # 20261221.1
 PARSER = "a39839e08cdc76f859303c6eed20e83b44c83cf5b81e7b6cef71d91abf31a416"
 
 
@@ -37,39 +40,81 @@ def read_kit(path):
     return pins, data
 
 
-def upgrade(root, target, data):
+def validate_binding(root, target, bundle, config, model):
+    """Read only the verified incoming revision. Do not change the installed checkout on bad weights."""
+    checkout = bundle.parent / "preview"
+    git(root, "clone", "--quiet", "--no-checkout", str(bundle), str(checkout))
+    git(checkout, "checkout", "--detach", "--quiet", target)
+    (checkout / ".daily-deps").mkdir()
+    shutil.copyfile(root / ".daily-deps/pyyaml.zip", checkout / ".daily-deps/pyyaml.zip")
+    proposed = bundle.parent / "nightly.json"
+    command = [sys.executable, "-B", str(checkout / "scripts/daily/tc02_site.py"),
+               "check-upgrade", str(config), str(proposed)]
+    if model:
+        command.append(model)
+    if subprocess.run(command, cwd=checkout, timeout=300).returncode:
+        raise ValueError("新权重检查未通过，原代码和站点配置保持不变")
+    return proposed.read_bytes() if model else None
+
+
+def upgrade(root, target, data, *, site=None, model=None):
     if root.is_symlink() or (root / ".git").is_symlink() or not (root / ".git").is_dir():
         raise ValueError("缺少已有的普通 Git 站点目录，请使用首次安装包")
     current = git(root, "rev-parse", "HEAD")
     if current not in BASES | {target} or git(root, "status", "--porcelain"):
         raise ValueError("当前版本不匹配或存在本地修改，已保留工作区")
-    if current == target:
+    if current == target and site is None:
         return
     with tempfile.TemporaryDirectory() as tmp:
         bundle = Path(tmp) / "framework.bundle"
         bundle.write_bytes(data)
         if f"{target} HEAD" not in git(root, "bundle", "list-heads", str(bundle)).splitlines():
             raise ValueError("代码包与目标提交不一致")
+        if site is not None:
+            config = site / "nightly.json"
+            original = config.read_bytes()
+            replacement = validate_binding(root, target, bundle, config, model)
         git(root, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", str(bundle), "HEAD")
         git(root, "merge-base", "--is-ancestor", current, target)
         if (git(root, "rev-parse", "FETCH_HEAD") != target or git(root, "rev-parse", "HEAD") != current
                 or git(root, "status", "--porcelain")):
             raise ValueError("更新期间站点状态变动，未切换")
-        git(root, "merge", "--ff-only", "--quiet", target)
+        if site is None:
+            git(root, "merge", "--ff-only", "--quiet", target)
+        else:
+            with tempfile.TemporaryDirectory(dir=site) as stage:
+                changed = replacement is not None and replacement != original
+                if changed:
+                    candidate = Path(stage) / "nightly.json"
+                    candidate.write_bytes(replacement)
+                    attrs = config.stat()
+                    if (attrs.st_uid, attrs.st_gid) != (os.geteuid(), os.getegid()):
+                        os.chown(candidate, attrs.st_uid, attrs.st_gid)
+                    candidate.chmod(stat.S_IMODE(attrs.st_mode))
+                if config.is_symlink() or config.read_bytes() != original:
+                    raise ValueError("升级期间 nightly.json 已变动，未覆盖")
+                if current != target:
+                    git(root, "merge", "--ff-only", "--quiet", target)
+                if changed:
+                    candidate.replace(config)
+                    print(f"已更新 {config} 中的模型路径，其他站点字段保持不变。", flush=True)
     if git(root, "rev-parse", "HEAD") != target:
         raise ValueError("更新后的提交号不匹配")
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="A2 .5/.6/.7 代码更新，默认只更新，不触发推理。", allow_abbrev=False)
+    parser = argparse.ArgumentParser(description="A2 代码更新。切换前核对本机权重，默认不触发推理。", allow_abbrev=False)
     parser.add_argument("--verify-only", action="store_true", help="校验升级文件，不修改站点")
     parser.add_argument("--run", action="store_true", help="更新后手动启动同一正式服务，批次内完成预检")
     parser.add_argument("--notify", choices=("off",), help="仅显式指定 off 时关闭站点通知")
     parser.add_argument("--import-https-proxy", action="store_true")
     parser.add_argument("--insecure-downloads", action="store_true", help="仅限公开下载，固定清单摘要")
+    parser.add_argument("--model", help="核对并切换已启用用例的宿主机权重目录，保留原镜像与其他站点字段")
     parser.add_argument("--install-root", type=Path, help="首次安装时使用的框架绝对路径")
     args = parser.parse_args(argv)
-    if args.verify_only and (args.run or args.notify or args.import_https_proxy or args.insecure_downloads):
+    if args.model is not None and not Path(args.model).is_absolute():
+        raise ValueError("--model 需要宿主机上的绝对目录")
+    if args.verify_only and (args.run or args.notify or args.model or args.import_https_proxy or args.insecure_downloads):
         raise ValueError("--verify-only 仅校验更新包，请单独使用")
     pins, data = read_kit(Path(sys.argv[0]))
     print("更新目标", pins["target"], flush=True)
@@ -114,8 +159,8 @@ def main(argv=None):
         options += ["--insecure-downloads", "--wheel-manifest-sha256", pins["wheel"]]
         if pins.get("mooncake"):
             options += ["--mooncake-manifest-sha256", pins["mooncake"]]
-    upgrade(root, pins["target"], data)
-    print("代码已核对，沿用现有模型、固定镜像及服务单元。", flush=True)
+    upgrade(root, pins["target"], data, site=site, model=args.model)
+    print("代码和站点已核对，沿用固定镜像及服务单元。", flush=True)
     cli = ["bash", str(root / "deploy/daily/tc02.sh")]
     if options:
         subprocess.run([*cli, "settings", *options], check=True)

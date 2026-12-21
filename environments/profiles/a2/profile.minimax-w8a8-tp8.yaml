@@ -1,4 +1,4 @@
-# 910B3 FP8 TP8。首次启动和重启使用同一预算。是否独占由站点决定。
+# 910B3 W8A8 QuaRot TP8。首次启动和重启使用同一预算。是否独占由站点决定。
 gpu_memory_utilization: 0.85
 min_free_hbm_mb: 58000
 launch_env:

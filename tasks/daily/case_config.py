@@ -6,11 +6,12 @@ import sys
 from pathlib import Path
 
 import plans
+import ascend_checkpoint
 from engine_adapters import engine_args
 import npu_policy
 
 
-def resolve(case_id, model, devices, visible_count=None, variant="default", profile=None):
+def resolve(case_id, model, devices, visible_count=None, variant=None, profile=None):
     case = dict(profile) if profile is not None else plans.definition(case_id)
     if case["id"] != case_id:
         raise ValueError("Case ID does not match the profile")
@@ -32,7 +33,14 @@ def resolve(case_id, model, devices, visible_count=None, variant="default", prof
     if not isinstance(quantization, dict):
         raise ValueError("Invalid checkpoint quantization_config")
     checkpoint_quantization = quantization.get("quant_method")
-    if variant == "fp8":
+    if variant is None:
+        variant = case.get("variant", "default")
+    if variant not in case.get("supported_variants", ["default"]):
+        raise ValueError(f"{case_id} does not accept checkpoint variant {variant}")
+    if variant == "w8a8":
+        case["quantization_description_sha256"] = ascend_checkpoint.w8a8(
+            model, case, model_config, checkpoint_quantization)
+    elif variant == "fp8":
         if "fp8" not in case.get("supported_variants", []) or checkpoint_quantization != "fp8":
             raise ValueError("The FP8 variant requires an FP8-capable profile and a checkpoint configured for FP8")
         # Match the validated baseline and let vLLM read the quantization from config.json.
@@ -51,7 +59,7 @@ def main(argv):
         print("\n".join(engine_args(json.loads(Path(argv[1]).read_text(encoding="utf-8")))))
         return
     case_id, model, devices, output = argv
-    variant = os.environ.get("UCM_DAILY_MODEL_VARIANT", "default")
+    variant = os.environ.get("UCM_DAILY_MODEL_VARIANT")
     plan = os.environ.get("UCM_CASE_PLAN")
     profile = plans.read(Path(plan)) if plan else plans.definition(case_id)
     if not plan and os.environ.get("UCM_DAILY_NPU_POLICY"):

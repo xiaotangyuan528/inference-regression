@@ -275,6 +275,36 @@ def settings(target, *args):
     print(f"已更新 {target} 的 " + "、".join(values) + "。下一次预检和服务启动时生效。")
 
 
+def check_upgrade(path, proposed, *args):
+    """Use the incoming suite to validate an existing site's model before switching commits."""
+    site = plans.read(path)
+    if site.get("version") != 2:
+        if args:
+            raise ValueError("--model 适用于版本 2 的站点，旧版 cases 请按原清单维护")
+        return
+    cfg = plans.site_config(site)
+    active = nightly.matrix.enabled_cases(cfg)
+    if args and len(active) != 1:
+        raise ValueError("--model 仅适用于当前启用一组的站点，多组请分别设置 models")
+    for name in active:
+        if name in cfg["errors"]:
+            raise ValueError(f"{name} 配置异常，{cfg['errors'][name]}")
+        row = cfg["cases"][name]
+        if row.get("variant") != "w8a8" and not args:
+            continue
+        profile = row["profile"]
+        model = profile["model"]
+        if args:
+            row = dict(row, model=args[0])
+            site.setdefault("models", {})[model] = args[0]
+        hint = f'请给升级命令加 --model 权重绝对目录，或修改 {path} 的 models["{model}"]'
+        case, size = preflight.check_model(row, name, hint)
+        print(f"{name} 核对通过，{row['model']}，{case['model_variant']}，"
+              f"TP={case['tensor_parallel_size']}，权重 {size / 2**30:.2f} GiB")
+    if args:
+        Path(proposed).write_text(json.dumps(site, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
 def init_tc02(target, image, model):
     """Bind the first deployment to the enabled case without changing an existing site."""
     if target.exists():
@@ -289,7 +319,7 @@ def init_tc02(target, image, model):
     row = cfg["cases"][name]
     preflight.resolve(name, model, row.get("devices", cfg["defaults"]["devices"]),
                       variant=row["variant"], profile=row["profile"])
-    preflight.check_weights(model)
+    preflight.check_weights(model, check_headers=row["variant"] == "w8a8")
     images.prepare_case(cfg, name, images.Catalog())
     with target.open("x", encoding="utf-8") as stream:
         json.dump(site, stream, indent=2)
@@ -320,7 +350,8 @@ def verify(path, action="manual"):
 if __name__ == "__main__":
     try:
         action, filename, *args = sys.argv[1:]
-        {"site-inputs": site_inputs, "verify": verify, "configure": configure, "settings": settings, "init": init_tc02, "inputs": inputs}[action](Path(filename), *args)
+        {"site-inputs": site_inputs, "verify": verify, "configure": configure, "settings": settings,
+         "check-upgrade": check_upgrade, "init": init_tc02, "inputs": inputs}[action](Path(filename), *args)
     except Problems as exc:
         for issue in exc.issues:
             print("  - " + issue, file=sys.stderr)

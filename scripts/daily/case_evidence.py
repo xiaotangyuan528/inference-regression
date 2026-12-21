@@ -19,17 +19,28 @@ def verify_run(run, name, profile, mode):
     return history
 
 
-def verify_memory(run, profile):
-    """Require the selected budget exactly once per planned engine invocation."""
+def verify_engine_args(run, profile):
+    """Check actual first-start and restart arguments, including the quantized TP layout."""
+    checks = []
     memory = npu_policy.arguments(profile)
-    if not memory:
+    if memory:
+        checks.append((memory, "显存"))
+    if profile.get("model_variant", profile.get("variant")) == "w8a8":
+        checks += [(["--quantization", "ascend"], "量化"),
+                   (["--tensor-parallel-size", str(profile["tensor_parallel_size"])], "并行度")]
+        if profile["expert_parallel"]:
+            checks.append((["--enable-expert-parallel"], "专家并行"))
+    if not checks:
         return
     for phase in engine_logs(profile):
         args = json.loads((run / "output" / (phase + "-argv.json")).read_text())
-        if (not isinstance(args, list) or not all(isinstance(x, str) for x in args)
-                or args.count(memory[0]) != 1 or any(x.startswith(memory[0] + "=") for x in args)
-                or args[args.index(memory[0]):args.index(memory[0]) + 2] != memory):
-            raise ValueError(f"{phase} 显存参数与站点配置不符")
+        if not isinstance(args, list) or not all(isinstance(x, str) for x in args):
+            raise ValueError(f"{phase} 启动参数无效")
+        for expected, label in checks:
+            flag = expected[0]
+            if (args.count(flag) != 1 or any(x.startswith(flag + "=") for x in args)
+                    or args[args.index(flag):args.index(flag) + len(expected)] != expected):
+                raise ValueError(f"{phase} {label}参数与站点配置不符")
 
 
 def verify_case(folder, name, row, candidate, *, kind, mode):
@@ -60,12 +71,17 @@ def verify_case(folder, name, row, candidate, *, kind, mode):
             or profile["id"] != name or profile["connector"] != expected["connector"]
             or any(profile.get(key) != expected.get(key)
                    for key in ("engine", "model", "layerwise", "transfer_mode", "workflow", "acceptance",
-                               "prompt", "verifier_sha256", "suite", "npu_policy"))
+                               "prompt", "verifier_sha256", "suite", "npu_policy", "checkpoint"))
             or not re.fullmatch("sha256:[0-9a-f]{64}", image)
             or (session / "image-id.txt").read_text().strip() != image):
         raise ValueError("Case or pinned image mismatch")
+    if expected.get("variant") == "w8a8" and (
+            profile.get("model_variant") != "w8a8" or profile.get("quantization") != "ascend"
+            or profile.get("tensor_parallel_size") != expected["tensor_parallel_size"]
+            or not re.fullmatch("[0-9a-f]{64}", profile.get("quantization_description_sha256", ""))):
+        raise ValueError("W8A8 checkpoint or parallelism mismatch")
     run = session / identifier
-    verify_memory(run, expected)
+    verify_engine_args(run, expected)
     history = verify_run(run, name, expected, mode)
     if any(row.get(key) != value for key, value in history.items()):
         raise ValueError("Changed workflow history")

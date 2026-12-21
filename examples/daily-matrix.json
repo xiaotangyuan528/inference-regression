@@ -6,8 +6,9 @@
   },
   "TC-02": {
     "image": "REPLACE_WITH_IMAGE_ID_TC-02",
-    "model": "/data/models/MiniMax-M2.7",
-    "devices": "0,1,2,3,4,5,6,7"
+    "model": "/data/models/MiniMax-M2.7-w8a8-QuaRot",
+    "devices": "0,1,2,3,4,5,6,7",
+    "variant": "w8a8"
   },
   "TC-03": {
     "image": "REPLACE_WITH_IMAGE_ID_TC-03",

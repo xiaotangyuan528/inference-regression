@@ -16,6 +16,7 @@ import host_paths
 import nightly
 import preflight
 import tc02_site
+import w8a8_fixture
 
 
 class SiteChecks(unittest.TestCase):
@@ -23,7 +24,7 @@ class SiteChecks(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
-        self.model = self.root / "MiniMax-M2.7"
+        self.model = self.root / "MiniMax-M2.7-w8a8-QuaRot"
         self.model.mkdir()
         self.config = self.root / "nightly.json"
         self.folder = self.root / "batch.local"
@@ -39,13 +40,7 @@ class SiteChecks(unittest.TestCase):
         self.cards = dict(freeHBMmb={"0": 60000}, cardModels={"0": "910B3"})
 
     def write_model(self, root):
-        nightly.save(root / "config.json", {"model_type": "minimax_m2",
-                     "quantization_config": {"quant_method": "fp8"}})
-        nightly.save(root / "tokenizer.json", {})
-        nightly.save(root / "model.safetensors.index.json", {"weight_map": {"a": "1.safetensors",
-                     "b": "2.safetensors", "c": "1.safetensors"}})
-        for name in ("1.safetensors", "2.safetensors"):
-            (root / name).write_bytes(b"fixture")
+        w8a8_fixture.write_model(root)
 
     def test_default_and_flat_layout_do_not_replace_an_existing_subdirectory(self):
         self.assertEqual(tc02_site.default_model(self.model), self.model)
@@ -84,11 +79,11 @@ class SiteChecks(unittest.TestCase):
         nightly.save(self.model / "config.json", {"model_type": "minimax_m2"})
         with self.assertRaises(host_paths.Problems) as failure:
             preflight.check_model(self.row, "TC-02", "model-key")
-        for item in ("1.safetensors", "2.safetensors", "tokenizer.json", "FP8", "model-key"):
+        for item in ("1.safetensors", "2.safetensors", "tokenizer.json", "W8A8", "model-key"):
             self.assertIn(item, str(failure.exception))
 
     def test_invalid_index_cannot_be_masked_by_a_residual_shard(self):
-        index = self.model / "model.safetensors.index.json"
+        index = self.model / "quant_model_weights.safetensors.index.json"
         for bad in (None, [], {}, {"weight_map": {"x": 1}},
                     {"weight_map": {"a": "../other"}}, {"weight_map": {"a": "/outside"}}):
             nightly.save(index, bad)
@@ -113,8 +108,8 @@ class SiteChecks(unittest.TestCase):
               patch.object(preflight, "master") as mooncake):
             info = preflight.inspect(self.row, "TC-02", self.env, self.root, catalog)
         self.assertEqual(info["modelPath"], str(self.model))
-        self.assertEqual(info["weightBytes"], 14)
-        self.assertEqual(info["modelVariant"], "fp8")
+        self.assertEqual(info["weightBytes"], 2 * len(w8a8_fixture.shard()))
+        self.assertEqual(info["modelVariant"], "w8a8")
         self.assertEqual(info["tpSize"], 8)
         catalog.prepare.assert_called_once()
         mooncake.assert_not_called()

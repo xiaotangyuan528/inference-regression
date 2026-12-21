@@ -47,7 +47,7 @@ if [[ ! -e $site ]]; then
     /usr/bin/python3 "$tmp/checkout/scripts/daily/tc02_site.py" site-inputs "$UCM_INSTALL_SITE"
   else
     if [[ -z ${UCM_DAILY_IMAGE:-} && -z ${ENGINE_IMAGE:-} && -t 0 && $action == prepare ]]; then
-      read -r -p '已跑通 FP8 推理的本地基础镜像 ID 或名称  ' ENGINE_IMAGE
+      read -r -p '支持昇腾 W8A8 的本地 vLLM-Ascend 基础镜像 ID 或名称  ' ENGINE_IMAGE
       export ENGINE_IMAGE
     fi
     inputs=$(/usr/bin/python3 "$tmp/checkout/scripts/daily/tc02_site.py" inputs "$site")
