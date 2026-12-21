@@ -2,7 +2,26 @@
 
 2026-12-21 · [总体设计](daily-harness-design.md) · [用例与断言](../testcases/kvclient/TC-02/README.md) · [A5 环境配置](../environments/a5.yaml)
 
-**A5 已完成八卡启动、推理、逐层写入和重启。** 第六轮使用独立修复 Wheel，首次回答与写入共 4 项断言通过。回读证据采集出现队列溢出，本轮保持未完成。
+**A5 已用独立诊断包跑通 TC-02。** 运行 ID `91dd0b38-260d-4bd6-8d8e-306770fae5b4`，环境为 950PR、TP8、MiniMax-M2.7 W8A8、UCM Connector 与 KV Client FAKE。编排模式 script，使用共享设备，取包、安装、启动、写入、重启、回读均成功，批次退出 0，通知关闭。该结论仅覆盖本次手动功能验证。
+
+## 2026-12-21 第七次联调与标准候选复验
+
+[第二版手动包](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a5-hostmap-20261221.2) 使用框架 `db186db` 和 KV Client 诊断源码 `c40cdcf`，Wheel 版本 `0.0.0rc121`。从运行输出可核对两次启动分别为 200.523 秒和 191.558 秒，写入 22.177 秒，回读 19.492 秒。通过时仍要求外部缓存命中、KV Client 读取、逐层等待成功、实际读到本轮对象、回答正确和无相关错误。第六次的 97% 属于上轮观测，未作为本次判定值。
+
+| 问题 | 归属及依据 | 处理 |
+|---|---|---|
+| 950PR 全部报告设备信息缺失 | 环境层未识别卡表格式 | 增加分列卡号及进程解析，保留设备健康检查 |
+| 共享时预算超过剩余显存 | 资源配置 | 在已分配范围内按最小可用 HBM 预留余量 |
+| W8A8 融合算子与 sigmoid 编译报错 | 推理引擎和算子版本组合 | 独立镜像层和 A5 启动配置，见下文联调记录 |
+| AsuStore 拒绝整数列表 | 框架 FAKE 模板字段类型 | 使用字符串命名空间并在启动前校验 |
+| 发送缓冲区注册返回 107000 | 当前 CANN 上锁页内存被重复请求锁页注册 | 单设备对照及修复包八卡联调通过，另测原始源码的普通注册路径 |
+| FAKE 回读事件队列溢出 | 框架证据采集重复计数 | 每个对象只采集首次访问，保留全部回读断言，第七次联调通过 |
+
+[上游默认发送缓冲区](https://github.com/ModelEngine-Group/unified-cache-management/blob/d157c5d69c4cba95bdff561d53615cc3b2e6a6b5/kv_semantics/include/kv_types.h#L226-L230) 使用 128 个 4160 字节的槽位。单槽大小已按 64 字节对齐，合计 532480 字节，与 [传输任务初始化](https://github.com/ModelEngine-Group/unified-cache-management/blob/d157c5d69c4cba95bdff561d53615cc3b2e6a6b5/kv_semantics/src/trans/task/trans_task_executor.cc#L63-L79) 和现场错误大小一致。该分配与模型名称无关。
+
+[KV Client 独立脚本](https://github.com/ModelEngine-Group/unified-cache-management/blob/d157c5d69c4cba95bdff561d53615cc3b2e6a6b5/kv_semantics/kv_test/build.sh) 从子工程配置，未指定 `ASCEND_SUPPORTS_REGISTER_PIN`。干净构建且无额外选项时，宏未定义，进入 [aclrtHostRegister 分支](https://github.com/ModelEngine-Group/unified-cache-management/blob/d157c5d69c4cba95bdff561d53615cc3b2e6a6b5/kv_semantics/src/common/runtime/ascend/ascend_buffer.cc#L74-L90)。[UCM 根构建](https://github.com/ModelEngine-Group/unified-cache-management/blob/d157c5d69c4cba95bdff561d53615cc3b2e6a6b5/CMakeLists.txt#L21) 默认打开开关。rc10 和 rc11 的动态库均使用 V2。已有构建目录可能保留旧缓存值，最终以实际装载的动态库为准。
+
+A5 后续复验选择 [rc12 构建配置](https://github.com/xiaotangyuan528/unified-cache-management/commit/d627eb4328b439e470bfede69e5f2688af02b333)。沿用 rc11 官方源码 `9ab97778`，在候选 Wheel 构建时显式设置 `ASCEND_SUPPORTS_REGISTER_PIN=OFF`，核对 `libkv_transport.so` 使用普通映射接口。这个开关同时影响同次根构建的 UCM 传输目标。rc12 需单独执行 TC-02 并留存报告，不能沿用第七次联调结论。
 
 ## 2026-12-21 第六次联调
 
@@ -15,7 +34,7 @@
 
 `9a581b79-c1b3-4712-b512-06cd3a6a04bf` 确认 `kv_ns_ids: '100'`、FAKE、逐层配置。传输初始化报主机内存错误。更早的 `ascend_buffer.cc:205` 指向主机内存映射，[CANN 107000 表示入参校验失败](https://www.hiascend.com/doc_center/source/en/CANNCommunityEdition/910/API/runtimeapi/aclcppdevg_03_1345.html)。`aclrtMallocHost` 已成功，后续调用涉及注册及获取映射指针。KV 缓存可用 76.39 GiB 与该错误分开记录。
 
-[rc10 分配路径](https://github.com/ModelEngine-Group/unified-cache-management/blob/b186cf59affa2c137d5c932995b20eced439627b/kv_semantics/src/common/runtime/ascend/ascend_buffer.cc#L188-L215) 将锁页内存送入[通用注册函数](https://github.com/ModelEngine-Group/unified-cache-management/blob/b186cf59affa2c137d5c932995b20eced439627b/kv_semantics/src/common/runtime/ascend/ascend_buffer.cc#L72-L93)。依据 [CANN Host 内存管理](https://www.hiascend.com/document/detail/zh/CANNCommunityEdition/930beta2/API/runtimeapi/docs/zh/api_ref/11-02_host_memory_management.md)，PINNED 用于非锁页内存。实际镜像为 9.2.1，须在现场确认。
+[rc10 分配路径](https://github.com/ModelEngine-Group/unified-cache-management/blob/b186cf59affa2c137d5c932995b20eced439627b/kv_semantics/src/common/runtime/ascend/ascend_buffer.cc#L188-L215) 将锁页内存送入[通用注册函数](https://github.com/ModelEngine-Group/unified-cache-management/blob/b186cf59affa2c137d5c932995b20eced439627b/kv_semantics/src/common/runtime/ascend/ascend_buffer.cc#L72-L93)。依据 [CANN Host 内存管理](https://www.hiascend.com/document/detail/zh/CANNCommunityEdition/930beta2/API/runtimeapi/docs/zh/api_ref/11-02_host_memory_management.md)，PINNED 用于非锁页内存。实际镜像为 9.2.1，单卡探针对照结果见第六次记录。
 
 在仍有原设备使用权的宿主机执行 `python3 scripts/daily/host_register_probe.py /绝对路径/daily.XXXX`。探针复用归档的完整镜像 ID，临时容器仅映射分配列表首卡，关闭网络，不挂模型，不重置设备。对比 MAPPED + PINNED 与 MAPPED 两组参数。两次申请均为 532480 字节加 4095 字节对齐余量。若前者返回 107000 且后者注册、取指针和回收均成功，可向 KV Client 提交按内存来源区分注册标志的修复。不能全局去掉普通内存需要的标志。探针不计作每日用例。
 
@@ -29,13 +48,13 @@
 
 脚本批次 `71382605-5b8a-42e6-9cb5-e872ead86739` 的 `write-engine-argv.json` 已确认 TP8、关闭 GMM 融合且未启用专家并行。启动 186.554 秒后失败。日志第 572 行及下游编译栈指向 `swiglu_quant.py` 的 `tl.sigmoid(x1)`，内部指数运算不接受 BF16。引擎在显存探测用的模拟前向过程中触发此错误，未执行缓存测试。
 
-A5 构建镜像时按 [vLLM-Ascend #19519](https://github.com/vllm-project/vllm-ascend/commit/06aac4532fc338f4db85c4cc71a0d84074de5f15) 将 sigmoid 的输入临时转换为 FP32。保留 W8A8 权重、全局数据类型与输出类型。在独立 Docker 层核验 v0.30.0 原文件与修复结果的 SHA-256，已修复时无需重复改动，未知文件拒绝修改。原基础镜像和已固定的成品镜像不变。需在 A5 重建测试镜像，确认出现 `ASCEND_SWIGLU=fp32-sigmoid` 并重跑；尚无修复后实机结论。
+A5 构建镜像时按 [vLLM-Ascend #19519](https://github.com/vllm-project/vllm-ascend/commit/06aac4532fc338f4db85c4cc71a0d84074de5f15) 将 sigmoid 的输入临时转换为 FP32。保留 W8A8 权重、全局数据类型与输出类型。在独立 Docker 层核验 v0.30.0 原文件与修复结果的 SHA-256，已修复时无需重复改动，未知文件拒绝修改。原基础镜像和已固定的成品镜像不变。后续 A5 联调已越过该编译阶段。
 
 ## 2026-12-21 第二次联调
 
 A5 批次 `feea54f9-5195-4bcc-9e2b-4e8be8835867` 使用脚本模式、TP8、W8A8 和 rc10。下载、安装通过，首次启动 182.513 秒后退出。现场 `output/write-engine.log` 第 658 行记录 `aclnnDequantSwigluQuantV2` 的 `EZ0026`，clamp_limit 收到 0。未进入业务请求。
 
-[vLLM-Ascend v0.30.0 的 W8A8 路径](https://github.com/vllm-project/vllm-ascend/blob/v0.30.0/vllm_ascend/quantization/methods/w8a8/w8a8_dynamic.py#L441-L476)表明第 474 行位于 MC2 分支。对照测试只在 A5 的 MiniMax W8A8 环境配置中关闭专家并行，保留 TP8 和关闭 GMM 融合的设置。该版本在[未启用专家并行时选择 ALLGATHER](https://github.com/vllm-project/vllm-ascend/blob/v0.30.0/vllm_ascend/ascend_forward_context.py#L397-L399)。不改权重或算子参数。A2 和 A3 的专家并行保持开启。实际初始化、两次回答及缓存证据仍待复测，试跑不验证 EP 性能。
+[vLLM-Ascend v0.30.0 的 W8A8 路径](https://github.com/vllm-project/vllm-ascend/blob/v0.30.0/vllm_ascend/quantization/methods/w8a8/w8a8_dynamic.py#L441-L476)表明第 474 行位于 MC2 分支。对照测试只在 A5 的 MiniMax W8A8 环境配置中关闭专家并行，保留 TP8 和关闭 GMM 融合的设置。该版本在[未启用专家并行时选择 ALLGATHER](https://github.com/vllm-project/vllm-ascend/blob/v0.30.0/vllm_ascend/ascend_forward_context.py#L397-L399)。不改权重或算子参数。A2 和 A3 的专家并行保持开启。第七次已通过两次推理和缓存检查，试跑不验证 EP 性能。
 
 ## 现场问题与处理
 
@@ -84,7 +103,7 @@ A5 批次 `feea54f9-5195-4bcc-9e2b-4e8be8835867` 使用脚本模式、TP8、W8A8
 
 - 基础镜像 `quay.io/ascend/vllm-ascend:v0.30.0-a5`，现场为 ARM64、Python 3.12.16。已确认模块版本和权重加载，拆分算子兼容性仍需实跑。
 - 模型为 MiniMax-M2.7 W8A8-QuaRot，TP8，UCM Connector 经 KV Client 访问 FAKE。沿用 TC-02 的逐层写入、引擎重启、外部命中、逐层加载与回答校验。
-- [当前手动入口](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261221.3/manual-tc02.sh)固定运行代码与候选 `0.1.0rc11`。上文两次 A5 现场记录均使用 rc10。离线 DSH 自检只检查镜像工具。实际批次从 `DAILY_MODE=script` 起算，关闭通知、定时和发布。`TC02_TOOLS_ARCHIVE` 可指定已有工具包，仍会核对摘要。
+- [当前手动入口](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261221.3/manual-tc02.sh)固定运行代码与候选 `0.1.0rc11`。早期 A5 现场记录使用 rc10，第六和第七次使用独立诊断包。离线 DSH 自检只检查镜像工具。实际批次从 `DAILY_MODE=script` 起算，关闭通知、定时和发布。`TC02_TOOLS_ARCHIVE` 可指定已有工具包，仍会核对摘要。
 - A5 默认共享。程序只检查已分配的卡，按最小空闲值减去预留量，再向下取整到 GiB，最后以配置的比例为上限。现场 76,658 MiB 的样本可用 66 GiB，换算为 0.515625。启动前仍要求每张卡至少空闲 75,776 MiB。快照在本轮 `hbm.json`，其他进程仍可能改变实际可用量。
 - 首次排查建议固定原比例对照，后续使用自动预算。以下命令任选一条，不并行运行。
 

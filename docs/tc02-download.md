@@ -4,6 +4,8 @@
 
 **这次只验收 TC-02。** 在 A2 上用固定 Docker 镜像和脚本编排，验证 MiniMax-M2.7 W8A8-QuaRot 通过 vLLM-Ascend、UCM Connector、KV Client 逐层写入 FAKE，重启引擎后回读。其他四组保持关闭。
 
+A5 的 950PR 已使用单独诊断包完成一次功能联调。下列通用入口固定的 rc11 保留 V2 注册参数。复验 A5 请参见 [A5 专项说明](tc02-a5-trial.md)，区别不同包的测试结果。
+
 ## 不安装站点的单次试跑
 
 在 A5 或 A2 宿主机的新目录下载 [manual-tc02.sh](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261221.3/manual-tc02.sh) 和 [SHA256SUMS](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261221.3/SHA256SUMS)。手动入口与安装器使用同一份归档、同一个框架提交。两种入口的候选选择不同。手动入口固定试跑 rc11，已安装站点按策略解析本轮源码，也可通过 `daily.py run --case TC-02 --version 0.1.0rc11` 单次复跑。
