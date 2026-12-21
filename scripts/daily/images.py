@@ -9,7 +9,7 @@ import sys
 import matrix
 from host_paths import master_endpoint
 from engine_adapters import ENGINES
-from connector_adapters import CONNECTORS
+import connector_adapters
 
 FIXED_TOOLS = Path(__file__).with_name("fixed-tools.sh")
 
@@ -17,7 +17,7 @@ FIXED_TOOLS = Path(__file__).with_name("fixed-tools.sh")
 def dependencies(image, case, interface):
     modules = ["torch", "torch_npu", "yaml", "venv", "pip"]
     modules.extend(ENGINES[case["engine"]].modules)
-    modules.extend(CONNECTORS[case["connector"]].modules)
+    modules.extend(connector_adapters.for_case(case).modules)
     probe = """
 import importlib.util, os, sys, shutil, platform, sysconfig
 from pathlib import Path
@@ -110,8 +110,9 @@ class Catalog:
         if (not isinstance(labels, dict) or labels.get("kvclient.daily.node") != "v24.22.3"
                 or labels.get("kvclient.daily.dsh") != "0.2.2-rc.1"):
             raise ValueError("Expected a prepared daily image. Check the pinned Node and DSH labels.")
-        if case["connector"] == "mooncake":
-            if not interface or labels.get("kvclient.mooncake.commit") != interface:
+        spec = connector_adapters.artifact(case)
+        if spec.image_label:
+            if not interface or labels.get(spec.image_label) != interface:
                 raise ValueError("Image Mooncake revision mismatch")
         else:
             interface = None
@@ -128,9 +129,16 @@ def prepare_case(cfg, name, catalog):
     return catalog.prepare(image, source, profile, cfg.get("mooncake_sha"))
 
 
+def master_case(cfg, name):
+    if name in cfg.get("errors", {}):
+        return False
+    case = cfg.get("cases", {}).get(name, {}).get("profile") or matrix.plans.definition(name)
+    return connector_adapters.for_case(case).master == "mooncake"
+
+
 def master_image(cfg, catalog):
     for name in matrix.enabled_cases(cfg):
-        if name in cfg.get("errors", {}) or matrix.artifact(name, cfg.get("cases", {}).get(name)) != "mooncake":
+        if not master_case(cfg, name):
             continue
         try:
             image = prepare_case(cfg, name, catalog)
@@ -147,7 +155,7 @@ def master_image(cfg, catalog):
 def local_master_port(cfg):
     ports = set()
     for name in matrix.enabled_cases(cfg):
-        if name in cfg.get("errors", {}) or matrix.artifact(name, cfg.get("cases", {}).get(name)) != "mooncake":
+        if not master_case(cfg, name):
             continue
         host, port = master_endpoint(cfg["cases"][name]["mooncake"])
         if host not in {"127.0.0.1", "localhost"}:

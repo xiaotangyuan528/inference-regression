@@ -7,6 +7,7 @@ from pathlib import Path
 
 import plans
 import checkpoints
+import connector_adapters
 from engine_adapters import engine_args
 import npu_policy
 
@@ -34,6 +35,9 @@ def resolve(case_id, model, devices, visible_count=None, variant=None, profile=N
 
 
 def main(argv):
+    if argv[0] == "--artifact":
+        print(connector_adapters.artifact(plans.read(Path(argv[1]))).kind)
+        return
     if argv[0] == "--engine-args":
         print("\n".join(engine_args(json.loads(Path(argv[1]).read_text(encoding="utf-8")))))
         return
@@ -56,5 +60,5 @@ def main(argv):
 if __name__ == "__main__":
     try:
         main(sys.argv[1:])
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, KeyError, TypeError) as error:
         raise SystemExit(str(error)) from error

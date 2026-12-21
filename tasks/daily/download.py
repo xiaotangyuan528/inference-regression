@@ -16,6 +16,8 @@ from urllib.request import urlopen
 from zipfile import BadZipFile, ZipFile
 
 from artifact_sources import candidate_tag
+import artifact_specs
+from connector_adapters import input_artifact
 
 LIBRARIES = {"libasustore.so", "libkv_client.so", "libkv_transport.so"}
 
@@ -87,11 +89,9 @@ def validate(raw, base, plugin=False, expected_source=None, expected_mc=None):
                 or (expected_mc and manifest["mooncake_sha"] != expected_mc)
                 or manifest.get("platform") != "linux_aarch64"):
             raise ValueError("Mooncake interface commit or platform mismatch")
-        tag = candidate_tag("mooncake", version)
-        expected = f"kvclient-mooncake-{version}-linux-aarch64.tar.gz"
-    else:
-        tag = candidate_tag("wheel", version)
-        expected = f"uc_manager_kvclient_fake-{version}-cp312-cp312-linux_aarch64.whl"
+    spec = artifact_specs.PLUGIN if plugin else artifact_specs.WHEEL
+    tag = candidate_tag(spec.kind, version)
+    expected = spec.filename.format(version=version)
     if (manifest.get("platform", "linux_aarch64") != "linux_aarch64"
             or manifest.get("runtime") != "ascend" or manifest.get("backend") != "FAKE"
             or not re.fullmatch(r"[0-9]+(?:\.[0-9]+){2}rc[0-9]+", version)
@@ -113,7 +113,8 @@ def file_sha256(path):
 def download(base, output, manifest_sha=None, *, plugin=False, expected_source=None, expected_mc=None,
              lock=None, staged=None, allow_flat=False, fetcher=None):
     get = fetcher or fetch
-    label = "mooncake" if plugin else "wheel"
+    spec = artifact_specs.PLUGIN if plugin else artifact_specs.WHEEL
+    label = spec.kind
     options = {}
     if manifest_sha is not None:
         if not re.fullmatch(r"[a-f0-9]{64}", manifest_sha):
@@ -125,11 +126,11 @@ def download(base, output, manifest_sha=None, *, plugin=False, expected_source=N
         raise ValueError("Provide an HTTPS candidate asset directory without credentials, query or fragment")
     base = base.rstrip("/")
     if staged is None:
-        raw = get(base + f"/{label}-result.json", options=options)
+        raw = get(base + "/" + spec.manifest, options=options)
     else:
         if manifest_sha is not None or not lock or not expected_source or (plugin and not expected_mc):
             raise ValueError("Staged candidate requires the verified manifest and source pins")
-        path = Path(staged) / f"{label}-result.json"
+        path = Path(staged) / spec.manifest
         if path.is_symlink() or not path.is_file() or path.stat().st_size > 65536:
             raise ValueError("Invalid staged candidate manifest")
         raw = path.read_bytes()
@@ -168,7 +169,7 @@ def download(base, output, manifest_sha=None, *, plugin=False, expected_source=N
         candidate.replace(dist / filename)
     (output / f"{label}.sha256").write_text(f"{digest}  dist/{filename}\n", encoding="utf-8")
     (output / "ucm-commit.txt").write_text(commit + "\n", encoding="utf-8")
-    (output / f"{label}-result.json").write_bytes(raw)
+    (output / spec.manifest).write_bytes(raw)
     print(f"Verified {filename} from source {commit}", flush=True)
 
 
@@ -176,10 +177,11 @@ if __name__ == "__main__":
     try:
         bypass = os.environ.get("UCM_DAILY_INSECURE_DOWNLOADS") == "1"
         pin = os.environ.get("UCM_DAILY_WHEEL_MANIFEST_SHA256", "") if bypass else None
-        plugin = os.environ.get("UCM_ARTIFACT_KIND") == "mooncake"
+        spec = input_artifact(os.environ.get("UCM_ARTIFACT_KIND"))
+        plugin = spec == artifact_specs.PLUGIN
         if plugin and bypass:
             raise ValueError("Plugin downloads require verified TLS")
-        base = os.environ["UCM_DAILY_MOONCAKE_BASE" if plugin else "UCM_DAILY_WHEEL_BASE"]
+        base = os.environ[spec.base]
         staged = os.getenv("UCM_STAGED_CANDIDATE")
         if os.getenv("UCM_DAILY_FIXED_IMAGE") == "1" and not staged:
             raise ValueError("Missing read-only batch candidate")

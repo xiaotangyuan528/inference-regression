@@ -9,27 +9,8 @@ from pathlib import Path
 from urllib.request import ProxyHandler, Request, build_opener
 
 import cache_evidence as evidence
-from criteria import native_layerwise, valid_report
-
-WRITE = ("ucm:save_bytes_total", "ucm:connector_save_kv_layer_duration_ms_count")
-READ = (
-    "ucm:ucm_hit_tokens_total",
-    "ucm:load_bytes_total",
-    "ucm:connector_wait_for_layer_load_duration_ms_count",
-)
-ERRORS = (
-    "ucm:connector_dump_submit_errors_total",
-    "ucm:connector_dump_wait_errors_total",
-    "ucm:connector_lookup_errors_total",
-    "ucm:connector_load_submit_errors_total",
-    "ucm:connector_load_wait_errors_total",
-    "ucm:connector_load_invalid_requests_total",
-)
-NATIVE_ERROR = re.compile(r"ASU .* failed:|Failed to (?:init|shutdown) ASU client:", re.I)
-LAYERWISE_CONNECTOR = re.compile(
-    r"Init UCM(?:HybridLinearAttention)?LayerWiseConnector\b|"
-    r"\bUCMHybridLinearAttentionLayerWiseConnector initialized\b"
-)
+from criteria import valid_report
+from cache_evidence import LAYERWISE_CONNECTOR, READ, WRITE, ERRORS
 
 
 class Incomplete(Exception):
@@ -97,28 +78,10 @@ def cache_files(cache):
 
 
 def evaluate(phase, answer, choices, deltas, files_before, files_after, logs, cache):
-    checks = {"answer_correct": answer_matches(answer, choices)}
-    names = WRITE if phase == "write" else READ
-    matches = bool(LAYERWISE_CONNECTOR.search(logs))
-    backend = bool(re.search(r"AsuStore::TransProviderBackend to fake\b", logs, re.I))
-    path = f"AsuStore::FakeBackendPath to {cache}." in logs
-    checks["no_cache_errors"] = not NATIVE_ERROR.search(logs) and all(
-        deltas.get(name, 0) == 0 for name in ERRORS
-    )
-    unavailable = [name for name in names if name not in deltas]
-    if not (matches and backend and path):
-        unavailable.append("layerwise connector and native ASU FAKE backend logs")
-    if phase == "write":
-        checks.update(
-            kvclient_write_observed=deltas.get(WRITE[0], 0) > 0 and bool(set(files_after) - set(files_before)),
-            layerwise_write_observed=deltas.get(WRITE[1], 0) > 0,
-        )
-    else:
-        checks.update(
-            external_hit=deltas.get(READ[0], 0) > 0,
-            kvclient_load_observed=deltas.get(READ[1], 0) > 0,
-            layerwise_wait_completed=deltas.get(READ[2], 0) > 0,
-        )
+    # Compatibility for the standalone native-connector diagnostic.
+    objects = set(files_after) - set(files_before)
+    checks, unavailable = evidence.native(phase, deltas, logs, objects, cache)
+    checks["answer_correct"] = answer_matches(answer, choices)
     return checks, unavailable
 
 
@@ -155,7 +118,6 @@ def run(profile, out, cache, session, url):
         payload = stored
     write_json(out / "request.json", payload)
     before, files_before = snapshot("before")
-    extended = not native_layerwise(profile)
     events = session / "callbacks.log"
     offset = events.stat().st_size if events.exists() else 0
     keys = set()
@@ -187,24 +149,12 @@ def run(profile, out, cache, session, url):
         logs = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in log_files if p.is_file())
         objects = sorted(set(files_after) - set(files_before)) if phase == "write" else accessed
         callbacks = []
-        if extended:
-            if events.exists():
-                with events.open("rb") as stream:
-                    stream.seek(offset)
-                    callbacks = stream.read().decode("ascii").splitlines()
-            checks, unavailable = evidence.assess(profile, phase, deltas, logs, callbacks, objects, cache)
-            checks["answer_correct"] = answer_matches(answer, profile["prompt"]["accepted_answers"])
-            checks["no_cache_errors"] &= not NATIVE_ERROR.search(logs) and not any(
-                deltas.get(name, 0) for name in ERRORS
-            )
-        else:
-            checks, unavailable = evaluate(
-                phase, answer, profile["prompt"]["accepted_answers"], deltas, files_before, files_after, logs, cache
-            )
-            if phase == "readback":
-                checks["written_objects_read"] = bool(accessed)
-        if extended:
-            checks["connector_evidence"] = not unavailable
+        if events.exists():
+            with events.open("rb") as stream:
+                stream.seek(offset)
+                callbacks = stream.read().decode("ascii").splitlines()
+        checks, unavailable = evidence.assess(profile, phase, deltas, logs, callbacks, objects, cache)
+        checks["answer_correct"] = answer_matches(answer, profile["prompt"]["accepted_answers"])
         evaluate_minimums(minimums, deltas, checks, unavailable)
         write_json(out / "io.json", {"objects": objects, "callbacks": callbacks})
         if (not checks["answer_correct"] or not checks["no_cache_errors"]

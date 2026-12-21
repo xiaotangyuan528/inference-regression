@@ -6,8 +6,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from connector_adapters import ARTIFACTS, INSTALLERS
-from scenarios import report_phases
+from connector_adapters import ARTIFACTS, input_artifact
+from scenarios import ACTIONS, report_phases
 
 HERE = Path(__file__).resolve().parent
 
@@ -45,18 +45,19 @@ def run(profile, step, args, output, run_id):
 
 def load_profile(kind):
     profile = json.loads((HERE / "profile.json").read_text())
-    artifact = ARTIFACTS.get(kind, kind or "wheel")
-    profile["tasks"]["install"]["handler"] = INSTALLERS[artifact]
+    for action, spec in ACTIONS.items():
+        task = profile["tasks"].get(action)
+        if not task or (spec.report and (action not in task["outputs"] or
+                        profile["artifacts"].get(action) != action + "/test-report.json")):
+            raise ValueError(f"Missing registered action or report handoff for {action}")
+    spec = input_artifact(kind)
+    spec.bind(profile)
     case_path = os.environ.get("UCM_CASE_PLAN")
     if case_path:
         case = json.loads(Path(case_path).read_bytes())
+        if case.get("connector") and ARTIFACTS.get(case["connector"]) != spec.kind:
+            raise ValueError("Connector does not match the selected artifact")
         profile["tasks"]["verify"]["inputs"] = [p for p in report_phases(case) if p != "verify"]
-    if artifact == "mooncake":
-        profile["artifacts"]["checksum"] = "mooncake.sha256"
-        profile["artifacts"]["plugin"] = profile["artifacts"].pop("wheel")
-        for task in profile["tasks"].values():
-            for group in ("inputs", "outputs"):
-                task[group] = ["plugin" if key == "wheel" else key for key in task[group]]
     return profile
 
 

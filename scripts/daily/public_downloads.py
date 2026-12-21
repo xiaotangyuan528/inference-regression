@@ -1,12 +1,17 @@
 """Read-only GitHub downloads. TLS exceptions require a separately trusted manifest."""
 import re
 import ssl
+import sys
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from host_paths import ENV_FILE
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tasks/daily"))
+from artifact_specs import ARTIFACTS
+
 SWITCH = "UCM_DAILY_INSECURE_DOWNLOADS"
-PINS = {"wheel": "UCM_DAILY_WHEEL_MANIFEST_SHA256", "mooncake": "UCM_DAILY_MOONCAKE_MANIFEST_SHA256"}
+PINS = {kind: spec.pin for kind, spec in ARTIFACTS.items()}
 
 
 def settings(env, kinds):

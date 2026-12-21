@@ -5,62 +5,90 @@ import json
 import os
 from pathlib import Path
 
+import artifact_specs
+
 
 @dataclass(frozen=True)
 class Connector:
     artifact: str
-    installer: str
     modules: tuple
-    # engine -> (allowed layerwise flags, required transfer mode)
+    # (engine, per-layer, transfer mode) -> required evidence and collector
     modes: dict
-
-
-CONNECTORS = {
-    "ucm": Connector("wheel", "install.sh", (), {
-        "vllm_ascend": ((False, True), None),
-        "sglang": ((True,), "direct_batch_write_layer_load"),
-    }),
-    "mooncake": Connector("mooncake", "install-plugin.sh", ("mooncake",), {
-        "vllm_ascend": ((True,), None),
-        "sglang": ((False,), None),
-    }),
-}
-ARTIFACTS = {name: spec.artifact for name, spec in CONNECTORS.items()}
-INSTALLERS = {spec.artifact: spec.installer for spec in CONNECTORS.values()}
-
-
-def validate(case):
-    entry = CONNECTORS[case["connector"]]
-    flags, transfer_mode = entry.modes.get(case["engine"], ((), None))
-    if case["layerwise"] not in flags or case.get("transfer_mode") != transfer_mode:
-        raise ValueError(f"Unsupported {case['engine']} transfer mode for {case['connector']}")
+    master: str = ""
 
 
 EXTERNAL = "vllm:external_prefix_cache_hits_total"
 PREFETCH = "sglang:prefetched_tokens_total"
+WRITE = ("ucm:save_bytes_total", "ucm:connector_save_kv_layer_duration_ms_count")
+READ = ("ucm:ucm_hit_tokens_total", "ucm:load_bytes_total", "ucm:connector_wait_for_layer_load_duration_ms_count")
+
+
+@dataclass(frozen=True)
+class Evidence:
+    collector: str
+    write_metrics: tuple = ()
+    read_metrics: tuple = ()
+    backend: str = "native"
+
+
+CONNECTORS = {
+    "ucm": Connector(artifact_specs.WHEEL.kind, (), {
+        ("vllm_ascend", False, None): Evidence("block", WRITE[:1], READ[:2]),
+        ("vllm_ascend", True, None): Evidence("native_layers", WRITE, READ),
+        ("sglang", True, "direct_batch_write_layer_load"): Evidence("direct"),
+    }),
+    "mooncake": Connector(artifact_specs.PLUGIN.kind, ("mooncake",), {
+        ("vllm_ascend", True, None): Evidence("layer", read_metrics=(EXTERNAL,), backend="plugin"),
+        ("sglang", False, None): Evidence("hicache", read_metrics=(PREFETCH,), backend="plugin"),
+    }, master="mooncake"),
+}
+ARTIFACTS = {name: spec.artifact for name, spec in CONNECTORS.items()}
+
+
+def for_case(case):
+    return CONNECTORS[case["connector"]]
+
+
+def artifact(case):
+    return artifact_specs.get(for_case(case).artifact)
+
+
+def input_artifact(kind):
+    # Older launchers pass the connector ID instead of the artifact ID.
+    return artifact_specs.get(ARTIFACTS.get(kind, kind or artifact_specs.WHEEL.kind))
+
+
+def service_env(profile, row, env):
+    env.pop("UCM_MOONCAKE_CONFIG", None)
+    key = for_case(profile).master
+    if key:
+        env["UCM_MOONCAKE_CONFIG"] = row[key]
+
+
+def contract(case):
+    key = (case["engine"], case["layerwise"], case.get("transfer_mode"))
+    evidence = for_case(case).modes.get(key)
+    if evidence is None:
+        raise ValueError(f"Unsupported {case['engine']} transfer mode for {case['connector']}")
+    return evidence
+
+
+def validate(case):
+    contract(case)
 
 
 def native_layerwise(profile):
-    return (profile["engine"] == "vllm_ascend" and profile["connector"] == "ucm"
-            and profile["layerwise"] is True)
+    return contract(profile).collector == "native_layers"
 
 
 def evidence_floor(profile):
     # A suite may add assertions but cannot remove the evidence required by its adapter.
-    write = set()
-    readback = set()
-    if native_layerwise(profile):
-        write.update(("kvclient_write_observed", "layerwise_write_observed"))
-        readback.update(("external_hit", "kvclient_load_observed", "layerwise_wait_completed"))
-    else:
-        write.update(("connector_evidence", "new_fake_objects"))
-        readback.add("connector_evidence")
-        if profile["engine"] == "vllm_ascend" and profile["connector"] == "ucm":
-            write.add("ucm:save_bytes_total")
-            readback.update(("ucm:ucm_hit_tokens_total", "ucm:load_bytes_total"))
-        elif profile["connector"] == "mooncake":
-            readback.add(EXTERNAL if profile["engine"] == "vllm_ascend" else PREFETCH)
-    return {"write": write, "readback": readback}
+    proof = contract(profile)
+    if proof.collector == "native_layers":
+        return {"write": {"kvclient_write_observed", "layerwise_write_observed"},
+                "readback": {"external_hit", "kvclient_load_observed", "layerwise_wait_completed"}}
+    return {"write": {"connector_evidence", "new_fake_objects", *proof.write_metrics},
+            "readback": {"connector_evidence", *proof.read_metrics}}
 
 
 def configure_mooncake(case, session, env):

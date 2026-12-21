@@ -1,6 +1,8 @@
 """Resolve operator-visible timeouts once, before acquiring a Docker or card lock."""
 import re
 
+from scenarios import engine_logs
+
 FIELDS = {"port", "ready_seconds", "step_seconds", "timeout_seconds", "cleanup_seconds"}
 
 
@@ -16,8 +18,7 @@ def resolve(row):
         raise ValueError("请核对 resources.shm_size")
     if values["ready_seconds"] >= values["step_seconds"]:
         raise ValueError("defaults.ready_seconds 须小于 defaults.step_seconds，启动任务需要收尾时间")
-    actions = row.get("profile", {}).get("workflow")
-    starts = 2 if not actions or any(s["id"] == "restart" for s in actions) else 1
+    starts = len(engine_logs(row.get("profile", {})))
     if values["timeout_seconds"] <= starts * values["ready_seconds"]:
         raise ValueError(f"defaults.timeout_seconds 须超过 {starts} 次引擎的 ready_seconds 总和")
     return values

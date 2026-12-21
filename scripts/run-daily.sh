@@ -34,7 +34,7 @@ unset UCM_CASE_PROFILE UCM_ARTIFACT_KIND
 if [[ -n ${UCM_DAILY_CASE:-} ]]; then
   export UCM_CASE_PROFILE="$session/case.json"
   python "$repo/tasks/daily/case_config.py" "$UCM_DAILY_CASE" "$UCM_MODEL" "$UCM_TEST_NPU" "$UCM_CASE_PROFILE"
-  UCM_ARTIFACT_KIND=$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["connector"])' "$UCM_CASE_PROFILE")
+  UCM_ARTIFACT_KIND=$(python "$repo/tasks/daily/case_config.py" --artifact "$UCM_CASE_PROFILE")
   export UCM_ARTIFACT_KIND
   if [[ $UCM_ARTIFACT_KIND == mooncake ]]; then
     [[ ${UCM_DAILY_SDK_SHA:-} =~ ^[0-9a-f]{40}$ && ${UCM_DAILY_MC_SHA:-} =~ ^[0-9a-f]{40}$ ]] || {

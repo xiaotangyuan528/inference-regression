@@ -14,13 +14,14 @@ from download import fetch
 
 from artifact_sources import BRANCH, SOURCES, UPSTREAM, spec
 import plans
+import artifact_specs
 
 SDK = UPSTREAM
 # Only the explicit publisher CLI can opt into the operator's authenticated Git client.
 # Missing service credentials must never be interpreted as permission to use it.
 LOCAL_GIT = object()
 OWNER = "https://github.com/" + SOURCES["owner"] + "/"
-BUILD_KINDS = {"wheel": "wheel", "plugin": "mooncake"}
+BUILD_KINDS = {item.slot: item.kind for item in artifact_specs.ARTIFACTS.values()}
 
 
 def target(kind):
@@ -132,7 +133,7 @@ def trigger(kind, version, source, interface, credential):
     """One independent push, using the same pinning rules as the manual CLI."""
     secret = None if credential is LOCAL_GIT else read_token(credential)
     with tempfile.TemporaryDirectory() as tmp:
-        folder, branch, tag, _ = prepare(Path(tmp), "plugin" if kind == "mooncake" else "wheel",
+        folder, branch, tag, _ = prepare(Path(tmp), artifact_specs.get(kind).slot,
                                          version, source, interface)
         push(folder, branch, tag, secret)
 

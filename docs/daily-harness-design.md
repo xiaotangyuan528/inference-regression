@@ -326,3 +326,5 @@ python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 **2026-12-21 独立分支的运行目录**　站点模板为 [config/a2-site.json](../config/a2-site.json)，引擎启停在 [managed-task.sh](../tasks/daily/managed-task.sh)，DSH 网关在 [run-dsh.mjs](../scripts/daily/run-dsh.mjs)。示例目录只保留兼容入口和示例配置。50 项入口与安装相关测试通过。隐藏示例目录后，脚本计划正常生成，DSH CLI 回环再次通过，未使用生产模型服务。
 
 **逐组隔离验证**　`nightly.py` 控制阶段，`candidate_inputs.py` 分仓暂存候选包，`batch_cases.py` 管理单组执行和汇总，`ascend_devices.py` 读取卡状态与退出后的资源证据，Docker 入口持有设备锁。独立分支在 Linux 上通过 307 项 Python 和 17 项 Node 校验，包括损坏的压缩包、无效参数、资源检查异常和双重失败。
+
+**动作、证据与制品**　[动作目录](../tasks/daily/scenarios.py)负责顺序、日志和报告槽位。[Connector](../tasks/daily/connector_adapters.py)按引擎、读写方式声明最低证据，探测与结果复核共用这份约定。[制品定义](../tasks/daily/artifact_specs.py)负责文件名、摘要、安装任务和配套版本。309 项 Python 与 17 项 Node 测试通过，覆盖两种包、五组配置和旧 `ucm` 标识。

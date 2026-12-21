@@ -4,7 +4,23 @@ import os
 import re
 import struct
 
-from criteria import EXTERNAL, PREFETCH
+from connector_adapters import EXTERNAL, PREFETCH, READ, WRITE, contract
+
+ERRORS = (
+    "ucm:connector_dump_submit_errors_total",
+    "ucm:connector_dump_wait_errors_total",
+    "ucm:connector_lookup_errors_total",
+    "ucm:connector_load_submit_errors_total",
+    "ucm:connector_load_wait_errors_total",
+    "ucm:connector_load_invalid_requests_total",
+)
+NATIVE_ERROR = re.compile(r"ASU .* failed:|Failed to (?:init|shutdown) ASU client:", re.I)
+LAYERWISE_CONNECTOR = re.compile(
+    r"Init UCM(?:HybridLinearAttention)?LayerWiseConnector\b|"
+    r"\bUCMHybridLinearAttentionLayerWiseConnector initialized\b"
+)
+
+
 
 METRICS = (EXTERNAL, PREFETCH)
 MC_ERROR = re.compile(r"KVClient (?:load|store|entry).*fail|failed to register buffer", re.I)
@@ -67,44 +83,71 @@ def complete_direct_load(events, tp_size=1):
             and all(len(layers) == count for (_, count), layers in workers.items()))
 
 
+def clean(deltas, logs):
+    return not (MC_ERROR.search(logs) or NATIVE_ERROR.search(logs)
+                or any(deltas.get(name, 0) for name in ERRORS))
+
+
+def fake_configured(logs, cache):
+    return (re.search(r"AsuStore::TransProviderBackend to fake\b", logs, re.I)
+            and f"AsuStore::FakeBackendPath to {cache}." in logs)
+
+
+def native(phase, deltas, logs, objects, cache):
+    names = WRITE if phase == "write" else READ
+    checks = {"no_cache_errors": clean(deltas, logs)}
+    missing = [name for name in names if name not in deltas]
+    if not LAYERWISE_CONNECTOR.search(logs) or not fake_configured(logs, cache):
+        missing.append("layerwise connector and native ASU FAKE backend logs")
+    if phase == "write":
+        checks.update(kvclient_write_observed=deltas.get(WRITE[0], 0) > 0 and bool(objects),
+                      layerwise_write_observed=deltas.get(WRITE[1], 0) > 0)
+    else:
+        checks.update(external_hit=deltas.get(READ[0], 0) > 0,
+                      kvclient_load_observed=deltas.get(READ[1], 0) > 0,
+                      layerwise_wait_completed=deltas.get(READ[2], 0) > 0)
+    return checks, missing
+
+
 def assess(case, phase, deltas, logs, events, objects, cache):
     write = phase == "write"
-    moon = case["connector"] == "mooncake"
-    checks = {"no_cache_errors": not MC_ERROR.search(logs),
+    try:
+        proof = contract(case)
+    except (ValueError, KeyError) as exc:
+        return {"no_cache_errors": clean(deltas, logs), "connector_evidence": False}, [str(exc)]
+    if proof.collector == "native_layers":
+        checks, missing = native(phase, deltas, logs, objects, cache)
+        if not write:
+            checks["written_objects_read"] = bool(objects)
+        return checks, missing
+    checks = {"no_cache_errors": clean(deltas, logs),
               "new_fake_objects" if write else "written_objects_read": bool(objects)}
     missing = []
-    if moon:
+    if proof.backend == "plugin":
         plugin = cache.parent / "runtime/plugin/lib/libkvclient_mooncake_plugin.so"
         if not re.search(r"Initialized external store:\s+" + re.escape(str(plugin)) + r"(?=\s|$)", logs):
             missing.append("KV Client Mooncake plugin initialization")
-    elif not (re.search(r"AsuStore::TransProviderBackend to fake\b", logs, re.I)
-              and f"AsuStore::FakeBackendPath to {cache}." in logs):
+    elif not fake_configured(logs, cache):
         missing.append("ASU Store FAKE path")
-    required = []
-    if case["engine"] == "vllm_ascend":
-        event = ("layer" if case["layerwise"] else "block") + ("-save" if write else "-load")
+    required = proof.write_metrics if write else proof.read_metrics
+    if proof.collector in ("layer", "block"):
+        event = proof.collector + ("-save" if write else "-load")
         if event not in events:
             missing.append(event)
-        if moon:
-            if not write:
-                required.append(EXTERNAL)
-        else:
-            required = ["ucm:save_bytes_total"] if write else ["ucm:ucm_hit_tokens_total", "ucm:load_bytes_total"]
-    elif case.get("transfer_mode") == "direct_batch_write_layer_load":
+    elif proof.collector == "direct":
         if write and "direct-save" not in events:
             missing.append("SGLang Direct Linker offload completion")
         if not write and not complete_direct_load(events, case["tensor_parallel_size"]):
             missing.append("SGLang per-layer load evidence unavailable")
-    else:
-        if not write:
-            required.append(PREFETCH)
-        if case["layerwise"]:
-            missing.append("Unsupported SGLang layerwise profile")
-        elif not re.search(r"hicache_mem_layout\s*[=:]\s*['\"]?page_first\b", logs):
+    elif proof.collector == "hicache":
+        if not re.search(r"hicache_mem_layout\s*[=:]\s*['\"]?page_first\b", logs):
             missing.append("HiCache page_first runtime layout")
+    else:
+        missing.append("Unsupported evidence collector")
     for name in required:
         if name not in deltas:
             missing.append(name)
         else:
             checks[name] = deltas[name] > 0
+    checks["connector_evidence"] = not missing
     return checks, missing

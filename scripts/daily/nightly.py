@@ -17,6 +17,8 @@ import batch_cases
 import candidate_inputs
 import artifact_mirror
 import artifact_sources
+import artifact_specs
+import connector_adapters
 import run_options
 from candidates import read_token
 import images
@@ -67,7 +69,8 @@ def expand_case(cfg, name, *, diagnose=False):
     if (not Path(row["model"]).is_absolute() or not isinstance(row["devices"], str)
             or not re.fullmatch("[0-9]+(,[0-9]+)*", row["devices"])):
         raise ValueError(f"{name} 请核对模型绝对路径及物理卡编号（resources.devices）")
-    if matrix.artifact(name, row) == "mooncake" and not Path(row["mooncake"]).is_absolute():
+    service = connector_adapters.for_case(row["profile"]).master
+    if service and not Path(row[service]).is_absolute():
         raise ValueError("请在 mooncake 指定 Mooncake 配置文件的绝对路径")
     if not isinstance(row.get("variant", "default"), str):
         raise ValueError("Invalid model variant")
@@ -337,8 +340,7 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
                 if mode == "dsh":
                     validate_dsh(env)
                 raise ValueError(f"请检查 {host_paths.ENV_FILE}，共有 {len(problems)} 项配置异常")
-        for key in ("UCM_DAILY_WHEEL_BASE", "UCM_DAILY_MOONCAKE_BASE", "UCM_RELEASE_LOCK",
-                    "UCM_STAGED_CANDIDATE"):
+        for key in (*(item.base for item in artifact_specs.ARTIFACTS.values()), "UCM_RELEASE_LOCK", "UCM_STAGED_CANDIDATE"):
             env.pop(key, None)
         env["UCM_DAILY_MC_SHA"] = cfg.get("mooncake_sha", "")
         if not check and env.get("UCM_KEEP_DAYS"):

@@ -263,3 +263,46 @@ class SuiteCopy(unittest.TestCase):
     def test_invalid_child_launch_parameters_only_reject_one_row(self):
         code, entry = self.simulate_cases(False, invalidate_first=True)
         self.assertEqual((code, entry["phase"]), (2, "configuration"))
+
+    def test_container_selects_the_same_artifact_as_the_host_and_handler(self):
+        import connector_adapters
+        import dispatch
+        import os
+
+        for name, kind, slot in (("TC-02", "wheel", "wheel"), ("TC-03", "mooncake", "plugin")):
+            case = plans.definition(name)
+            self.path.write_text(json.dumps(case))
+            command = [sys.executable, str(ROOT / "tasks/daily/case_config.py"), "--artifact", str(self.path)]
+            output = subprocess.check_output(command, text=True, timeout=10).strip()
+            release = connector_adapters.input_artifact(output)
+            self.assertEqual(output, kind)
+            self.assertIs(release, connector_adapters.input_artifact(case["connector"]))
+            self.assertEqual(output, matrix.artifact(name, {"profile": case}))
+            with patch.dict(os.environ, {"UCM_CASE_PLAN": str(self.path)}):
+                profile = dispatch.load_profile(output)
+                self.assertIn(slot, profile["tasks"]["download"]["outputs"])
+                self.assertIn(slot, profile["tasks"]["install"]["inputs"])
+                self.assertEqual(profile["tasks"]["install"]["handler"], release.installer)
+                with self.assertRaisesRegex(ValueError, "Connector"):
+                    dispatch.load_profile("wheel" if slot == "plugin" else "mooncake")
+
+    def test_every_registered_case_has_an_evidence_collector_and_known_actions(self):
+        import connector_adapters
+        import criteria
+        import dispatch
+        import scenarios
+
+        for name in plans.site_config(self.cfg)["catalog"]:
+            profile = plans.definition(name)
+            contract = connector_adapters.contract(profile)
+            runtime = dispatch.load_profile(profile["connector"])
+            steps = scenarios.action_names(profile)
+            self.assertTrue(set(steps) <= set(runtime["tasks"]))
+            self.assertEqual(len(scenarios.engine_logs(profile)), 1 + int("restart" in steps))
+            for phase, counters in (("write", contract.write_metrics), ("readback", contract.read_metrics)):
+                checks = criteria.required_checks(name, phase, profile)
+                self.assertTrue({"answer_correct", "no_cache_errors"} <= checks)
+                if contract.collector != "native_layers":
+                    self.assertTrue({"connector_evidence", *counters} <= checks)
+                if phase == "readback":
+                    self.assertIn("written_objects_read", checks)

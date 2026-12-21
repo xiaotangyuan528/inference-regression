@@ -9,6 +9,7 @@ from criteria import adapter_checks, COMMON
 from connector_adapters import ARTIFACTS as ARTIFACT, validate as validate_connector
 from engine_adapters import ENGINES, validate_launch
 import checkpoints
+import connector_adapters
 import runtime_limits
 from scenarios import MANDATORY as REQUIRED_STEPS, ordered, workflow
 import npu_policy
@@ -322,8 +323,9 @@ def site_config(overrides):
                 if len(set(cards)) != len(cards) or count > len(cards):
                     raise ValueError(f"请检查 resources.devices，需要 {count} 张不同的已分配物理卡")
                 row["devices"] = ",".join(cards[:count])
-            if profile["connector"] == "mooncake":
-                row["mooncake"] = cfg.get("mooncake", env["mooncake"])
+            service = connector_adapters.for_case(profile).master
+            if service:
+                row[service] = cfg[service] if service in cfg else env[service]
             runtime_limits.resolve({**result["defaults"], **row})
             result["cases"][name] = row
         except (ValueError, KeyError, TypeError, OSError) as exc:

@@ -8,6 +8,7 @@ from typing import Callable
 from batch_record import ERRORS, blocked, describe, save
 import host_paths
 import matrix
+import artifact_specs
 import notification_channels as channels
 import preflight
 import progress
@@ -32,7 +33,7 @@ def selected_rows(rows, resources_by_case, result, env):
             entry = blocked("release-" + issue["phase"], issue["error"])
             result["cases"][name] = dict(entry, resources=resources)
             continue
-        env["UCM_DAILY_" + kind.upper() + "_BASE"] = item["base"]
+        env[artifact_specs.get(kind).base] = item["base"]
         ready[name] = dict(rows[name], manifest_lock=item["lock"], candidate=item)
     return ready
 

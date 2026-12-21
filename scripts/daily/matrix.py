@@ -9,6 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tasks/daily"))
 import plans
 import npu_policy
+import connector_adapters
 
 ENTRY = Path(__file__).resolve().parents[1] / "run-a2-docker-daily.sh"
 
@@ -46,22 +47,15 @@ def kinds(cfg):
 
 
 def case_environment(name, row, environ, *, standalone=False):
-    plugin = artifact(name, row) == "mooncake"
-    if plugin:
-        if not environ.get("UCM_DAILY_MOONCAKE_BASE"):
-            raise ValueError("Set UCM_DAILY_MOONCAKE_BASE to the plugin Release")
-        for key in ("UCM_DAILY_SDK_SHA", "UCM_DAILY_MC_SHA"):
-            if not re.fullmatch("[0-9a-f]{40}", environ.get(key, "")):
-                raise ValueError(f"Missing source pin: {key}")
-    elif not environ.get("UCM_DAILY_WHEEL_BASE"):
-        raise ValueError("Set UCM_DAILY_WHEEL_BASE to a fixed candidate Release")
+    artifact(name, row)  # Reject a mismatched case identity before launching a process.
     if not all(isinstance(row.get(k), str) and row[k] for k in ("image", "model", "devices")):
         raise ValueError(f"{name} requires image, model and devices strings")
     profile = row.get("profile") or plans.definition(name)
     env = dict(environ, UCM_DAILY_CASE=name, UCM_DAILY_IMAGE=row["image"],
                UCM_MODEL=row["model"], UCM_TEST_NPU=row["devices"],
                UCM_DAILY_MODEL_VARIANT=row.get("variant", profile.get("variant", "default")))
-    env.pop("UCM_MOONCAKE_CONFIG", None)
+    connector_adapters.artifact(profile).isolate(env)
+    connector_adapters.service_env(profile, row, env)
     env.pop("UCM_RELEASE_LOCK", None)
     # Only a validated, frozen site or profile value may tune a v2 submission.
     launch = row.get("launch_env", {})
@@ -75,12 +69,6 @@ def case_environment(name, row, environ, *, standalone=False):
     policy = row.get("profile", {}).get("npu_policy")
     if standalone and policy:
         env["UCM_DAILY_NPU_POLICY"] = json.dumps(policy)
-    if plugin:
-        env.pop("UCM_DAILY_WHEEL_BASE", None)
-        env["UCM_MOONCAKE_CONFIG"] = row["mooncake"]
-    else:
-        env.pop("UCM_DAILY_MOONCAKE_BASE", None)
-        env.pop("UCM_DAILY_MC_SHA", None)
     for key, var in (("port", "UCM_TEST_PORT"), ("ready_seconds", "UCM_ENGINE_READY_SECONDS"),
                      ("step_seconds", "UCM_STEP_SECONDS"), ("cleanup_seconds", "UCM_CLEANUP_SECONDS"),
                      ("timeout_seconds", "UCM_DAILY_TIMEOUT"), ("shm_size", "UCM_SHM_SIZE"),

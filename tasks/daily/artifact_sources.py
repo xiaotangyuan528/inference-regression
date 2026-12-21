@@ -3,6 +3,7 @@ from pathlib import Path
 import re
 
 import plans
+import artifact_specs
 
 CONFIG = plans.ROOT / "config/sources.json"
 
@@ -21,7 +22,7 @@ def _branch(value):
         _part(part)
 
 
-KINDS = ("wheel", "mooncake")
+KINDS = tuple(artifact_specs.ARTIFACTS)
 
 
 def _spec(data, kind, path):

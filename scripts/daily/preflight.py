@@ -13,6 +13,7 @@ from a2_weights import checked_size
 # Keep the public diagnostic functions used by the existing A2 probe.
 from ascend_devices import cards, card_models, device_snapshot, release_state, snapshot
 import checkpoints
+import connector_adapters
 import runtime_limits
 from images import Catalog
 from host_paths import ENV_FILE, SITE, Problems, check_space, master_endpoint, mount_dir
@@ -164,9 +165,10 @@ def inspect(row, name, env, archive, catalog=None):
         device_info = hardware(row, archive)
     except Problems as exc:
         issues.extend(exc.issues)
-    if profile["connector"] == "mooncake":
+    service = connector_adapters.for_case(profile).master
+    if service:
         try:
-            master(row["mooncake"])
+            master(row[service])
         except (OSError, ValueError, KeyError, OverflowError, TypeError):
             field = f"cases.{name}.mooncake" if row.get("legacy") else "mooncake"
             issues.append(f"Mooncake 配置或 Master 不可用。检查 {site} 的 {field}，"
