@@ -73,7 +73,7 @@ esac
         cmd = ["bash", str(ROOT / "scripts/build-daily-image.sh")]
         subprocess.run(cmd, env=env, check=True, capture_output=True, timeout=15)
         self.assertEqual(set((self.root / "context").read_text().splitlines()),
-                         {"docker/daily/Dockerfile", "scripts/restore-daily-tools.sh",
+                         {"docker/daily/Dockerfile", "scripts/restore-daily-tools.sh", "docker/daily/ascend_swiglu.py",
                           "scripts/daily/toolchain.json", "scripts/daily/toolchain.py"})
         args = (self.root / "loopback").read_text()
         self.assertIn("--network\nnone", args)
@@ -134,6 +134,11 @@ esac
         result = subprocess.run(cmd, env=env, check=True, capture_output=True, text=True, timeout=10)
         self.assertIn("DAILY_IMAGE=" + self.env["UCM_DAILY_IMAGE"], result.stdout)
         self.assertIn("kvclient.daily.base=" + base, (self.root / "build").read_text())
+        self.assertNotIn("ASCEND_SWIGLU_FIX", (self.root / "build").read_text())
+        for family in ("a2", "a3", "a5"):
+            subprocess.run(cmd, env=dict(env, UCM_INSTALL_ENVIRONMENT=family),
+                           check=True, capture_output=True, timeout=10)
+            self.assertEqual("ASCEND_SWIGLU_FIX=1" in (self.root / "build").read_text(), family == "a5")
         env["FIRST_LAYER"] = "other"
         bad = subprocess.run(cmd, env=env, capture_output=True, timeout=10)
         self.assertNotEqual(bad.returncode, 0)

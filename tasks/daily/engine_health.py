@@ -12,6 +12,7 @@ import time
 MESSAGES = {
     "kv-cache-memory": "KV cache memory exhausted during engine startup. KV 缓存分配失败",
     "device-oom": "设备显存分配失败",
+    "ascend-triton-swiglu-bf16": "Triton 编译 SwiGLU 时 sigmoid 收到了 BF16，请核对 vLLM-Ascend 修复 #19519",
     "ascend-swiglu-limit": "CANN EZ0026，DequantSwigluQuantV2 的 clamp_limit 必须为正的有限值，请核对 W8A8、MC2 及专家并行配置",
     "ascend-weightnz-config": "CANN EZ1013，未找到 GroupedMatmulSwigluQuantWeightNZ 算子配置，请核对镜像及融合开关",
     "quantization-mismatch": "模型权重量化方式与启动参数冲突",
@@ -57,6 +58,38 @@ def bounded_text(path, *, tail=False):
             return stream.read(BLOCK).decode("utf-8", errors="replace")
     except OSError:
         return ""
+
+
+def diagnose(path, fallback=None):
+    """Search a failed run once, across chunks, without relaying arbitrary log text."""
+    if fallback not in (None, "worker-died", "engine-core", "engine-exited", "readiness-timeout"):
+        return fallback
+    flags = set()
+    markers = {"ValueError: Expected dtype ['fp16', 'fp32'] but got bf16",
+               "swiglu_quant.py", "tl.sigmoid(x1)", "triton.compiler.errors.CompilationError"}
+    try:
+        if not stat.S_ISREG(path.lstat().st_mode):
+            return fallback
+        mode = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        with os.fdopen(os.open(path, mode), "rb") as stream:
+            overlap = ""
+            # First 32 MiB plus the separate tail sample cover noisy multi-worker logs.
+            for _ in range(256):
+                raw = stream.read(BLOCK)
+                if not raw:
+                    break
+                text = overlap + raw.decode("utf-8", errors="replace")
+                overlap = text[-512:]
+                flags.update(m for m in markers if m in text)
+                if flags == markers:
+                    return "ascend-triton-swiglu-bf16"
+                code = failure_code(text)
+                if code and code not in {"engine-core", "worker-died"}:
+                    return code
+                fallback = fallback or code
+    except OSError:
+        pass
+    return fallback
 
 
 def log_stats(text):

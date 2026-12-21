@@ -11,7 +11,7 @@ import time
 from evidence import valid_session_name
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tasks/daily"))
-from engine_health import MESSAGES, bounded_text, failure_code, log_stats
+from engine_health import MESSAGES, bounded_text, diagnose, failure_code, log_stats
 
 ENGINES = {"start": "write-engine", "restart": "readback-engine"}
 LABELS = {"download": "校验候选包", "source": "拉取源码", "build": "构建", "install": "安装",
@@ -69,9 +69,8 @@ def details(run, phase, steps):
     code = recorded.get("code")
     if not isinstance(code, str) or code not in MESSAGES:
         code = None
-    if code not in ("kv-cache-memory", "quantization-mismatch", "device-oom", "address-in-use",
-                    "ascend-weightnz-config", "ascend-swiglu-limit"):
-        code = failure_code(text) or code
+    if code in (None, "worker-died", "engine-core", "engine-exited", "readiness-timeout"):
+        code = diagnose(log, failure_code(text) or code)
     if code:
         stats = log_stats(text)
         kv = recorded.get("kvAvailableGiB")

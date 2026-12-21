@@ -27,6 +27,10 @@ pins=$(python3 scripts/daily/toolchain.py)
 read -r node_pin dsh_pin wrapt_pin <<<"$pins"
 build=(--build-arg NODE_VERSION="$node_pin" --build-arg DSH_VERSION="$dsh_pin"
        --build-arg WRAPT_VERSION="$wrapt_pin" --build-arg ENGINE_IMAGE="$base" --label "kvclient.daily.base=$ENGINE_IMAGE" -t "$OUTPUT_IMAGE")
+# Only the 950 vLLM site requests the reviewed v0.30.0 kernel compatibility fix.
+if [[ ${UCM_INSTALL_ENVIRONMENT:-} == a5 ]]; then
+  build+=(--build-arg ASCEND_SWIGLU_FIX=1 --label kvclient.daily.swiglu_recipe=06aac4532fc338f4db85c4cc71a0d84074de5f15)
+fi
 if [[ -n ${UCM_DAILY_TOOLS_DIR:-} ]]; then
   inputs=$(realpath -e "$UCM_DAILY_TOOLS_DIR")
   pins=$(python3 scripts/daily/toolchain.py node_file node_sha dsh_file dsh_sha wrapt_file wrapt_sha)
@@ -39,10 +43,10 @@ if [[ -n ${UCM_DAILY_TOOLS_DIR:-} ]]; then
     [[ $(cat dsh.sha256) == "$dsh_sha" ]] || { echo 'FAILED: unexpected DSH toolchain digest' >&2; exit 2; }
     printf '%s  %s\n' "$node_sha" "$node" "$wrapt_sha" "$wrapt" "$dsh_sha" "$dsh" | sha256sum -c -
   )
-  tar -cf - docker/daily/Dockerfile.offline scripts/daily/{toolchain.py,toolchain.json,fixed-tools.sh} -C "$inputs" "$node" "$dsh" "$wrapt" |
+  tar -cf - docker/daily/ascend_swiglu.py docker/daily/Dockerfile.offline scripts/daily/{toolchain.py,toolchain.json,fixed-tools.sh} -C "$inputs" "$node" "$dsh" "$wrapt" |
     docker build -f docker/daily/Dockerfile.offline --network=none "${build[@]}" -
 else
-  tar -cf - docker/daily/Dockerfile scripts/restore-daily-tools.sh scripts/daily/{toolchain.py,toolchain.json} |
+  tar -cf - docker/daily/ascend_swiglu.py docker/daily/Dockerfile scripts/restore-daily-tools.sh scripts/daily/{toolchain.py,toolchain.json} |
     docker build -f docker/daily/Dockerfile "${build[@]}" -
 fi
 image=$(docker image inspect "$OUTPUT_IMAGE" --format '{{.Id}}')

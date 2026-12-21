@@ -4,6 +4,7 @@ FROM ${ENGINE_IMAGE}
 ARG NODE_VERSION
 ARG DSH_VERSION
 ARG WRAPT_VERSION
+ARG ASCEND_SWIGLU_FIX=0
 SHELL ["/bin/bash", "-eo", "pipefail", "-c"]
 ENV UCM_PREPARED_TOOLS=/opt/ucm-daily-tools
 ADD node-${NODE_VERSION}-linux-arm64.tar.gz /opt/ucm-daily-tools/
@@ -16,4 +17,6 @@ RUN test "$(uname -m)" = aarch64 && \
     printf '%s\n' 'export PATH=/opt/ucm-daily-tools/node-'"$NODE_VERSION"'-linux-arm64/bin:/opt/ucm-daily-tools/dsh/node_modules/.bin:"$PATH"' \
         'export DSH_HOME=/opt/ucm-daily-tools/dsh-home' > /opt/ucm-daily-tools/env.sh && \
     source /opt/ucm-daily-tools/check.sh
+COPY docker/daily/ascend_swiglu.py /opt/ucm-daily-tools/ascend_swiglu.py
+RUN if [[ "$ASCEND_SWIGLU_FIX" == 1 ]]; then python3 /opt/ucm-daily-tools/ascend_swiglu.py --inside-image; fi
 LABEL kvclient.daily.node="${NODE_VERSION}" kvclient.daily.dsh="${DSH_VERSION}"

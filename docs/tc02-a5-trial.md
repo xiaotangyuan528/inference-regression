@@ -4,6 +4,12 @@
 
 **A5 现场已通过八卡预检、rc10 下载和安装，首次启动时遇到 CANN 算子错误。** 权重已加载。缓存写入、重启回读与模型回答均尚未验证。
 
+## 2026-12-21 第三次联调
+
+脚本批次 `71382605-5b8a-42e6-9cb5-e872ead86739` 的 `write-engine-argv.json` 已确认 TP8、关闭 GMM 融合且未启用专家并行。启动 186.554 秒后失败。日志第 572 行及下游编译栈指向 `swiglu_quant.py` 的 `tl.sigmoid(x1)`，内部指数运算不接受 BF16。引擎在显存探测用的模拟前向过程中触发此错误，未执行缓存测试。
+
+A5 构建镜像时按 [vLLM-Ascend #19519](https://github.com/vllm-project/vllm-ascend/commit/06aac4532fc338f4db85c4cc71a0d84074de5f15) 将 sigmoid 的输入临时转换为 FP32。保留 W8A8 权重、全局数据类型与输出类型。在独立 Docker 层核验 v0.30.0 原文件与修复结果的 SHA-256，已修复时无需重复改动，未知文件拒绝修改。原基础镜像和已固定的成品镜像不变。需在 A5 重建测试镜像，确认出现 `ASCEND_SWIGLU=fp32-sigmoid` 并重跑；尚无修复后实机结论。
+
 ## 2026-12-21 第二次联调
 
 A5 批次 `feea54f9-5195-4bcc-9e2b-4e8be8835867` 使用脚本模式、TP8、W8A8 和 rc10。下载、安装通过，首次启动 182.513 秒后退出。现场 `output/write-engine.log` 第 658 行记录 `aclnnDequantSwigluQuantV2` 的 `EZ0026`，clamp_limit 收到 0。未进入业务请求。

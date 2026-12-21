@@ -77,6 +77,17 @@ class Health(unittest.TestCase):
             code, stats = engine.wait(self.log, 0, 1, 10)
         self.assertEqual((code, stats["kvAvailableGiB"]), ("kv-cache-memory", -1.48))
 
+    def test_specific_triton_diagnosis_on_failure_only(self):
+        markers = ("ValueError: Expected dtype ['fp16', 'fp32'] but got bf16\n"
+                   "triton.compiler.errors.CompilationError: at 38:19:\n"
+                   "swiglu_quant.py:86\nout = x1 * tl.sigmoid(x1) * x2\n")
+        self.assertIsNone(engine.failure_code(markers))
+        self.log.write_text("x" * (engine.BLOCK - 19) + markers + "y" * engine.BLOCK
+                            + "\nEngineCore failed to start.\n")
+        self.assertEqual(progress.details(self.run, "start", {})["failure"]["code"], "ascend-triton-swiglu-bf16")
+        self.log.write_text(markers.replace("swiglu_quant.py", "elsewhere.py"))
+        self.assertIsNone(engine.diagnose(self.log))
+
     def test_live_parent_and_delayed_cause(self):
         self.log.write_text("EngineCore failed to start.\n")
         def append(_):

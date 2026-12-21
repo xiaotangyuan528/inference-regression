@@ -14,6 +14,7 @@
 
 - 蓝区 UCM Fork 中的 Wheel 标签已有提交，但未查到对应的推送构建。已通过[只读 ARM64 构建](https://github.com/xiaotangyuan528/inference-regression/actions/runs/50718556360)补齐 [Wheel rc11](https://github.com/xiaotangyuan528/unified-cache-management/releases/tag/kvclient-ascend-0.1.0rc11)。实测匿名下载并校验该 Wheel 和 [Mooncake 插件 rc4](https://github.com/xiaotangyuan528/Mooncake/releases/tag/kvclient-mooncake-0.1.0rc4)，两者均对应官方 KV Client 提交 `9ab97778d52d349bc8d257a4ab346fe7ebd91959`。这两份候选配套供不同 Connector 使用，未放行周版。
 - 新增蓝区补构建流程。只有获授权的出包入口才能在标签缺少触发记录时调用。先核对标签、源码和工作流，再校验构建产物，上传完整后发布测试预发行版。已运行、已失败或已取消的原任务均不由补构建替代。绿区继续只读下载。生产者异常按仓库隔离。
+- A5 手动脚本批次 `71382605-5b8a-42e6-9cb5-e872ead86739` 在关闭专家并行后切换到了 Triton 路径，BF16 输入触发了 SwiGLU 编译异常。已在 A5 派生镜像中加入[上游单行修复](https://github.com/vllm-project/vllm-ascend/commit/06aac4532fc338f4db85c4cc71a0d84074de5f15)的构建步骤，核对原版与修复版摘要，并用两批现场日志分别复现两种故障分类。27 项离线回归通过。A5 运行仍需验证，详见[现场记录](tc02-a5-trial.md)。
 - A5 手动脚本批次 `feea54f9-5195-4bcc-9e2b-4e8be8835867` 下载并安装了 rc10，首次启动用时 182.513 秒。关闭融合后，W8A8 路径在 `aclnnDequantSwigluQuantV2` 收到零值 `clamp_limit`，触发 `EZ0026`。本次配置只在 A5 W8A8 上关闭专家并行，保留 TP8、逐层与 FAKE 路径。待真机核对引擎启动和写入回读，不能从离线参数检查推断已恢复。
 
 ### 2026-12-21　A5 首次加载与共享策略
