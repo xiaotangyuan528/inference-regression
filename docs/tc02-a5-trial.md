@@ -21,7 +21,7 @@
 
 [KV Client 独立脚本](https://github.com/ModelEngine-Group/unified-cache-management/blob/d157c5d69c4cba95bdff561d53615cc3b2e6a6b5/kv_semantics/kv_test/build.sh) 从子工程配置，未指定 `ASCEND_SUPPORTS_REGISTER_PIN`。干净构建且无额外选项时，宏未定义，进入 [aclrtHostRegister 分支](https://github.com/ModelEngine-Group/unified-cache-management/blob/d157c5d69c4cba95bdff561d53615cc3b2e6a6b5/kv_semantics/src/common/runtime/ascend/ascend_buffer.cc#L74-L90)。[UCM 根构建](https://github.com/ModelEngine-Group/unified-cache-management/blob/d157c5d69c4cba95bdff561d53615cc3b2e6a6b5/CMakeLists.txt#L21) 默认打开开关。rc10 和 rc11 的动态库均使用 V2。已有构建目录可能保留旧缓存值，最终以实际装载的动态库为准。
 
-A5 后续复验选择 [rc12 构建配置](https://github.com/xiaotangyuan528/unified-cache-management/commit/d627eb4328b439e470bfede69e5f2688af02b333)。沿用 rc11 官方源码 `9ab97778`，在候选 Wheel 构建时显式设置 `ASCEND_SUPPORTS_REGISTER_PIN=OFF`，核对 `libkv_transport.so` 使用普通映射接口。这个开关同时影响同次根构建的 UCM 传输目标。rc12 需单独执行 TC-02 并留存报告，不能沿用第七次联调结论。
+A5 原始源码复验采用 [rc13 独立编译脚本](https://github.com/xiaotangyuan528/unified-cache-management/blob/4d870f9d3267bd1260a99ab1df6ca9dc10ec408a/.github/kvclient/build_ascend.py)。沿用 rc11 官方源码 `9ab97778`，对照团队的 `kv_test/build.sh`，只在独立的 `kv_semantics` 构建目录显式设置 `ASCEND_SUPPORTS_REGISTER_PIN=OFF`。只读校验已发布的 rc11 包，以其 UCM 内容为基础，将三份独立编译的动态库与包元数据写入新 Wheel。核对 `libkv_transport.so` 使用普通映射接口，并检查原 UCM 文件的字节内容。全局修改选项会影响同次根构建的 UCM 传输目标，rc12 方案已停用。rc13 需单独执行 TC-02 并留存报告，不能沿用第七次联调结论。
 
 ## 2026-12-21 第六次联调
 
