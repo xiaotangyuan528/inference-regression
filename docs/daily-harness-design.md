@@ -1,6 +1,6 @@
 # 核心功能每日构建守护 Harness 方案与进展
 
-更新于 2026-12-21 · [用例清单与接入规范](../testcases/README.md) · [A2 部署与验收](nightly.md) · [历史验证记录](daily-evidence-history.md) · [框架解耦审查与实施清单](daily-decoupling-review.md)
+更新于 2026-12-21 · [用例清单与接入规范](../testcases/README.md) · [A2 部署与验收](nightly.md) · [A5 联调记录](tc02-a5-trial.md) · [历史验证记录](daily-evidence-history.md) · [框架解耦审查与实施清单](daily-decoupling-review.md)
 
 ## 01 目标与当前进展
 
@@ -169,6 +169,16 @@ python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 
 ## 04 阶段性验证与能力边界
 
+### A5 手动联调 · 2026-12-21
+
+[TC-02 现场问题与缺陷记录](tc02-a5-trial.md)列出现场现象、处理、回归与剩余风险。使用 [A5 资源配置](../environments/a5.yaml) 和同一份 TC-02，保留 W8A8、TP8、逐层写入和重启回读判据。现场已验证基础镜像标识与依赖发现、脚本及工具包下载。当前为脚本联调，无正式验收结论。
+
+| 问题 | 结论 |
+|---|---|
+| 950PR 八卡全部报健康或 HBM 信息缺失 | 确认是设备表解析缺陷。已支持分列型号和无 Chip 的进程行，现场复测可读取每卡剩余 HBM |
+| 第二次预检要求 111,412 MB，最低剩余 76,658 MB | 原 85% 预算触发保护。新增单次共享预算，按 50% 复核后需要 65,536 MB，实际分配仍需运行验证 |
+| 证书、静默下载和共享入口 | 单独记录信任链与操作问题。临时例外和共享模式不改变正式站点策略 |
+
 ### TC-02 切换 W8A8 主模型 · 2026-12-21
 
 [8 卡部署包 tc02-a2-20261221.2](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261221.2)使用[框架提交 b889395](https://github.com/xiaotangyuan528/inference-regression/commit/b88939560dd67ac82763171cf78d7171daf58d1a)。现有站点使用 `update-tc02.pyz`，新装使用 `install.py`。附件摘要见 [SHA256SUMS](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261221.2/SHA256SUMS)。
@@ -307,7 +317,7 @@ python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 |---|---|---|
 | 1. 固定 A2 环境 | 按[下载说明](tc02-download.md)核对版本和 SHA-256，准备镜像、8 卡、权重、证书和通知配置。仅 DSH 需要模型网关 | 实际镜像完整 ID 已固定，预览只启用 TC-02，正式预检通过 |
 | 2. 跑通 TC-02 | 在 A2 用固定镜像、W8A8-QuaRot、TP8 和 `script` 运行，保留当轮输入与报告 | 两次回答均符合预期，逐层写入、重启后外部命中及加载完成有证据，报告可复核，设备已释放 |
-| 3. 优先解耦 | 按[清单 P0](daily-decoupling-review.md#9-问题清单与实施顺序)先补回归用例，再逐项修改 | 生效配置与启动参数一致，同名权重可分别定位，独立组故障不阻断其余就绪组。对照第 2 步复测 |
+| 3. 解耦对照 | 对照[独立分支清单](daily-decoupling-review.md#11-独立分支验证记录)复测相同版本与配置 | 生效配置与启动参数一致，同名权重可分别定位，独立组故障不阻断其余就绪组。对照第 2 步复测 |
 | 4. 验收定时看护 | 按[验收流程](nightly.md#a2-验收操作)执行一次异常演练，让下一轮由定时器触发 | [验收报告](../scripts/daily/tc02_acceptance.py)核对系统日志、候选、任务执行记录、答案、缓存证据、资源释放和两次实际收件 |
 | 5. 扩大范围 | 四组单独验证后逐个加入清单，复测单仓缺包和单组异常 | 其他可执行组继续运行，汇总能定位各组失败原因，下一批可恢复 |
 | 6. 迁移和发布 | 在蓝区核对硬件和镜像兼容性，替换通知适配器，在授权环境演练出包与放行 | 同一套用例和入口运行。缺组、错包或证据不足阻断 RC，重复执行不重复发布 |
@@ -332,13 +342,3 @@ python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 **归档复查与发布**　`daily.py report --batch batch.批次号 --verify` 只校对当轮执行快照、用例定义及可选的 `verify.py` 内容摘要。复查不会重跑脚本，也不授予发布权限。v2 站点按启用范围计算执行配置摘要。发布日期变更不会重写历史结论，现行规则与快照不符时拒绝放行。发布配置缺失时保留可执行用例结果，阻断发布并报告配置异常。通知渠道按端点协议选择代理，验收仍分别列出调度、服务回执与人工收件。
 
 **部署与工具版本**　[工具版本清单](../scripts/daily/toolchain.json)统一提供 Node、DSH 和 wrapt 的版本及离线 SHA-256。[打包工具](../scripts/daily/package_tc02.py)从指定的干净提交构建，在独立输出目录生成安装器。仓库内 `install.py` 不写发布包摘要，首次安装从 Release 下载。升级包只接受[兼容版本](../config/upgrade-bases.json)或相同提交。`--model` 保留单组升级，`--case-model` 按启用的用例编号校验路径，有共享路径冲突时拒绝更新。
-
-**A5 单次验证**　新增显式选择的 `environments/a5.yaml`，默认权重为 `/home/models/MiniMax-M2.7-w8a8-QuaRot`，保留 TP8 和逐层验证。A5 试验配置只接受同型号 950 系列设备，不继承 910B3 的 AIV 选项。两类环境同用 TC-02。基础镜像探测不挂卡、不挂模型、不联网。隔离环境验证配置和拦截逻辑，尚无真实 A5 验收结果。
-
-**手动试跑**　`bash deploy/daily/manual-tc02.sh a5` 在独立目录按提交 `df4aa5b` 和 `0.1.0rc10` 走现有每日入口。可替换为 `a2`。复用工具包内的 ARM64 依赖，基础镜像由目标机器提供。`script` 模式关闭通知、出包和发布，无需安装或启用定时服务。Linux 模拟 950 设备与镜像后已核对真实 Wheel 和模型挂载参数，实际推理与回读需要现场验证。
-
-**A5 现场补充**　`npu-smi 25.6.0` 的 950PR 表格将卡号与型号分列，进程行没有芯片号。已按现场格式校验，最低空闲 HBM 为 125492 MB，独占模式只拦截有进程的卡。临时试跑的 `--shared` 仅对调用生效，在首次预检、计划和实际执行使用相同策略。此模式不得用于放行。
-
-**共享试跑入口**　`TC02_SHARED=1 bash deploy/daily/manual-tc02.sh a5` 显式使用共享，`TC02_TOOLS_ARCHIVE` 可指向已下载的 `tc02-a2.tar`。复用前重新核对摘要。模拟 950PR 现场进程表后，首次检查、预览和实际运行使用同一共享策略，临时站点文件仍默认独占。
-
-**共享显存预算**　首次检查与临时站点生成复用同一个资源设置。根据八卡空闲快照，最低空闲 76658 MB，85% 需要 111412 MB。临时取 50% 时每卡需要 65536 MB，仍需再次核对设备和实际引擎分配。
