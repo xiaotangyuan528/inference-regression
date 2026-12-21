@@ -23,13 +23,14 @@ import time
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
-TAG = "tc02-a2-20261218.8"
+TAG = "tc02-a2-20261221.1"
 # The release builder pins the standalone copy after it has the final Git bundle and tar digest.
-COMMIT = "8367a68f33de04725dd403ebd71d1fc750fea6ee"
+COMMIT = ""
 ARCHIVE = "tc02-a2.tar"
 URL = f"https://github.com/xiaotangyuan528/inference-regression/releases/download/{TAG}/{ARCHIVE}"
-SIZE = 236625920
-SHA256 = "b14e4dc4793bea5199f0f5b07fb21767433a2f418b0de1289ad3a0f5060f8ef3"
+SIZE = 0
+SHA256 = ""
+CANDIDATE_PINS = {}
 PARSER_SHA256 = "a39839e08cdc76f859303c6eed20e83b44c83cf5b81e7b6cef71d91abf31a416"
 CHUNK = 4 * 1024 * 1024
 ROOT = Path("/opt/inference-regression")
@@ -221,7 +222,8 @@ def prepare(command, **inputs):
     env = os.environ.copy()
     for key in ("BASH_ENV", "ENV", "PYTHONPATH", "PYTHONHOME", "GITHUB_TOKEN", "GH_TOKEN",
                 "UCM_BUILD_TOKEN_FILE", "UCM_DSH_API_KEY", "UCM_XIAOLUBAN_TOKEN", "UCM_INSTALL_WORK_ROOT",
-                "UCM_DSH_MODEL", "UCM_DSH_UPSTREAM", "UCM_INSTALL_MODE", "UCM_INSTALL_NOTIFY", "UCM_INSTALL_SITE", "UCM_DAILY_DRILL"):
+                "UCM_DSH_MODEL", "UCM_DSH_UPSTREAM", "UCM_INSTALL_MODE", "UCM_INSTALL_NOTIFY", "UCM_INSTALL_SITE",
+                "UCM_INSTALL_IMPORT_PROXY", "UCM_INSTALL_PUBLIC_PINS", "UCM_DAILY_DRILL"):
         env.pop(key, None)
     env.update(UCM_AUTO_BUILD="0", UCM_RC_PUBLISH="0", UCM_INSTALL_ROOT=str(ROOT), UCM_SITE_DIR=str(SITE), **inputs)
     rc = subprocess.run(["bash", *command], env=env).returncode
@@ -279,6 +281,9 @@ def main(argv=None):
     parser.add_argument("--archive", type=Path, help="指定本地 tc02-a2.tar，默认查找当前目录和脚本目录")
     parser.add_argument("--ca-bundle", type=Path, help="下载用的可信 CA，默认读取 UCM_CA_BUNDLE")
     parser.add_argument("--insecure-downloads", action="store_true", help="仅跳过部署包下载的证书校验，仍核对内置 SHA-256")
+    parser.add_argument("--import-https-proxy", action="store_true", help="首次安装将当前 HTTPS 代理存入本机 daily.env")
+    parser.add_argument("--site-insecure-downloads", action="store_true",
+                        help="首次安装仅为本站的 GitHub 公开候选启用证书例外，仍需随包固定的清单摘要")
     parser.add_argument("--install-root", type=Path, help="框架绝对路径，默认 /opt/inference-regression")
     parser.add_argument("--site-dir", type=Path, help="配置目录，默认 /etc/ucm-daily，首次安装后固定")
     args = parser.parse_args(argv)
@@ -300,6 +305,15 @@ def run(args):
         raise ValueError("未找到本地包，请将 tc02-a2.tar 与脚本放在一起或指定 --archive")
     deploying = not (args.download_only or args.verify_only)
     custom = any(value is not None for value in (args.mode, args.model, args.image, args.work_root, args.notify, args.site))
+    network_setup = args.import_https_proxy or args.site_insecure_downloads
+    if network_setup and (not deploying or args.check or (SITE / "nightly.json").exists()):
+        raise ValueError("站点网络选项仅供首次部署。已有站点用 deploy/daily/tc02.sh settings")
+    if args.site_insecure_downloads and (not CANDIDATE_PINS or not isinstance(CANDIDATE_PINS, dict)
+            or any(k not in {"wheel", "mooncake"} or not isinstance(v, str) or not re.fullmatch("[0-9a-f]{64}", v)
+                   for k, v in CANDIDATE_PINS.items())):
+        raise ValueError("部署包缺少有效的可信候选清单摘要，请使用可信 CA")
+    if args.import_https_proxy and not (os.getenv("https_proxy") or os.getenv("HTTPS_PROXY")):
+        raise ValueError("请在能够访问 GitHub 的终端设置 https_proxy，或去掉 --import-https-proxy")
     if args.site and (args.mode or args.image or args.model or os.getenv("UCM_DAILY_IMAGE")
                       or os.getenv("ENGINE_IMAGE") or os.getenv("UCM_MODEL")):
         raise ValueError("--site 请在 JSON 中统一设置 mode、images 和 models，不可同时指定单镜像参数")
@@ -349,6 +363,10 @@ def run(args):
                                          ("UCM_INSTALL_WORK_ROOT", args.work_root), ("UCM_INSTALL_MODE", args.mode),
                                          ("UCM_INSTALL_NOTIFY", args.notify))
                        if v is not None}
+            if args.import_https_proxy:
+                options["UCM_INSTALL_IMPORT_PROXY"] = "1"
+            if args.site_insecure_downloads:
+                options["UCM_INSTALL_PUBLIC_PINS"] = json.dumps(CANDIDATE_PINS)
             if args.site:
                 if (args.site.is_symlink() or not args.site.is_file() or args.site.suffix != ".json"
                         or args.site.stat().st_size > 1048576):

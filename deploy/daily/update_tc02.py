@@ -15,7 +15,8 @@ ROOT = Path("/opt/inference-regression")
 SITE = Path("/etc/ucm-daily")
 BASES = {"bed332b77644f45ef4c22ad8f13b4181e0cdba06",  # .5
          "2c080d326fd1281f77affcc3f320ea13f463f2f5",  # .6
-         "68e8d2bba8a3d98b3b9eceaf863f954c17811069"}  # .7
+         "68e8d2bba8a3d98b3b9eceaf863f954c17811069",  # .7
+         "8367a68f33de04725dd403ebd71d1fc750fea6ee"}  # .8
 PARSER = "a39839e08cdc76f859303c6eed20e83b44c83cf5b81e7b6cef71d91abf31a416"
 
 
@@ -30,7 +31,8 @@ def read_kit(path):
         data = archive.read("framework.bundle")
         pins = json.loads(archive.read("pins.json"))
     if (not re.fullmatch("[0-9a-f]{40}", pins["target"]) or sha256(data).hexdigest() != pins["bundle"]
-            or (pins.get("wheel") is not None and not re.fullmatch("[0-9a-f]{64}", pins["wheel"]))):
+            or any(pins.get(key) is not None and not re.fullmatch("[0-9a-f]{64}", pins[key])
+                   for key in ("wheel", "mooncake"))):
         raise ValueError("更新包校验失败")
     return pins, data
 
@@ -110,6 +112,8 @@ def main(argv=None):
         if not pins.get("wheel"):
             raise ValueError("此更新包未提供可信 Wheel 清单摘要，需使用可信 CA")
         options += ["--insecure-downloads", "--wheel-manifest-sha256", pins["wheel"]]
+        if pins.get("mooncake"):
+            options += ["--mooncake-manifest-sha256", pins["mooncake"]]
     upgrade(root, pins["target"], data)
     print("代码已核对，沿用现有模型、固定镜像及服务单元。", flush=True)
     cli = ["bash", str(root / "deploy/daily/tc02.sh")]

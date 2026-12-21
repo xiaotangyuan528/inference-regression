@@ -72,9 +72,7 @@ def expand_case(cfg, name, *, diagnose=False):
     alias = row["image_alias"] = row["image"]
     row["legacy"] = cfg.get("version") != 2
     try:
-        row["image"], row["image_source"] = images.image_spec(cfg["images"][alias])
-        if not re.fullmatch("sha256:[0-9a-f]{64}", row["image"]):
-            raise ValueError
+        row["image"], row["image_source"] = images.pinned_spec(cfg["images"][alias])
     except (KeyError, ValueError, TypeError):
         reason = f"images.{alias} 需要固定成品镜像完整 ID（sha256: 加 64 位十六进制）"
         if not diagnose:
@@ -294,6 +292,8 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
     staging = None
     try:
         raw = config.read_bytes()
+        if options.all_cases and not check:
+            raise ValueError("--all 仅用于预览和预检，不允许直接执行全部用例")
         result.update(trial=options.trial, selection=options.describe())
         cfg = options.configure(config, raw)
         mode = plans.execution_mode(cfg)
@@ -316,6 +316,7 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
         result["configurationSha256"] = plans.configuration_digest(cfg, raw, policy)
         enabled = matrix.enabled_cases(cfg)
         result["enabledCases"] = list(enabled)
+        result["scheduledCases"] = cfg.get("scheduled_cases", list(enabled))
         result["inactiveCases"] = sorted(set(matrix.catalog(cfg)) - set(enabled))
         result["missingReleaseCases"] = sorted(set(policy["wheel_required"]) - set(enabled))
         result["artifacts"] = {}
@@ -568,6 +569,8 @@ def describe_check(folder, env):
             print(f"IMAGE={data['image']} MODEL={data['model']} TP={data['tpSize']}")
             if data.get("modelPath"):
                 print(f"模型路径 {data['modelPath']}，权重 {data['weightBytes'] / 2**30:.2f} GiB")
+    if report.get("trial") and report.get("scheduledCases"):
+        print("本次仅检查所选用例。每日清单保持为 " + ", ".join(report["scheduledCases"]))
     print(f"CHECK_RESULT={report['status']} 预检不计入正式验收。")
 
 
@@ -576,7 +579,8 @@ def preview(config, *, shared=False, options=None):
     options = options or run_options.Selection(shared=shared)
     cfg = options.configure(config, raw)
     selected = matrix.enabled_cases(cfg)
-    overview = dict(trial=options.trial, selection=options.describe(), mode=plans.execution_mode(cfg), enabledCases=list(selected), cases={},
+    overview = dict(trial=options.trial, selection=options.describe(), mode=plans.execution_mode(cfg),
+                    scheduledCases=cfg.get("scheduled_cases", list(selected)), enabledCases=list(selected), cases={},
                     configurationSha256=plans.configuration_digest(cfg, raw),
                     missingReleaseCases=sorted(set(plans.rules()["wheel_required"]) - set(selected)))
     errors = {}
@@ -586,8 +590,14 @@ def preview(config, *, shared=False, options=None):
                 raise ValueError(cfg["errors"][name])
             row = cfg["cases"][name]
             profile = row.get("profile") or plans.definition(name)
+            try:
+                images.pinned_spec(cfg["images"][row["image"]])
+                pinned = True
+            except (KeyError, TypeError, ValueError):
+                pinned = False
             overview["cases"][name] = dict(
-                enabled=name in selected, image=row["image"], model=row["model"],
+                enabled=name in selected, scheduled=name in overview["scheduledCases"],
+                image=row["image"], imagePinConfigured=pinned, model=row["model"],
                 devices=row.get("devices", cfg["defaults"]["devices"]),
                 exclusive=cfg["defaults"].get("exclusive", True),
                 minFreeHBMmb=row.get("min_free_hbm_mb", cfg["defaults"]["min_free_hbm_mb"]),
@@ -619,6 +629,8 @@ def main():
         options = run_options.parse(args)
     except ValueError as exc:
         parser.error(str(exc))
+    if options.all_cases and not (args.check or args.plan):
+        parser.error("--all 仅用于 --check 或 --plan")
     if args.plan:
         try:
             return preview(args.config, options=options)

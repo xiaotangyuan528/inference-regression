@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 import matrix
+from host_paths import master_endpoint
 from engine_adapters import ENGINES
 from connector_adapters import CONNECTORS
 
@@ -52,6 +53,14 @@ def image_spec(spec):
             r"[a-z0-9][a-z0-9.-]*(?::[0-9]+)?/[a-z0-9][a-z0-9._/-]*@sha256:[0-9a-f]{64}", source):
         raise ValueError("Expected registry/repository@sha256:<64 hex digits>")
     return spec["id"], source
+
+
+def pinned_spec(spec):
+    """Check only the configured reference, without probing or pulling an image."""
+    image, source = image_spec(spec)
+    if not isinstance(image, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", image):
+        raise ValueError("Pin the complete local Docker image ID")
+    return image, source
 
 
 def image_metadata(image, source):
@@ -135,16 +144,43 @@ def master_image(cfg, catalog):
     raise ValueError("No compatible local Master image")
 
 
+def local_master_port(cfg):
+    ports = set()
+    for name in matrix.enabled_cases(cfg):
+        if name in cfg.get("errors", {}) or matrix.artifact(name, cfg.get("cases", {}).get(name)) != "mooncake":
+            continue
+        host, port = master_endpoint(cfg["cases"][name]["mooncake"])
+        if host not in {"127.0.0.1", "localhost"}:
+            raise ValueError("配置指向外部 Master，不能用本机入口启动。请核对 master_server_address")
+        ports.add(port)
+    if len(ports) != 1:
+        raise ValueError("需要一个本机 Mooncake Master 端口。单独联调时用 --case 指定 Mooncake 用例")
+    return ports.pop()
+
+
 def main():
+    # The standalone model probe reuses Catalog without packaging the daily CLI.
+    import run_options
+
     parser = argparse.ArgumentParser(description="Check the configured images without allocating NPUs.")
     parser.add_argument("config", type=Path)
-    parser.add_argument("--master-image", action="store_true", help="Print only the verified Master image ID")
+    parser.add_argument("--case", dest="case_id", help="只核对指定用例，不改变每日清单")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--master-image", action="store_true", help="Print only the verified Master image ID")
+    group.add_argument("--local-master", action="store_true", help="Print the verified image and local Master port")
     args = parser.parse_args()
-    cfg = matrix.plans.load(args.config)
     catalog = Catalog()
-    if args.master_image:
-        print(master_image(cfg, catalog))
-        return 0
+    try:
+        scope = run_options.Selection(cases=(args.case_id,) if args.case_id is not None else ())
+        cfg = scope.configure(args.config, args.config.read_bytes())
+        if args.master_image or args.local_master:
+            if args.case_id in cfg.get("errors", {}):
+                raise ValueError(cfg["errors"][args.case_id])
+            port = [local_master_port(cfg)] if args.local_master else []
+            print(master_image(cfg, catalog), *port)
+            return 0
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        parser.error(str(exc))
     result = {}
     for name in matrix.enabled_cases(cfg):
         try:

@@ -1,6 +1,7 @@
 """Acceptance setup must not print site credentials or widen the rollout."""
 import contextlib
 import io
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -43,6 +44,40 @@ class Site(unittest.TestCase):
         self.assertEqual(site.plans.execution_mode(site.site_template()), "script")
         with patch.dict(os.environ, UCM_INSTALL_MODE="dsh"):
             self.assertEqual(site.plans.execution_mode(site.site_template()), "dsh")
+
+    def test_first_install_network_policy_is_private_and_only_for_public_artifacts(self):
+        (self.folder / "nightly.json").write_text('{"version":2,"mode":"script"}')
+        env_file = self.folder / "daily.env"
+        env_file.write_bytes(site.TEMPLATE.read_bytes())
+        env_file.chmod(0o600)
+        pins = {"wheel": "a"*64, "mooncake": "b"*64}
+        output = io.StringIO()
+        with (patch.dict(os.environ, UCM_INSTALL_IMPORT_PROXY="1", UCM_INSTALL_NOTIFY="off",
+                         https_proxy="http://private-value@example.invalid:8080",
+                         UCM_INSTALL_PUBLIC_PINS=json.dumps(pins)),
+              patch.object(sys.stdin, "isatty", return_value=True), patch("builtins.input", return_value=""),
+              contextlib.redirect_stdout(output)):
+            site.configure(env_file)
+        self.assertNotIn("private-value", output.getvalue())
+        self.assertEqual(env_file.stat().st_mode & 0o777, 0o600)
+        values = dict(line.split("=", 1) for line in env_file.read_text().splitlines()
+                      if "=" in line and not line.startswith("#"))
+        values = {k: v.strip("'") for k, v in values.items()}
+        self.assertIn("private-value", values["https_proxy"])
+        self.assertEqual(site.public_downloads.settings(values, pins), pins)
+        self.assertNotIn("GIT_SSL_NO_VERIFY", values)
+
+    def test_first_network_settings_reject_bad_input_before_deployment(self):
+        with patch.dict(os.environ, clear=True):
+            os.environ["https_proxy"] = "http://example.invalid"
+            self.assertEqual(site.first_network_settings(), {})
+            for pins in ({}, {"wheel": "bad"}, {"other": "a"*64}, {"wheel": 16}, []):
+                with patch.dict(os.environ, UCM_INSTALL_PUBLIC_PINS=json.dumps(pins)):
+                    with self.assertRaisesRegex(ValueError, "候选清单"):
+                        site.inputs(self.folder / "nightly.json")
+            with patch.dict(os.environ, UCM_INSTALL_IMPORT_PROXY="1", https_proxy="http://bad'@host"):
+                with self.assertRaisesRegex(ValueError, "https_proxy"):
+                    site.site_inputs(self.folder / "nightly.json")
 
     def test_enabled_notification_requires_credentials_in_script_mode(self):
         site.validate_site({"UCM_NOTIFY_WHEN": "off"}, "script")

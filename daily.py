@@ -18,7 +18,7 @@ def parser():
     sub = cli.add_subparsers(dest="action", required=True)
     for name, message in (("plan", "离线查看计划"), ("check", "检查环境和候选包"), ("run", "运行用例")):
         cmd = sub.add_parser(name, help=message, allow_abbrev=False)
-        run_options.arguments(cmd)
+        run_options.arguments(cmd, allow_all=name != "run")
         if name == "plan":
             cmd.add_argument("--config", type=Path)
     for name in ("status", "logs", "report"):

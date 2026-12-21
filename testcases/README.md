@@ -10,6 +10,21 @@
 | TC-04 | SGLang | Mooncake | DeepSeek-V4.1-Flash | 整 Block | [用例](kvclient/TC-04/README.md) · [配置](kvclient/TC-04/case.yaml) |
 | TC-05 | SGLang | UCM | GLM-5.3 | 集中写入、逐层加载 | [用例](kvclient/TC-05/README.md) · [配置](kvclient/TC-05/case.yaml) |
 
+## 在不改变定时任务的情况下验证新用例
+
+从已部署仓库根目录运行。默认只执行 TC-02。单次联调也沿用站点的镜像、模型、编排模式和卡策略。
+
+| 目的 | 命令 | 结果 |
+|---|---|---|
+| 对照每日计划和全部用例 | `python3 daily.py plan --all` | 离线查看 `scheduledCases`。每组的 `imagePinConfigured` 只表示填写了固定 ID，镜像内容由预检核对。 |
+| 核对已有资源 | `python3 daily.py check --all` | 检查模型、镜像、候选清单和相关依赖。缺项按用例报告。预检会探测环境，未发起模型推理。 |
+| 试跑一组 | `python3 daily.py run --case TC-01` | 替换为目标编号。仅本轮执行，不修改每日清单，不计入正式验收。没有 `run --all` 入口。 |
+| 使用本机 Mooncake Master | `bash deploy/daily/run-master.sh --case TC-03` | 为 TC-03 或 TC-04 选择匹配镜像。仅在没有可用 Master 且配置为本机时单独开终端运行。预检、试跑和重启回读期间保持服务可用。 |
+
+首次部署可在 `nightly.json` 中把 `test_root` 指向单独维护的完整 `testcases` 目录副本。已有站点也可在服务空闲时复制整个目录后配置绝对路径，再用 `daily.py plan` 核对。该目录可以包含可执行断言，须由可信维护者控制写权限。使用外部目录后，升级时自行核对副本与仓库的变更。
+
+试跑通过一组，在该目录的 `kvclient/suite.yaml` 中给 `enabled_cases` 追加一行。用 `python3 daily.py plan` 核对次序，下一轮正常运行即可生效。保留仓库的干净工作区，避免影响安装包升级。用例需要新的模型、引擎或 Master 时，先补齐站点资源。RC 放行清单独立维护。
+
 ## 按环境指定用例资源
 
 在 `case.yaml` 中声明 `resource_profiles: {a2: profile.minimax-fp8-tp8.yaml}`。`profile.` 开头的文件从环境层加载，可复用 [A2 调优配置](../environments/profiles/a2/profile.minimax-fp8-tp8.yaml)。兼容同目录内的旧版专用配置。vLLM 使用 `gpu_memory_utilization`，SGLang 使用 `mem_fraction_static`。站点显式覆盖的比例优先。用例只能提高空闲显存下限，设备编号和独占策略由站点控制。`launch_env` 仅允许[配置白名单](../tasks/daily/npu_policy.py)中的昇腾初始化、通信和内存分配参数。首次启动与重启必须使用相同预算。

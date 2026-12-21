@@ -1,6 +1,6 @@
 # 核心功能每日构建守护 Harness 方案与进展
 
-更新于 2026-12-18 · [用例清单与接入规范](../testcases/README.md) · [A2 部署与验收](nightly.md) · [历史验证记录](daily-evidence-history.md)
+更新于 2026-12-21 · [用例清单与接入规范](../testcases/README.md) · [A2 部署与验收](nightly.md) · [历史验证记录](daily-evidence-history.md)
 
 ## 01 目标与当前进展
 
@@ -44,9 +44,9 @@ flowchart TB
 
 | 操作 | 命令或约束 |
 |---|---|
-| 查看本轮计划 | `python3 daily.py plan --case TC-02 --version 0.1.0rc9`。部署前可通过 `--config` 指定配置，未配置时预览 A2 示例。 |
-| 单次复跑 | `python3 daily.py run --case TC-02 --version 0.1.0rc9`。仅查询该版本的清单和包，保留站点独占策略。已分配共享设备时另加 `--shared`。 |
-| 本地候选 | `python3 daily.py run --case TC-02 --local /data/candidates/rc9 --manifest-sha256 <可信清单摘要>`。清单与同名制品放在该目录，制品也可放在其 dist 子目录。摘要可从站点可信配置读取。仍会检查源码、版本、内容摘要和包结构。 |
+| 查看本轮计划 | `python3 daily.py plan --case TC-02 --version 0.1.0rc10`。部署前可通过 `--config` 指定配置，未配置时预览 A2 示例。 |
+| 单次复跑 | `python3 daily.py run --case TC-02 --version 0.1.0rc10`。仅查询该版本的清单和包，保留站点独占策略。已分配共享设备时另加 `--shared`。 |
+| 本地候选 | `python3 daily.py run --case TC-02 --local /data/candidates/rc10 --manifest-sha256 <可信清单摘要>`。清单与同名制品放在该目录，制品也可放在其 dist 子目录。摘要可从站点可信配置读取。仍会检查源码、版本、内容摘要和包结构。 |
 | 查看进度 | `python3 daily.py status`、`python3 daily.py logs --case TC-02 -f`、`python3 daily.py report`。默认选择最近的实际运行，跟随时固定批次。可指定 `--batch batch.XXXXXXXX` 查看预检或历史记录。 |
 
 单次指定用例、版本、本地目录或共享卡时使用独立的只读联调入口，沿用相同的站点、执行器与判据，不更新正式候选记录，不发布 RC，不计入定时和故障恢复验收。默认上游查询失败保留原始失败原因，不回退到旧包。
@@ -73,7 +73,7 @@ flowchart TB
 | [发布规则](../scripts/daily/promotion.py) | 统一校验正式范围、模式、资源独占和可信来源。复核全部必需用例的决策、业务断言和实际包。缩短流程、共享卡、临时 TLS 例外、指定版本和只读制品站均不发布 RC。 |
 | [部署目录](../scripts/daily/site_layout.py) | 首次部署绑定代码和配置目录，按同一份模板生成并检查服务单元。工作目录、归档盘与模型路径由站点维护，已有 .7 环境可原地更新。 |
 
-**P2 离线证据**　2026-12-18，隔离 Linux x86_64 下 275 项 Python、17 项 Node 和 16 项 Docker CPU 回归通过。DSH 0.2.2-rc.1 使用本地模拟网关和任务，TC-02 运行 `ac6dbe33-58c1-47ad-a3b0-f830ce371d7c` 有 7 次决策，临时 TC-06 运行 `30df7682-7e34-4de7-a61c-8466a71fb748` 有 10 次。实际下载的 rc9 Wheel 与提交 `701d2b63bb624e520b3d1e24c2e08695233bf56a` 一致，离线交接与二次校验通过，修改副本后复核拒绝。未在 A2 上加载本轮模型或进行外部通知。
+**P2 离线证据**　2026-12-18，隔离 Linux x86_64 下 275 项 Python、17 项 Node 和 16 项 Docker CPU 回归通过。DSH 0.2.2-rc.1 使用本地模拟网关和任务，TC-02 运行 `ac6dbe33-58c1-47ad-a3b0-f830ce371d7c` 有 7 次决策，临时 TC-06 运行 `30df7682-7e34-4de7-a61c-8466a71fb748` 有 10 次。实际下载的 rc10 Wheel 与提交 `701d2b63bb624e520b3d1e24c2e08695233bf56a` 一致，离线交接与二次校验通过，修改副本后复核拒绝。未在 A2 上加载本轮模型或进行外部通知。
 
 ### 模块分工与修改范围
 
@@ -175,6 +175,20 @@ python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 
 [控制器锁](../scripts/run-daily.sh)按本轮报告目录隔离。宿主机卡锁及容器内卡组锁使用 `flock`，描述符关闭后自动释放。[锁回归测试](../tests/test_daily_host.py)保留历史锁文件并确认真实持锁时重复启动被拒。异常清理只处理本轮标签匹配的容器，随后检查容器及卡的释放情况。站点日志和失败证据保留，不手动删除锁。
 
+### 单组运行与五组预检 · 2026-12-21
+
+- `install.py` 完成首次部署及预检。站点 `mode` 决定脚本或 DSH 编排。正常手动入口 `python3 daily.py run` 和定时器调用同一 systemd 服务，经 nightly、用例清单、固定 Docker 和任务定义执行。A2 按 script 顺序运行，关闭通知。DSH 的决策验证单独保留。
+- [用例接入](../testcases/README.md)分为离线预览、主机预检、单组试跑和启用四步。`plan --all` 与 `check --all` 读取完整目录，另报真实计划 `scheduledCases`。本地 Master 可按需从 TC-03 或 TC-04 取镜像与端口，沿用预检的配置，不改变已启用清单。
+- [接入回归](../tests/test_case_rollout.py)只修改外部用例目录的 `enabled_cases`，按顺序从 1 组扩展至 5 组。模拟 TC-04 依赖缺失时其余 4 组仍能预检。接入前需准备模型与对应固定镜像，Mooncake 两组还需匹配的 Store 和可达的 Master。上述结果只覆盖框架接入，五组在 A2 上的完整验收仍需现场证据。
+
+### 同源候选核对 · 2026-12-21
+
+两仓均对应 [UCM develop b186cf5](https://github.com/ModelEngine-Group/unified-cache-management/commit/b186cf59affa2c137d5c932995b20eced439627b)。已分别下载、校验清单和包，并运行 `delivery.py --both --verify`，两仓返回 ready。
+
+- [UCM Wheel 0.1.0rc10](https://github.com/xiaotangyuan528/unified-cache-management/releases/tag/kvclient-ascend-0.1.0rc10) 的 Fork 标签未触发构建，本次用[独立 ARM64 构建](https://github.com/xiaotangyuan528/inference-regression/actions/runs/50712844954)补齐。下次代码变化仍需核实自动出包，缺包时不可沿用旧包。
+- [Mooncake 插件 0.1.0rc3](https://github.com/xiaotangyuan528/Mooncake/releases/tag/kvclient-mooncake-0.1.0rc3) 由 [Fork 流水线](https://github.com/xiaotangyuan528/Mooncake/actions/runs/50711954382)生成，镜像内 Store 需匹配接口提交 `80cfb69d8e04fc5a1c0c3ddcda628b95fbc1fb1c`。
+- [部署说明](tc02-download.md)区分本次部署包的校验与站点的候选下载。仅公开下载可选择临时证书例外，同时要求独立可信清单摘要。使用例外时不可发布 RC。长期每日跟踪新版本需恢复可信 CA。
+
 ### 候选包交接 · 2026-12-18
 
 两仓均使用 [UCM 官方 develop 的同一提交](https://github.com/ModelEngine-Group/unified-cache-management/commit/701d2b63bb624e520b3d1e24c2e08695233bf56a)。工作站通过只读选包入口再次下载两份候选，清单版本、源码提交及文件摘要核对通过。A2 仍只启动 TC-02，不下载 Mooncake 插件。
@@ -199,11 +213,11 @@ python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 
 - 从 [A2 部署预发布页](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261218.7)匿名下载全部 6 个文件并核对 SHA-256。[安装器 3fd3c6b](https://github.com/xiaotangyuan528/inference-regression/commit/3fd3c6bff29fd33c99cdf0fdf9d38276d1ebd475)在线下载及离线校验均通过。使用回读文件在 Python 3.9.9 隔离环境复跑了首次安装、.5 和 .6 更新及同版重入，服务、设备和网络为模拟，未开启定时器。
 - 工作站以公开下载例外和随包清单摘要 `b39e17d89184ad0fe65be03cce8a9a4e641d58aff2a2afc438fc458c0c44981e` 实际选中 rc9 并核对 Wheel。使用错误摘要复测，在启动容器前阻断。共享卡脚本演练在保留旧锁时通过。正式入口仍以独占 8 卡的 TC-02 为准，现场通知关闭。
-- 后续在 A2 宿主机从 [更新说明](tc02-download.md#从-5-或-6-更新已有站点)进入同一正式服务。以该机 `BATCH_REPORT` 指向的报告确认业务结果和资源回收。若上游提交或清单已变化，按新候选复核，禁止沿用旧摘要强行启动。
+- 后续在 A2 宿主机从 [更新说明](tc02-download.md#更新已有站点)进入同一正式服务。以该机 `BATCH_REPORT` 指向的报告确认业务结果和资源回收。若上游提交或清单已变化，按新候选复核，禁止沿用旧摘要强行启动。
 
 ### 框架回归与历史实机结果
 
-当前部署包见 [tc02-a2-20261218.8](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261218.8)。离线环境为 Linux x86_64、Python 3.12、Node.js 24、Docker 和 DSH。使用真实 Docker 和 DSH 程序，模型网关由本地模拟服务响应。设备、候选包、业务推理、缓存观测和通知由测试数据模拟。
+历史部署包见 [tc02-a2-20261218.8](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261218.8)。离线环境为 Linux x86_64、Python 3.12、Node.js 24、Docker 和 DSH。使用真实 Docker 和 DSH 程序，模型网关由本地模拟服务响应。设备、候选包、业务推理、缓存观测和通知由测试数据模拟。
 
 | 验证项 | 证据 | 可得结论 |
 |---|---|---|

@@ -3,6 +3,7 @@ from contextlib import redirect_stdout
 import hashlib
 import importlib.util
 import io
+import json
 import os
 from pathlib import Path
 import ssl
@@ -107,6 +108,28 @@ class FirstInstall(unittest.TestCase):
             self.assertEqual(bootstrap.main(["--site", str(site), "--check"]), 0)
             with self.assertRaisesRegex(ValueError, "--site"):
                 bootstrap.main(["--site", str(site), "--image", "not-used"])
+
+    def test_network_settings_require_explicit_first_install_flags_and_pins(self):
+        args = ["--site-insecure-downloads", "--import-https-proxy", "--mode", "script"]
+        self.network.side_effect = self.serve
+        pins = {"wheel": "a"*64, "mooncake": "b"*64}
+        with (patch.object(bootstrap, "check_host"), patch.object(bootstrap, "prepare", return_value=0) as prepare,
+              patch.dict(os.environ, https_proxy="http://example.invalid"), patch.object(bootstrap, "CANDIDATE_PINS", pins)):
+            for extra in (["--check"], ["--download-only"]):
+                with self.assertRaisesRegex(ValueError, "首次部署"):
+                    bootstrap.main(args + extra)
+            with patch.object(bootstrap, "CANDIDATE_PINS", {"wheel": "missing"}):
+                with self.assertRaisesRegex(ValueError, "可信候选"):
+                    bootstrap.main(args)
+            self.network.assert_not_called()
+            self.assertEqual(bootstrap.main(args), 0)
+            self.assertEqual(json.loads(prepare.call_args.kwargs["UCM_INSTALL_PUBLIC_PINS"]), pins)
+            self.assertEqual(prepare.call_args.kwargs["UCM_INSTALL_IMPORT_PROXY"], "1")
+            self.config.mkdir()
+            (self.config / "nightly.json").write_text("{}")
+            with self.assertRaisesRegex(ValueError, "已有站点"):
+                bootstrap.main(args)
+            prepare.assert_called_once()
 
     def test_notification_option_is_only_for_new_site(self):
         self.network.side_effect = self.serve
@@ -289,6 +312,9 @@ class FirstInstall(unittest.TestCase):
         self.assertIn(b'COMMIT = "' + b"a"*40 + b'"', compiled)
         self.assertIn(b'SHA256 = "' + b"b"*64 + b'"', compiled)
         self.assertIn(f"SIZE = {len(self.raw)}".encode(), compiled)
+        pins = {"mooncake": "c"*64, "wheel": "d"*64}
+        prepared = pack.installer(template, "a"*40, 123, "b"*64, pins)
+        self.assertIn(("CANDIDATE_PINS = " + json.dumps(pins, sort_keys=True)).encode(), prepared)
         self.assertEqual(template, SOURCE.read_bytes())
         with self.assertRaises(ValueError):
             pack.installer(template + b'SHA256 = "duplicate"\n', "a"*40, 123, "b"*64)

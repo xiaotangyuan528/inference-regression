@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tasks/daily"))
 from case_config import resolve
 import npu_policy
 from images import Catalog
-from host_paths import ENV_FILE, SITE, Problems, check_space, mount_dir
+from host_paths import ENV_FILE, SITE, Problems, check_space, master_endpoint, mount_dir
 
 
 def readable_file(path, root):
@@ -203,13 +203,7 @@ def release_state(run, row, before=None):
 
 
 def master(path):
-    cfg = json.loads(Path(path).read_text())
-    if not isinstance(cfg, dict) or not isinstance(cfg.get("master_server_address"), str):
-        raise ValueError("Missing Mooncake Master address")
-    if int(cfg.get("local_buffer_size", 0)) <= 0 or cfg.get("client_server_address") or cfg.get("enable_ssd_offload"):
-        raise ValueError("Expected in-process Mooncake with positive buffer and no SSD offload")
-    host, port = cfg["master_server_address"].rsplit(":", 1)
-    with socket.create_connection((host.strip("[]"), int(port)), timeout=5):
+    with socket.create_connection(master_endpoint(path), timeout=5):
         pass
 
 

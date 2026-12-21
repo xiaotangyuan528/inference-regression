@@ -34,12 +34,12 @@ class Upgrade(unittest.TestCase):
         self.kit = self.base / "fixture.pyz"
         self.write_kit()
 
-    def write_kit(self, digest=None):
+    def write_kit(self, digest=None, **pins):
         data = b"fake bundle"
         with ZipFile(self.kit, "w") as archive:
             archive.writestr("framework.bundle", data)
             archive.writestr("pins.json", json.dumps(dict(target="b"*40, wheel="a"*64,
-                              bundle=digest or sha256(data).hexdigest())))
+                              bundle=digest or sha256(data).hexdigest(), **pins)))
 
     def invoke(self, args, state="inactive"):
         with (patch.object(sys, "argv", [str(self.kit)]), patch.object(update, "ROOT", self.root),
@@ -71,10 +71,21 @@ class Upgrade(unittest.TestCase):
         self.assertEqual(commands, [["settings", "--notify", "off", "--import-https-proxy", "--insecure-downloads",
                                      "--wheel-manifest-sha256", "a"*64], ["manual"]])
 
+    def test_two_pins_only_apply_to_explicit_public_downloads(self):
+        self.write_kit(mooncake="c"*64)
+        self.assertEqual(self.invoke([]), (True, []))
+        self.assertEqual(self.invoke(["--insecure-downloads"]), (True, [
+            ["settings", "--insecure-downloads", "--wheel-manifest-sha256", "a"*64,
+             "--mooncake-manifest-sha256", "c"*64]]))
+        self.write_kit(mooncake="unexpected")
+        with self.assertRaisesRegex(ValueError, "校验失败"):
+            self.invoke(["--insecure-downloads"])
+
     def test_builder_accepts_manifest_pin_before_parsing_arguments(self):
         usage = subprocess.check_output(
             [sys.executable, str(ROOT / "scripts/daily/package_tc02.py"), "--help"], text=True)
         self.assertIn("--wheel-manifest-sha256", usage)
+        self.assertIn("--mooncake-manifest-sha256", usage)
 
     @unittest.skipUnless(shutil.which("git"), "needs local Git")
     def test_fast_forward_is_repeatable_and_refuses_foreign_or_dirty_checkout(self):

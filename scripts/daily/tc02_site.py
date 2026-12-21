@@ -83,6 +83,7 @@ def output_defaults():
 
 def site_inputs(path):
     """Validate all enabled rows before installing the supplied v2 site, with one shared image catalog."""
+    first_network_settings()
     site = plans.read(path)
     if site.get("version") != 2 or "mode" not in site:
         raise ValueError("--site 需提供 version=2 和 mode，参考 examples/nightly.json")
@@ -115,6 +116,7 @@ def site_inputs(path):
 
 def inputs(path):
     """Check a fresh site's host inputs in a temporary checkout before installing any files."""
+    first_network_settings()
     name, cfg, case = bootstrap_case(site_template())
     model = os.getenv("UCM_MODEL") or str(default_model(Path(case["model"])))
     alias = case["image"]
@@ -155,6 +157,37 @@ def private_settings(target):
     return target.read_bytes()
 
 
+def imported_proxy():
+    proxy = os.getenv("https_proxy") or os.getenv("HTTPS_PROXY", "")
+    try:
+        parsed = urlsplit(proxy)
+        valid = (parsed.scheme in {"http", "https"} and parsed.hostname and parsed.port != 0
+                 and parsed.path in ("", "/") and not parsed.query and not parsed.fragment
+                 and proxy.isascii() and proxy.isprintable() and "'" not in proxy
+                 and not any(c.isspace() for c in proxy))
+    except ValueError:
+        valid = False
+    if not valid:
+        raise ValueError("当前终端无可用的 https_proxy 或 HTTPS_PROXY。请在能访问 GitHub 的终端重试")
+    return proxy
+
+
+def first_network_settings():
+    """Only the installer's explicit site flags persist host settings."""
+    values = {}
+    if os.getenv("UCM_INSTALL_IMPORT_PROXY") == "1":
+        values["https_proxy"] = imported_proxy()
+    raw = os.getenv("UCM_INSTALL_PUBLIC_PINS")
+    if raw is not None:
+        pins = json.loads(raw)
+        if (not isinstance(pins, dict) or not pins or not set(pins) <= set(public_downloads.PINS)
+                or any(not isinstance(v, str) or not re.fullmatch("[a-f0-9]{64}", v) for v in pins.values())):
+            raise ValueError("首次部署需有效的候选清单摘要")
+        values[public_downloads.SWITCH] = "1"
+        values.update({public_downloads.PINS[k]: v for k, v in pins.items()})
+    return values
+
+
 def configure(target):
     current = private_settings(target)
     mode = plans.execution_mode(plans.load(target.with_name("nightly.json")))
@@ -165,7 +198,7 @@ def configure(target):
         return
     if not sys.stdin.isatty():
         raise ValueError("请在本机终端首次配置 daily.env")
-    values = {}
+    values = first_network_settings()
     if mode == "dsh":
         values["UCM_DSH_UPSTREAM"] = input("DSH 网关地址，含 /v1/messages  ").strip()
         values["UCM_DSH_MODEL"] = input("DSH 模型名  ").strip()
@@ -224,17 +257,7 @@ def settings(target, *args):
     if options.notify:
         values["UCM_NOTIFY_WHEN"] = options.notify
     if options.import_https_proxy:
-        proxy = os.getenv("https_proxy") or os.getenv("HTTPS_PROXY", "")
-        try:
-            parsed = urlsplit(proxy)
-            valid = (parsed.scheme in {"http", "https"} and parsed.hostname and parsed.port != 0
-                     and parsed.path in ("", "/") and not parsed.query and not parsed.fragment
-                     and proxy.isascii() and not any(c.isspace() for c in proxy))
-        except ValueError:
-            valid = False
-        if not valid:
-            raise ValueError("当前终端无可用的 https_proxy 或 HTTPS_PROXY。请在能访问 GitHub 的终端重试")
-        values["https_proxy"] = proxy
+        values["https_proxy"] = imported_proxy()
     if options.insecure_downloads or options.verify_downloads:
         values[public_downloads.SWITCH] = "1" if options.insecure_downloads else "0"
     for kind, key in public_downloads.PINS.items():

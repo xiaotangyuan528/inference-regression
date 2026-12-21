@@ -83,7 +83,7 @@ python3 scripts/daily/matrix.py /etc/ucm-daily/cases.json
 自动出包使用[每日入口的主机配置](nightly.md#2-首次安装)。如需手动补发，在有两个 Fork 写权限的构建端运行下面的命令。命令读取一次官方 develop，固定 Mooncake 接口提交。可用 --sdk-sha 指定已知提交，用 --mc-sha 匹配配套运行镜像。以下仅预演。
 
 ```bash
-python3 scripts/daily/candidates.py --wheel 0.1.0rc6 --plugin 0.1.0rc2
+python3 scripts/daily/candidates.py --wheel 0.1.0rc10 --plugin 0.1.0rc3
 ```
 
 追加 --publish 将推送分支和新标签并触发两条 Actions。单仓的分支和标签一起更新，跨仓独立，已有标签不能覆盖。若一侧失败，用新版本号和原 --sdk-sha 单独补发失败的一侧。输出的 export 行仅供手动调试。正式批次会自行读取 develop 并验证候选清单。

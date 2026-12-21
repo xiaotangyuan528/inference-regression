@@ -60,28 +60,31 @@ def parser_zip():
     return out.getvalue()
 
 
-def installer(source, commit, size, digest):
+def installer(source, commit, size, digest, pins=None):
     """The tar cannot contain its own digest. Bind it in the separate Release asset."""
     text = source.decode("utf-8")
-    for key, value in (("COMMIT", f'"{commit}"'), ("SIZE", str(size)), ("SHA256", f'"{digest}"')):
+    for key, value in (("COMMIT", f'"{commit}"'), ("SIZE", str(size)), ("SHA256", f'"{digest}"'),
+                       ("CANDIDATE_PINS", json.dumps(pins or {}, sort_keys=True))):
         text, count = re.subn("^" + key + " = .*?$", f"{key} = {value}", text, flags=re.MULTILINE)
         if count != 1:
             raise ValueError(f"Installer has no unique {key} pin")
     return text.encode("utf-8")
 
 
-def update_kit(output, bundle, commit, manifest):
+def update_kit(output, bundle, commit, manifests):
     """A self-contained, pinned code-only upgrade for sites with the same Docker image and tools."""
-    if manifest and not re.fullmatch("[0-9a-f]{64}", manifest):
-        raise ValueError("Invalid Wheel manifest SHA-256")
-    pins = dict(target=commit, bundle=sha(bundle), wheel=manifest)
+    pins = dict(target=commit, bundle=sha(bundle), **manifests)
     with ZipFile(output / "update-tc02.pyz", "x") as archive:
         archive.writestr(ZipInfo("__main__.py"), git("show", commit + ":deploy/daily/update_tc02.py"))
         archive.writestr(ZipInfo("pins.json"), json.dumps(pins, sort_keys=True))
         archive.writestr(ZipInfo("framework.bundle"), bundle.read_bytes())
 
 
-def build(offline, output, manifest=None, *, branch=BRANCH):
+def build(offline, output, manifest=None, *, branch=BRANCH, mooncake_manifest=None):
+    manifests = {kind: value for kind, value in (("wheel", manifest), ("mooncake", mooncake_manifest))
+                 if value is not None}
+    if any(not re.fullmatch("[0-9a-f]{64}", value) for value in manifests.values()):
+        raise ValueError("Invalid trusted candidate manifest SHA-256")
     if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]*", branch)
             or git("branch", "--show-current").decode().strip() != branch or git("status", "--porcelain")):
         raise ValueError("Use a clean " + branch + " checkout")
@@ -109,7 +112,7 @@ def build(offline, output, manifest=None, *, branch=BRANCH):
         if set(heads) != {commit + " HEAD", commit + " refs/heads/" + branch}:
             raise ValueError("Git checkout changed during packaging")
         files[bundle.name] = bundle
-        update_kit(output, bundle, commit, manifest)
+        update_kit(output, bundle, commit, manifests)
         files["SHA256SUMS"] = "".join(sha(p) + "  " + k + "\n" for k, p in sorted(files.items())).encode()
         with tarfile.open(archive, "x", format=tarfile.USTAR_FORMAT) as tar:
             for key, value in sorted(files.items()):
@@ -122,7 +125,7 @@ def build(offline, output, manifest=None, *, branch=BRANCH):
     digest = sha(archive)
     (output / "tc02-a2.tar.sha256").write_bytes((digest + "  tc02-a2.tar\n").encode())
     (output / "tc02-a2.md").write_bytes(files["README.md"])
-    entry = installer(git("show", commit + ":install.py"), commit, archive.stat().st_size, digest)
+    entry = installer(git("show", commit + ":install.py"), commit, archive.stat().st_size, digest, manifests)
     (output / "install.py").write_bytes(entry)
     (output / "download-tc02.sh").write_bytes(git("show", commit + ":deploy/daily/download-tc02.sh"))
     sums = "".join(sha(path) + "  " + path.name + "\n" for path in sorted(output.iterdir()) if path.is_file())
@@ -135,6 +138,8 @@ if __name__ == "__main__":
     parser.add_argument("offline", type=Path, help="Local directory of approved tools")
     parser.add_argument("output", type=Path, help="A new directory for release files")
     parser.add_argument("--wheel-manifest-sha256", help="Verified manifest pin for the optional A2 TLS exception")
+    parser.add_argument("--mooncake-manifest-sha256", help="Verified plugin manifest pin for the optional A2 TLS exception")
     parser.add_argument("--branch", default=BRANCH, help="Exact clean branch to include alongside HEAD")
     args = parser.parse_args()
-    build(args.offline.resolve(), args.output.resolve(), args.wheel_manifest_sha256, branch=args.branch)
+    build(args.offline.resolve(), args.output.resolve(), args.wheel_manifest_sha256, branch=args.branch,
+          mooncake_manifest=args.mooncake_manifest_sha256)

@@ -2,7 +2,7 @@
 # Run on the A2 host. Fetch only this release, never a moving branch or "latest".
 set -euo pipefail
 umask 077
-base='https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261218.8'
+base='https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261221.1'
 case "$#" in
   0) action=install ;;
   1) action=$1 ;;

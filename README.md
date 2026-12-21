@@ -2,9 +2,9 @@
 
 **A2 已部署站点**　[升级 .5、.6、.7](docs/tc02-download.md#更新已有站点) · [配置代理、通知和下载证书](docs/tc02-download.md#已有站点的通知代理和证书)。新装默认关闭通知，原站点保留原设置。
 
-**A2 首次部署**　[下载 install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261218.8/install.py)，在 A2 宿主机以 root 运行 `python3 install.py --mode script`。新安装默认用脚本编排，不需要 DSH 网关。预检通过后执行 `python3 /opt/inference-regression/daily.py run`。只需转移文件时，用 `python3 install.py --download-only` 生成目录，到 A2 后运行同一安装命令。首次部署默认检查 `/data/models/MiniMax-M2.7`，权重直接存放在 `/data/models` 也支持。先检查可运行 `python3 install.py --check --image 本机基础镜像`，已有站点使用 `python3 install.py --check`。不会自动启用定时器。
+**A2 首次部署**　[下载 install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261221.1/install.py)，在 A2 宿主机以 root 运行 `python3 install.py --mode script`。新安装默认用脚本编排，不需要 DSH 网关。预检通过后执行 `python3 /opt/inference-regression/daily.py run`。只需转移文件时，用 `python3 install.py --download-only` 生成目录，到 A2 后运行同一安装命令。首次部署默认检查 `/data/models/MiniMax-M2.7`，权重直接存放在 `/data/models` 也支持。先检查可运行 `python3 install.py --check --image 本机基础镜像`，已有站点使用 `python3 install.py --check`。不会自动启用定时器。
 
-[TC-02 安装包和 SHA-256](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261218.8) · [下载、安装与定时验收](docs/tc02-download.md)。宿主机无需 GitHub 写权限。
+[TC-02 安装包和 SHA-256](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261221.1) · [下载、安装与定时验收](docs/tc02-download.md)。宿主机无需 GitHub 写权限。
 
 控制层按 Workflow 协调环境和任务，支持确定性编排与受约束的 Agent 决策。
 每日看护使用固定 Docker 镜像和 DSH。首次部署只启用 TC-02，宿主机按上游 develop 提交选包、下载并核验 Wheel。其余四组独立验证后逐组加入。部分用例通过不会触发周级 RC。GitHub 写入默认关闭，A2 定时全流程待验收。

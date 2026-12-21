@@ -1,4 +1,5 @@
 """Validate effective host paths without creating missing input or mount directories."""
+import json
 import os
 from pathlib import Path
 import shutil
@@ -75,6 +76,19 @@ def check_ca(env):
         except (OSError, ValueError):
             raise Problems([f"无法读取可信 CA 文件 {ca}。在 {ENV_FILE} 的 UCM_CA_BUNDLE "
                             "填写包含所需证书的 PEM 文件绝对路径，使用系统证书时删除该项"]) from None
+
+
+def master_endpoint(path):
+    """Share the same Mooncake endpoint between preflight and the optional local service."""
+    cfg = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(cfg, dict) or not isinstance(cfg.get("master_server_address"), str):
+        raise ValueError("Missing Mooncake Master address")
+    if int(cfg.get("local_buffer_size", 0)) <= 0 or cfg.get("client_server_address") or cfg.get("enable_ssd_offload"):
+        raise ValueError("Expected in-process Mooncake with positive buffer and no SSD offload")
+    host, port = cfg["master_server_address"].rsplit(":", 1)
+    if not host or not port.isascii() or not port.isdecimal() or not 1 <= int(port) <= 65535:
+        raise ValueError("Invalid Mooncake Master address or port")
+    return host.strip("[]"), int(port)
 
 
 def connect(endpoint, ca=None):
