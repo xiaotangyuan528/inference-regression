@@ -338,3 +338,5 @@ python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 **手动试跑**　`bash deploy/daily/manual-tc02.sh a5` 在独立目录按提交 `df4aa5b` 和 `0.1.0rc10` 走现有每日入口。可替换为 `a2`。复用工具包内的 ARM64 依赖，基础镜像由目标机器提供。`script` 模式关闭通知、出包和发布，无需安装或启用定时服务。Linux 模拟 950 设备与镜像后已核对真实 Wheel 和模型挂载参数，实际推理与回读需要现场验证。
 
 **A5 现场补充**　`npu-smi 25.6.0` 的 950PR 表格将卡号与型号分列，进程行没有芯片号。已按现场格式校验，最低空闲 HBM 为 125492 MB，独占模式只拦截有进程的卡。临时试跑的 `--shared` 仅对调用生效，在首次预检、计划和实际执行使用相同策略。此模式不得用于放行。
+
+**共享试跑入口**　`TC02_SHARED=1 bash deploy/daily/manual-tc02.sh a5` 显式使用共享，`TC02_TOOLS_ARCHIVE` 可指向已下载的 `tc02-a2.tar`。复用前重新核对摘要。模拟 950PR 现场进程表后，首次检查、预览和实际运行使用同一共享策略，临时站点文件仍默认独占。
