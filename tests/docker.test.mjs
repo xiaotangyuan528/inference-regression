@@ -40,7 +40,11 @@ for(const [scenario,expected] of [
   ['timeout',2],
   ['verbose',0],
 ]) {
-  test('Docker '+scenario,()=>assert.equal(run('script',scenario,scenario==='timeout'?{timeoutMs:1000}:{}).exitCode,expected));
+  test('Docker '+scenario,()=>{
+    const result = run('script',scenario,scenario==='timeout'?{timeoutMs:1000}:{});
+    assert.equal(result.exitCode,expected);
+    if (scenario==='timeout') assert.equal(result.steps.build.error,'TIMEOUT');
+  });
 }
 test('Docker unavailable image is incomplete',()=>assert.equal(run('script','success',{image:'inference-regression-missing:never'}).exitCode,2));
 test('extra required step cannot be ignored',()=>{
@@ -78,23 +82,28 @@ test('overlap rejection and recovery after forced controller termination',async(
   const configPath=join(temporary,'recovery-config.json');
   writeFileSync(configPath,JSON.stringify({...base,timeoutMs:60000}));
   const child=spawn(process.execPath,[join(root,'cli.mjs'),'run','script','timeout','--config',configPath],{stdio:['ignore','pipe','pipe']});
+  // Subscribe before polling. An unusable image can terminate the task immediately.
+  const exited = new Promise(resolve=>child.once('close',resolve));
   let output='';child.stdout.on('data',b=>output+=b);
-  let id;
+  let id, active=false;
   try {
     for(let i=0;i<100;i++){
+      if(child.exitCode!==null || child.signalCode!==null)break;
       id=output.match(/RUN_ID=([\w-]+)/)?.[1];
       if(id){
         const ps=spawnSync('docker',['ps','-q','--filter','label=inference-regression.run='+id],{encoding:'utf8'});
-        if(ps.stdout.trim())break;
+        assert.equal(ps.status,0,ps.stderr);
+        if(ps.stdout.trim()){ active=true; break; }
       }
       await new Promise(resolve=>setTimeout(resolve,100));
     }
     assert.ok(id,output);
+    assert.ok(active, 'The mock timeout container did not stay up. Check sleep in the CPU test image. '+output);
     const duplicate=spawnSync(process.execPath,[join(root,'cli.mjs'),'run','script','success','--config',configPath],{encoding:'utf8'});
     assert.equal(duplicate.status,2);
   } finally {
-    const exited=new Promise(resolve=>child.once('close',resolve));
-    child.kill('SIGKILL');await exited;
+    if(child.exitCode===null && child.signalCode===null)child.kill('SIGKILL');
+    await exited;
   }
   const recovery=spawnSync(process.execPath,[join(root,'cli.mjs'),'cleanup',id,'--config',configPath],{encoding:'utf8',timeout:30000});
   assert.equal(recovery.status,0,recovery.stdout+recovery.stderr);
