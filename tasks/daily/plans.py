@@ -155,8 +155,10 @@ def compile_case(root, suite, name, defaults=None, *, environment=None):
         else:  # Older suites may keep an intentionally case-specific override.
             case["resource_profile"] = read(beneath(folder, tuning))
         settings = case["resource_profile"]
-        if isinstance(settings, dict) and "engine_options" in settings:
-            case["engine_options"] = settings.pop("engine_options")
+        if isinstance(settings, dict):
+            for key in ("engine_options", "expert_parallel"):
+                if key in settings:
+                    case[key] = settings.pop(key)
     for key in ("image", "model", "model_type", "dataset", "scenario"):
         if not isinstance(case[key], str) or not NAME.fullmatch(case[key]):
             raise ValueError(f"Invalid {key}")

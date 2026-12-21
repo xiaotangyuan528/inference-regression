@@ -88,6 +88,10 @@ class Health(unittest.TestCase):
 
     def test_specific_fatal_messages_and_nonfatal_warnings(self):
         for text, expected in (
+                ("RuntimeError: call aclnnDequantSwigluQuantV2 failed, detail:[PID: 223] 2026-12-21 "
+                 "Invalid_Argument(EZ0026): Parameter clamp_limit of DequantSwigluQuant has incorrect value "
+                 "0.000000. Reason: clamp_limit should be positive finite.\nEngineCore failed to start.",
+                 "ascend-swiglu-limit"),
                 ("WorkerProc failed to start", "worker-died"),
                 ("Worker process 'Worker_TP0' died unexpectedly.", "worker-died"),
                 ("OSError: [Errno 98] Address already in use", "address-in-use"),

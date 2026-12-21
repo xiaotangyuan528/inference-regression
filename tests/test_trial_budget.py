@@ -57,12 +57,16 @@ class TrialBudget(unittest.TestCase):
         profile = self.row["profile"]
         args = engine_args(profile)
         self.assertEqual(args.count("--additional-config"), 1)
+        self.assertFalse(profile["expert_parallel"])
+        self.assertNotIn("--enable-expert-parallel", args)
+        self.assertEqual(args[args.index("--tensor-parallel-size") + 1], "8")
         self.assertEqual(json.loads(args[args.index("--additional-config") + 1]),
                          {"ascend_fusion_config": {"fusion_ops_gmmswigluquant": False}})
         for environment in ("a2", "a3"):
             with self.subTest(environment=environment):
                 row = launch(dict(version=2, mode="script", environment=environment))
                 self.assertNotIn("--additional-config", engine_args(row["profile"]))
+                self.assertIn("--enable-expert-parallel", engine_args(row["profile"]))
                 self.assertNotIn("engine_options", row["profile"])
         for invalid in ({"unknown": False}, {"fusion_ops_gmmswigluquant": "false"}, None):
             with self.assertRaises(ValueError):
@@ -78,6 +82,10 @@ class TrialBudget(unittest.TestCase):
                 path.write_text(json.dumps(args))
             verify_engine_args(run, profile)
             for path in paths:
+                for flag in ("--enable-expert-parallel", "--enable-expert-parallel=true", "-ep"):
+                    path.write_text(json.dumps(args + [flag]))
+                    with self.assertRaisesRegex(ValueError, "专家并行"):
+                        verify_engine_args(run, profile)
                 path.write_text(json.dumps([x for x in args if x != "--additional-config"]))
                 with self.assertRaisesRegex(ValueError, "引擎配置"):
                     verify_engine_args(run, profile)

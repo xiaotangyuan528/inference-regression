@@ -34,6 +34,9 @@ def verify_engine_args(run, profile):
         args = json.loads((run / "output" / (phase + "-argv.json")).read_text())
         if not isinstance(args, list) or not all(isinstance(x, str) for x in args):
             raise ValueError(f"{phase} 启动参数无效")
+        if (profile.get("expert_parallel") is False
+                and any(arg.split("=", 1)[0] in ("--enable-expert-parallel", "-ep") for arg in args)):
+            raise ValueError(f"{phase} 专家并行与站点配置不符")
         for expected, label in checks:
             flag = expected[0]
             if (args.count(flag) != 1 or any(x.startswith(flag + "=") for x in args)

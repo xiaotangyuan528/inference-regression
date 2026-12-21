@@ -4,6 +4,12 @@
 
 **A5 现场已通过八卡预检、rc10 下载和安装，首次启动时遇到 CANN 算子错误。** 权重已加载。缓存写入、重启回读与模型回答均尚未验证。
 
+## 2026-12-21 第二次联调
+
+A5 批次 `feea54f9-5195-4bcc-9e2b-4e8be8835867` 使用脚本模式、TP8、W8A8 和 rc10。下载、安装通过，首次启动 182.513 秒后退出。现场 `output/write-engine.log` 第 658 行记录 `aclnnDequantSwigluQuantV2` 的 `EZ0026`，clamp_limit 收到 0。未进入业务请求。
+
+[vLLM-Ascend v0.30.0 的 W8A8 路径](https://github.com/vllm-project/vllm-ascend/blob/v0.30.0/vllm_ascend/quantization/methods/w8a8/w8a8_dynamic.py#L441-L476)表明第 474 行位于 MC2 分支。对照测试只在 A5 的 MiniMax W8A8 环境配置中关闭专家并行，保留 TP8 和关闭 GMM 融合的设置。该版本在[未启用专家并行时选择 ALLGATHER](https://github.com/vllm-project/vllm-ascend/blob/v0.30.0/vllm_ascend/ascend_forward_context.py#L397-L399)。不改权重或算子参数。A2 和 A3 的专家并行保持开启。实际初始化、两次回答及缓存证据仍待复测，试跑不验证 EP 性能。
+
 ## 现场问题与处理
 
 | 现象 | 是否属于 Bug | 原因与处理 | 复核结果 |

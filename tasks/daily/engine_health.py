@@ -12,6 +12,7 @@ import time
 MESSAGES = {
     "kv-cache-memory": "KV cache memory exhausted during engine startup. KV 缓存分配失败",
     "device-oom": "设备显存分配失败",
+    "ascend-swiglu-limit": "CANN EZ0026，DequantSwigluQuantV2 的 clamp_limit 必须为正的有限值，请核对 W8A8、MC2 及专家并行配置",
     "ascend-weightnz-config": "CANN EZ1013，未找到 GroupedMatmulSwigluQuantWeightNZ 算子配置，请核对镜像及融合开关",
     "quantization-mismatch": "模型权重量化方式与启动参数冲突",
     "address-in-use": "引擎端口已被占用",
@@ -27,6 +28,8 @@ FATAL = re.compile(
     r"To serve at least one request with the model.s max seq len))"
     r"|(?P<oom>(?:\b(?:torch\.(?:npu|cuda)\.)?OutOfMemoryError:|"
     r"(?:RuntimeError|MemoryError):\s*(?:NPU|CUDA|GPU) out of memory\b))"
+    r"|(?P<swiglu>RuntimeError:\s*call aclnnDequantSwigluQuantV2 failed[^\r\n]{0,250}"
+    r"Invalid_Argument\(EZ0026\):\s*Parameter clamp_limit\b)"
     r"|(?P<weightnz>RuntimeError:\s*call aclnnGroupedMatmulSwigluQuantWeightNZ failed"
     r"[^\r\n]{0,320}Config_Error\(EZ1013\))"
     r"|(?P<quant>Quantization method specified in the model config [^\r\n]{1,128}does not match)"
@@ -35,7 +38,7 @@ FATAL = re.compile(
     r"(?:died unexpectedly|terminated unexpectedly|failed to start|exited with (?:exit )?code [1-9-]))"
     r"|(?P<core>EngineCore failed to start\.|RuntimeError:\s*Engine core initialization failed\.)", re.I)
 CODES = dict(kv="kv-cache-memory", oom="device-oom", quant="quantization-mismatch",
-             weightnz="ascend-weightnz-config", port="address-in-use", worker="worker-died", core="engine-core")
+             swiglu="ascend-swiglu-limit", weightnz="ascend-weightnz-config", port="address-in-use", worker="worker-died", core="engine-core")
 KV = re.compile(r"Available KV cache memory:\s*(-?\d{1,6}(?:\.\d{1,6})?)\s*GiB")
 SHARDS = re.compile(r"Loading (?:safetensors )?checkpoint shards[^\r\n]{0,256}?\b(\d{1,7})/(\d{1,7})\b", re.I)
 BLOCK = 128 * 1024
