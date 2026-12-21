@@ -2,26 +2,60 @@
 
 2026-12-21 · [总体设计](daily-harness-design.md) · [用例与断言](../testcases/kvclient/TC-02/README.md) · [A5 环境配置](../environments/a5.yaml)
 
-**A5 已用独立诊断包跑通 TC-02。** 运行 ID `91dd0b38-260d-4bd6-8d8e-306770fae5b4`，环境为 950PR、TP8、MiniMax-M2.7 W8A8、UCM Connector 与 KV Client FAKE。编排模式 script，使用共享设备，取包、安装、启动、写入、重启、回读均成功，批次退出 0，通知关闭。该结论仅覆盖本次手动功能验证。
+**A5 已用原始 KV Client 源码构建的 rc13 跑通 TC-02。** 取包、安装、首次启动、写入、重启、回读均成功。写入 4/4，回读 6/6，整批约 438 秒。A5 运行的是脚本模式、共享八卡，通知关闭。尚未验证安装后的定时触发、DSH、通知送达或正式发布。
 
-## 2026-12-21 第七次联调与标准候选复验
+## 2026-12-21 晚间复盘
+
+### 先区分四份构建
+
+| 版本 | 构建差异 | 可以下的结论 |
+|---|---|---|
+| rc10 / rc11 | 沿用根构建的主机内存注册开关。两个包的传输库都引用 V2 接口 | rc10 在现场走到注册失败。rc11 检查了二进制，未把它计作一次相同的现场失败 |
+| [诊断版 0.0.0rc121](https://github.com/xiaotangyuan528/unified-cache-management/commit/c40cdcfcc528cf5b9d751676171c3e21102a5b9e) | 在诊断分支修改了 KV Client C++，将锁页缓冲区的 V2 参数改成只做映射 | `91dd0b38-260d-4bd6-8d8e-306770fae5b4` 通过。该修改未作为正式出包前提 |
+| [0.1.0rc13](https://github.com/xiaotangyuan528/unified-cache-management/releases/tag/kvclient-ascend-0.1.0rc13) | 保留 rc11 对应的 UCM 内容，从同一个上游提交单独编译 KV Client，使用普通主机注册接口 | 本页第八轮实机通过。安装器的 `--pin-tested-wheel` 与本版手动脚本固定到此版本 |
+| [0.1.0rc14](https://github.com/xiaotangyuan528/unified-cache-management/releases/tag/kvclient-ascend-0.1.0rc14) | 去掉对 rc11 基础包的依赖，从新的一份官方源码构建 UCM 基础 Wheel 和独立 KV Client 库，最后生成一个候选 Wheel | ARM64 构建、制品检查、下载和按提交选包通过。还没有 rc14 的 A5 业务报告 |
+
+### 第八轮的原始证据索引
+
+- 运行 ID `c1bcca7f-82b0-4987-97f8-5b4ec9a0f878`。定位到宿主机归档 `daily.KLMJL9Qr/<运行 ID>/output/`。使用上轮工作目录、固定镜像与脚本入口，显式指定 `--case TC-02 --shared --version 0.1.0rc13`。这轮没有重新执行新安装器。
+- Ascend 950PR、TP8、MiniMax-M2.7-w8a8-QuaRot、vLLM-Ascend 0.30.0、UCM Connector、KV Client、FAKE 逐层缓存。取包 0.178 秒、安装 8.241 秒、首次启动 202.522 秒、写入 22.116 秒、重启 183.533 秒、回读 17.730 秒。整批耗时还包括编排与清理。
+- `write/test-report.json` 确认回答正确、KV Client 写入、逐层写入、无相关错误。`readback/test-report.json` 确认回答正确、外部命中、KV Client 加载、逐层等待完成、实际读取本轮对象、无相关错误。两个报告的 `failed` 都为 0。终态 `DAILY_STATUS=passed NOTIFICATION=disabled SERVICE_EXIT=0`。
+- `wheel-result.json` 记录源码 [9ab97778](https://github.com/ModelEngine-Group/unified-cache-management/commit/9ab97778d52d349bc8d257a4ab346fe7ebd91959) 和文件 `uc_manager_kvclient_fake-0.1.0rc13-cp312-cp312-linux_aarch64.whl`。Wheel SHA-256 为 `88e9d800cf06be4258808b8c54ac5c0abc1d2f2d647bcf36a1d9cd1f2763e7fa`。清单 SHA-256 为 `3e095871f4089b182eebcd7d2eec927ddc67435beae69682d60eedfb79223fdf`。二者用途不同，站点固定的是清单摘要。
+
+### 框架、环境与证据采集
+
+| 现象 | 判断与处理 | 验证及修复位置 |
+|---|---|---|
+| 下载报 `curl (60)`，随后在 `FETCH_HEAD` 后无输出 | 前者是站点证书问题，后者是大归档静默下载。长期使用可信 CA，联调才允许公开下载例外，并且逐级核对入口、归档、清单和包 | [安装器](../install.py) 和 [手动入口](../deploy/daily/manual-tc02.sh) 提示下载并校验 |
+| `batch.zedn7p73` 被全局 TLS 开关阻断 | 拦截符合安全策略。只读固定版本进程会移除继承的 `GIT_SSL_NO_VERIFY`、`HARNESS_ALLOW_INSECURE_TLS`，不改宿主机设置。普通自动构建仍拒绝全局例外 | [主控](../scripts/daily/nightly.py) 和 [回归测试](../tests/test_installed_replay.py) |
+| 950PR 八卡健康、显存全部误报 | 设备表多一列，进程表缺少旧格式的 Chip 列。解析兼容两类表，信息不完整仍停止 | [设备解析](../scripts/daily/ascend_devices.py) 已通过现场预检 |
+| 一张卡有进程或每卡预算要求 111412 MiB | 独占拦截符合设计。获准共享后仍受整卡 85% 限制。改为按分配卡中最低空闲量计算，默认预留 8 GiB，保留用例下限和启动前复查 | [预算计算](../scripts/daily/trial_budget.py) 对 76658 MiB 快照给出 67584 MiB，启动前至少 75776 MiB。共享不等于预占显存 |
+| WeightNZ 缺少算子配置，`EZ1013` | vLLM-Ascend W8A8 融合路径与现场算子不匹配。只在 A5 关闭该融合 | [A5 参数](../environments/profiles/a5/profile.minimax-w8a8-tp8.yaml)，后续运行已越过该错误 |
+| `EZ0026`，`clamp_limit=0` | MC2 路径受阻。A5 关闭专家并行，保留 TP8，A2 和 A3 不继承此改动 | [参数修复](https://github.com/xiaotangyuan528/inference-regression/commit/3d560ac22f6a9cb1723ebb5da5354eba6c6d2e0b)，未验证 EP 性能 |
+| Triton 编译 `sigmoid` 拒绝 BF16 输入 | 在 A5 派生镜像中对适用版本采用上游 FP32 局部转换，核对补丁前后文件哈希 | [镜像修复](https://github.com/xiaotangyuan528/inference-regression/commit/08c7573bc0dfaa0f37d894c0e472a4d92bc83c8d) 保留原镜像和权重 |
+| AsuStore 初始化返回 `-50000` | 框架模板错把命名空间写成整数列表。统一为字符串 `kv_ns_ids: '100'`，启动前校验 | [配置修复](https://github.com/xiaotangyuan528/inference-regression/commit/e529dc2bd58b9a19d7888298ce7884ba80a56597)，后续实测通过 |
+| 回读 HTTP 200 且外部命中 97%，仍报事件队列溢出 | 证据采集器重复记录文件访问。每个本轮写入对象只采集首次读取，保留六项业务断言。丢失证据仍返回未完成 | [采集修复](https://github.com/xiaotangyuan528/inference-regression/commit/db186db2736ceb971b35494d1cf3225597d412ad)，144 个文件压力回放、诊断包和 rc13 均通过 |
+| `EngineDeadError`、信号量与共享内存告警 | 该轮先完成 HTTP 请求，再收到 SIGTERM 并强制结束 EngineCore，随后报错。初始失败是采集溢出。保留清理告警，后续若在停服前出现需另查 | 仅确认第六轮时间顺序。仍需在连续运行时复核工作进程、显存和共享资源是否释放 |
+| 手动入口和安装后服务选包、显存策略不一致 | 统一工具归档和固定清单，增加首次安装固定版本开关、自动共享预算及预检成功后手动执行。失败时保留现场，禁止自动启用定时器或发布 | [安装说明](tc02-download.md) 和 [安装入口测试](../tests/test_first_install.py)。已在隔离 Linux 演练到模拟 Docker 启动，安装后的实机闭环待验 |
+
+### 出包、交接与合入范围
+
+1. **注册兼容性**。rc10 在现场已分配出 76.39 GiB KV 缓存空间，失败点是主机内存注册。单卡对照只有 V2 的标志发生变化，`0x10000002` 返回 107000，`0x2` 成功。此结果限定于现场驱动、CANN 版本和缓冲区路径。模型名称无法决定是否复现。诊断包采用 V2 的映射参数，rc13 通过单独编译选择 `aclrtHostRegister`，两者是不同的处理方式。
+2. **编译边界**。根工程默认开关会影响两个传输目标。没有使用把整个根构建关闭的 rc12 方案。仅在 `cmake -S kv_semantics` 独立构建目录指定 `-DASCEND_SUPPORTS_REGISTER_PIN:BOOL=OFF`，编译三份 KV Client 库并装入 Wheel。rc11 与 rc13 同源对比，`ucm/` 下 392 个条目内容相同，差异仅在 `libkv_client.so` 和 `libkv_transport.so`。`libkv_metrics.so` 也来自独立编译，字节相同。
+3. **消除对旧包的依赖**。[rc13 构建](https://github.com/xiaotangyuan528/inference-regression/actions/runs/50828237349) 验证了兼容性。日常分支 [codex/kvclient-pinned 的修复](https://github.com/xiaotangyuan528/unified-cache-management/commit/217140f59c614c0e4d56ee4474f0cda44fb6e5ae) 使用同一提交生成基础 Wheel 与 KV Client 动态库，检查 ARM64、符号依赖、注册接口、归档内容和 RECORD。明确拒绝带回 V2 的库。对外只有一个 Wheel，清单和 SHA256SUMS 用于校验。
+4. **有标签但没有主构建记录**。在个人 Fork 查询到 Actions 开启，未找到部分标签对应的主运行。没有证据把原因归到仓库转移。蓝区 [补构建](../scripts/daily/wheel_recovery.py) 等待 90 秒并检查标签和源码，仅主运行缺失才调用受校验的 [ARM64 工作流](../.github/workflows/kvclient-wheel-recovery.yml)。主运行失败或取消不会绕过。经核对运行来源、制品摘要和清单后由授权出包端发布到原 Fork 的预发布页，执行机仅读取。
+5. **新版验证**。[rc14 构建记录](https://github.com/xiaotangyuan528/inference-regression/actions/runs/50835717429) 对应源码 `d157c5d69c4cba95bdff561d53615cc3b2e6a6b5`。检查 57 个依赖符号无缺失，匿名下载一致。`python3 scripts/daily/delivery.py --verify` 选中 rc14，返回 `ready / reuse / verified`。清单摘要为 `de82eee93106a42629d9cbd3cd4f56e4f26785a13256b248b47df659d5e96aba`。下一步用相同 A5 用例验证这份新包。
+6. **代码归属**。框架和部署工具进 `inference-regression/main`。构建改动仅在个人 UCM Fork 的 `.github/kvclient/build_ascend.py`、`.github/kvclient/Dockerfile.ascend` 和 `.github/workflows/kvclient-ascend-candidate.yml`。社区 PR 留待后续单独评审，不携带诊断版 C++ 修改、个人版本号历史或根工程改动。
+
+## 2026-12-21 第七轮诊断与候选构建依据
 
 [第二版手动包](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a5-hostmap-20261221.2) 使用框架 `db186db` 和 KV Client 诊断源码 `c40cdcf`，Wheel 版本 `0.0.0rc121`。从运行输出可核对两次启动分别为 200.523 秒和 191.558 秒，写入 22.177 秒，回读 19.492 秒。通过时仍要求外部缓存命中、KV Client 读取、逐层等待成功、实际读到本轮对象、回答正确和无相关错误。第六次的 97% 属于上轮观测，未作为本次判定值。
-
-| 问题 | 归属及依据 | 处理 |
-|---|---|---|
-| 950PR 全部报告设备信息缺失 | 环境层未识别卡表格式 | 增加分列卡号及进程解析，保留设备健康检查 |
-| 共享时预算超过剩余显存 | 资源配置 | 在已分配范围内按最小可用 HBM 预留余量 |
-| W8A8 融合算子与 sigmoid 编译报错 | 推理引擎和算子版本组合 | 独立镜像层和 A5 启动配置，见下文联调记录 |
-| AsuStore 拒绝整数列表 | 框架 FAKE 模板字段类型 | 使用字符串命名空间并在启动前校验 |
-| 发送缓冲区注册返回 107000 | 当前 CANN 上锁页内存被重复请求锁页注册 | 单设备对照及修复包八卡联调通过，另测原始源码的普通注册路径 |
-| FAKE 回读事件队列溢出 | 框架证据采集重复计数 | 每个对象只采集首次访问，保留全部回读断言，第七次联调通过 |
 
 [上游默认发送缓冲区](https://github.com/ModelEngine-Group/unified-cache-management/blob/d157c5d69c4cba95bdff561d53615cc3b2e6a6b5/kv_semantics/include/kv_types.h#L226-L230) 使用 128 个 4160 字节的槽位。单槽大小已按 64 字节对齐，合计 532480 字节，与 [传输任务初始化](https://github.com/ModelEngine-Group/unified-cache-management/blob/d157c5d69c4cba95bdff561d53615cc3b2e6a6b5/kv_semantics/src/trans/task/trans_task_executor.cc#L63-L79) 和现场错误大小一致。该分配与模型名称无关。
 
 [KV Client 独立脚本](https://github.com/ModelEngine-Group/unified-cache-management/blob/d157c5d69c4cba95bdff561d53615cc3b2e6a6b5/kv_semantics/kv_test/build.sh) 从子工程配置，未指定 `ASCEND_SUPPORTS_REGISTER_PIN`。干净构建且无额外选项时，宏未定义，进入 [aclrtHostRegister 分支](https://github.com/ModelEngine-Group/unified-cache-management/blob/d157c5d69c4cba95bdff561d53615cc3b2e6a6b5/kv_semantics/src/common/runtime/ascend/ascend_buffer.cc#L74-L90)。[UCM 根构建](https://github.com/ModelEngine-Group/unified-cache-management/blob/d157c5d69c4cba95bdff561d53615cc3b2e6a6b5/CMakeLists.txt#L21) 默认打开开关。rc10 和 rc11 的动态库均使用 V2。已有构建目录可能保留旧缓存值，最终以实际装载的动态库为准。
 
-A5 原始源码复验采用 [rc13 独立编译脚本](https://github.com/xiaotangyuan528/unified-cache-management/blob/4d870f9d3267bd1260a99ab1df6ca9dc10ec408a/.github/kvclient/build_ascend.py)。沿用 rc11 官方源码 `9ab97778`，对照团队的 `kv_test/build.sh`，只在独立的 `kv_semantics` 构建目录显式设置 `ASCEND_SUPPORTS_REGISTER_PIN=OFF`。只读校验已发布的 rc11 包，以其 UCM 内容为基础，将三份独立编译的动态库与包元数据写入新 Wheel。核对 `libkv_transport.so` 使用普通映射接口，并检查原 UCM 文件的字节内容。全局修改选项会影响同次根构建的 UCM 传输目标，rc12 方案已停用。rc13 需单独执行 TC-02 并留存报告，不能沿用第七次联调结论。
+A5 原始源码复验采用 [rc13 独立编译脚本](https://github.com/xiaotangyuan528/unified-cache-management/blob/4d870f9d3267bd1260a99ab1df6ca9dc10ec408a/.github/kvclient/build_ascend.py)。沿用 rc11 官方源码 `9ab97778`，对照团队的 `kv_test/build.sh`，只在独立的 `kv_semantics` 构建目录显式设置 `ASCEND_SUPPORTS_REGISTER_PIN=OFF`。只读校验已发布的 rc11 包，以其 UCM 内容为基础，将三份独立编译的动态库与包元数据写入新 Wheel。核对 `libkv_transport.so` 使用普通映射接口，并检查原 UCM 文件的字节内容。全局修改选项会影响同次根构建的 UCM 传输目标，rc12 方案已停用。rc13 已独立完成第八轮验证，报告与诊断版分开保存。
 
 ## 2026-12-21 第六次联调
 
@@ -64,7 +98,7 @@ A5 批次 `feea54f9-5195-4bcc-9e2b-4e8be8835867` 使用脚本模式、TP8、W8A8
 | 看到 `FETCH_HEAD` 后一段时间没有新输出 | 可用性问题 | 原命令静默下载约 237 MB 的工具包。新入口增加下载前提示，支持指定已下载的 `TC02_TOOLS_ARCHIVE`，复用前重新校验 | 现场确认复用旧文件成功。包名含 A2，只复用其中的 ARM64 工具，基础镜像仍为 A5 |
 | 八张健康卡全部报“健康异常或 HBM 信息缺失” | **是，环境层解析缺陷** | 旧解析器要求卡号与型号同列，进程行带 Chip。现场 950PR 分列且不带 Chip。统一修复[设备观测](../scripts/daily/ascend_devices.py)，保留 A2 格式 | 用现场表格回放可识别 8 张卡及 6 号卡已有进程。第二次现场输出已正确显示每卡剩余显存 |
 | 独占策略不允许卡上有进程，最初的手动入口也无法指定共享 | 独占拦截符合设计，手动入口缺少共享选项 | 经现场确认允许共用后，用 `TC02_SHARED=1` 将本轮共享选择传给首次检查、计划预览和实际执行。保留原进程，不改正式站点 | 已用模拟进程表覆盖共享、独占、信息缺失和退出清理。资源检查仍然生效 |
-| 共享后要求每卡 111,412 MB，现场只剩 76,658 至 76,957 MB | 否，预算超出当时的空闲量 | 原比例 0.85 按整卡容量计算。增加临时参数 `TC02_GPU_MEMORY_UTILIZATION=0.50`，同时改变预检、首次启动和回读重启的参数 | 按现场快照回放，0.85 拦截，0.50 通过预检。已验证计划传入 `--gpu-memory-utilization 0.5`，现场启动结果待补 |
+| 共享后要求每卡 111,412 MB，现场只剩 76,658 至 76,957 MB | 否，预算超出当时的空闲量 | 原比例 0.85 按整卡容量计算。增加临时参数 `TC02_GPU_MEMORY_UTILIZATION=0.50`，同时改变预检、首次启动和回读重启的参数 | 按现场快照回放，0.85 拦截，0.50 通过预检。已验证计划传入 `--gpu-memory-utilization 0.5`，后续启动已进入权重加载和算子初始化 |
 
 ## 两次显存快照
 
@@ -118,11 +152,11 @@ TC02_HBM_RESERVE_GIB=12 bash deploy/daily/manual-tc02.sh a5
 TC02_SHARED=0 bash deploy/daily/manual-tc02.sh a5
 ```
 
-[设备与共享策略回归](../tests/test_shared_tc02.py)覆盖现场格式、两次空闲量、异常卡和预算边界。工作站用真实候选包和模拟设备、模拟 Docker 演练至容器调用处。现场仍需记录本轮 `BATCH_REPORT`、`RUN_ID`、镜像完整 ID、两阶段引擎日志和用例报告。缺少上述运行证据时保持 **未完成**，不能计作业务失败、DSH 验收或 RC 放行。
+[设备与共享策略回归](../tests/test_shared_tc02.py)覆盖现场格式、两次空闲量、异常卡和预算边界。工作站用真实候选包和模拟设备、模拟 Docker 演练至容器调用处。后续每轮独立保存 `BATCH_REPORT`、`RUN_ID`、镜像完整 ID、两阶段引擎日志和用例报告。缺少上述运行证据时保持 **未完成**，不能计作业务失败、DSH 验收或 RC 放行。
 
 ## 变更与回归定位
 
-本次[手动入口 3b10055](https://github.com/xiaotangyuan528/inference-regression/blob/3b10055a62fcf4426fdb0a4660913ff9f0250737/deploy/daily/manual-tc02.sh)固定[运行代码 1e00bdb](https://github.com/xiaotangyuan528/inference-regression/commit/1e00bdba71c67a5678a7c3962f87a1bdd9e2f973)。已核对 GitHub 下载摘要、A5 预算和 A2 参数隔离。下面保留早期处理记录。
+早期[手动入口 3b10055](https://github.com/xiaotangyuan528/inference-regression/blob/3b10055a62fcf4426fdb0a4660913ff9f0250737/deploy/daily/manual-tc02.sh)固定[运行代码 1e00bdb](https://github.com/xiaotangyuan528/inference-regression/commit/1e00bdba71c67a5678a7c3962f87a1bdd9e2f973)。已核对 GitHub 下载摘要、A5 预算和 A2 参数隔离。下面保留早期处理记录。
 
 | 变更 | 对应文件与证据 |
 |---|---|

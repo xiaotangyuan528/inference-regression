@@ -1,14 +1,34 @@
-# TC-02 在 A2 上的下载和验收
+# TC-02 在 A5 和 A2 上的安装与运行
 
 [打开本版下载页](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261221.3) · [框架代码](https://github.com/xiaotangyuan528/inference-regression/tree/tc02-a2-20261221.3) · [候选 Wheel 列表](https://github.com/xiaotangyuan528/unified-cache-management/releases)
 
-**这次只验收 TC-02。** 在 A2 上用固定 Docker 镜像和脚本编排，验证 MiniMax-M2.7 W8A8-QuaRot 通过 vLLM-Ascend、UCM Connector、KV Client 逐层写入 FAKE，重启引擎后回读。其他四组保持关闭。
+**当前只启用 TC-02。** 用固定 Docker 镜像和脚本编排，验证 MiniMax-M2.7 W8A8-QuaRot 经 vLLM-Ascend、UCM Connector、KV Client 逐层写入 FAKE，并在引擎重启后回读。[A5 第八轮记录](tc02-a5-trial.md)的十项检查均通过。安装包名称中的 `a2` 是历史文件名，两种环境共用一份部署包。
 
-A5 的 950PR 已使用单独诊断包完成一次功能联调。下列通用入口固定的 rc11 保留 V2 注册参数。复验 A5 请参见 [A5 专项说明](tc02-a5-trial.md)，区别不同包的测试结果。
+## A5 首次安装并执行一次
+
+使用 root 登录 Linux ARM64 宿主机。宿主机需要 Python 3.9 及以上、Docker、systemd、Git、npu-smi，已获准共享的 0 至 7 号卡，已有基础镜像 `quay.io/ascend/vllm-ascend:v0.30.0-a5` 和权重 `/home/models/MiniMax-M2.7-w8a8-QuaRot`。安装前用 `--image`、`--model` 或 `--work-root` 可以指定其他本机路径或镜像 ID。默认工作目录为 `/home/kvclient-daily`。
+
+在可正常校验证书的环境执行以下命令。只需预检输入时先运行 `/usr/bin/python3 install.py --environment a5 --check`。
+
+```bash
+set -e
+base=https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261221.3
+curl -q -fLsS --retry 3 -o install.py "$base/install.py"
+curl -q -fLsS --retry 3 -o SHA256SUMS "$base/SHA256SUMS"
+grep '  install.py$' SHA256SUMS | sha256sum -c -
+/usr/bin/python3 install.py --environment a5 --mode script --notify off --pin-tested-wheel --import-https-proxy-if-set --run
+```
+
+- `--run` 在站点安装和预检成功后调用一次 `kvclient-daily.service`。失败即停，保留报告。省略该选项只安装和预检。不会自动开启定时器。
+- `--pin-tested-wheel` 只供首次单组安装。在本站保存已验证的 rc13 版本和对应清单摘要，后续 `daily.py run` 仍复跑 rc13。只要保留这项设置，即使开启定时器也仍是固定版本复验，不跟随新提交。正常每日看护不加该参数。
+- `--import-https-proxy-if-set` 仅在当前终端已有 HTTPS 代理时将其写入 root 专用配置。有自签名证书时优先使用可信 CA。临时联调必须先从可信渠道独立确认 `install.py` 摘要，再添加 `--insecure-downloads --site-insecure-downloads`。不要从同一条跳过证书验证的连接信任 SHA256SUMS。
+- 新装 A5 每批按最少空闲显存扣除 8 GiB 计算共享预算。站点的 `UCM_SHARED_HBM_RESERVE_GIB` 控制预留量。计划中的显存比例为上限，批次 `summary.json` 的 `sharedHbm.TC-02` 记录实际值。首次启动与回读重启采用同一批预算。
+- 已安装时用 `/usr/bin/python3 /opt/inference-regression/daily.py run` 再跑。用 `daily.py plan` 查看实际选包策略，`daily.py logs --case TC-02 -f` 跟踪日志，`daily.py report --verify` 核对报告。后面三个命令均从安装目录通过 Python 运行。
+- 切换回最新候选前，在 `/etc/ucm-daily/daily.env` 中清除 `UCM_DAILY_REPLAY_WHEEL`，恢复可信 CA 和正常证书校验，再用 `daily.py check` 确认当前提交已有匹配包。每次变更都应核对实际选中的版本和摘要。正式放行另需满足独占、调度、通知等验收要求。
 
 ## 不安装站点的单次试跑
 
-在 A5 或 A2 宿主机的新目录下载 [manual-tc02.sh](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261221.3/manual-tc02.sh) 和 [SHA256SUMS](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261221.3/SHA256SUMS)。手动入口与安装器使用同一份归档、同一个框架提交。两种入口的候选选择不同。手动入口固定试跑 rc11，已安装站点按策略解析本轮源码，也可通过 `daily.py run --case TC-02 --version 0.1.0rc11` 单次复跑。
+在 A5 或 A2 宿主机的新目录下载 [manual-tc02.sh](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261221.3/manual-tc02.sh) 和 [SHA256SUMS](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261221.3/SHA256SUMS)。手动入口与安装器使用同一份归档、同一个框架提交。手动入口固定试跑 rc13。未固定 Wheel 的站点按上游提交选包，也可通过 `daily.py run --case TC-02 --version 0.1.0rc13` 单次复跑。
 
 ```bash
 base=https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261221.3
@@ -40,7 +60,7 @@ grep -E '^[0-9a-f]{64}  update-tc02[.]pyz$' SHA256SUMS | sha256sum -c - &&
 已有站点若要跳过最新版本查询，升级时省略 `--run`，然后单独执行下面一条命令。它使用相同的固定镜像、W8A8 目录和八卡用例，仅读取指定版本，不修改定时器、每日版本策略或发布门禁。
 
 ```bash
-/usr/bin/python3 /opt/inference-regression/daily.py run --case TC-02 --version 0.1.0rc11
+/usr/bin/python3 /opt/inference-regression/daily.py run --case TC-02 --version 0.1.0rc13
 ```
 
 若权重在其他位置，将 `--model` 改为直接包含 `config.json` 和 `quant_model_description.json` 的实际目录。原 FP8 目录可以保留。只给文件夹改名无法改变量化方式。
@@ -62,15 +82,15 @@ cd /opt/inference-regression
 /usr/bin/python3 daily.py report
 ```
 
-若 GitHub API 限流，且已确认 rc11 适配本站，可在服务空闲时用下面的独立命令复跑。它直接下载指定版本，仍执行摘要、镜像、八卡及证据检查。只有为当前 Wheel 设置了可信清单摘要，才能使用站点的公开下载证书例外。
+若 GitHub API 限流，且已确认 rc13 适配本站，可在服务空闲时用下面的独立命令复跑。它直接下载指定版本，仍执行摘要、镜像、八卡及证据检查。只有为当前 Wheel 设置了可信清单摘要，才能使用站点的公开下载证书例外。
 
 ```bash
-/usr/bin/python3 /opt/inference-regression/daily.py run --case TC-02 --version 0.1.0rc11
+/usr/bin/python3 /opt/inference-regression/daily.py run --case TC-02 --version 0.1.0rc13
 ```
 
-若已有对应版本的清单和 Wheel，可将两者放在同一目录，改用 `--local /绝对路径 --manifest-sha256 可信清单摘要` 替换 `--version 0.1.0rc11`。指定用例、版本、本地目录或 `--shared` 都按单次联调处理，不能用于正式验收和 RC 放行。
+若已有对应版本的清单和 Wheel，可将两者放在同一目录，改用 `--local /绝对路径 --manifest-sha256 可信清单摘要` 替换 `--version 0.1.0rc13`。指定用例、版本、本地目录或 `--shared` 都按单次联调处理，不能用于正式验收和 RC 放行。
 
-## 1. 首次部署
+## 1. A2 首次部署
 
 **宿主机支持 Python 3.9.9。** 服务使用 `/usr/bin/python3`。推理容器使用 CPython 3.12 安装 `cp312` 候选包，宿主机无需安装该 Wheel。已有 3.9.9 的机器请使用本页的安装器及同版部署包，.4 及更早安装器要求 Python 3.10 或以上。
 
@@ -141,12 +161,12 @@ bash deploy/daily/tc02.sh check
 | HTTPS 报错 19 或 20 | 长期使用在站点文件的 `UCM_CA_BUNDLE` 填写可信 CA 文件绝对路径，并执行 `bash deploy/daily/tc02.sh settings --verify-downloads`。 |
 | 只对当前公开候选临时跳过证书校验 | 通过已验证的独立渠道获取清单摘要，按下例设置。`UCM_DAILY_INSECURE_DOWNLOADS=1` 仅用于宿主机公开取包，默认值为 `0`。显式调整取包策略时会从本站 daily.env 移除旧版 GIT_SSL_NO_VERIFY 和 HARNESS_ALLOW_INSECURE_TLS，不改变系统信任和模型服务。 |
 
-**一次性联调示例**。以下摘要对应 UCM 提交 `9ab9777` 的 Wheel `0.1.0rc11` 和插件 `0.1.0rc4`。服务仍先查询 develop 与最新候选。清单变化时停止，按新清单更新可信摘要或恢复证书校验。不要从同一条未校验证书的连接获取用来信任该连接的摘要。
+**一次性联调示例**。以下摘要对应 UCM 提交 `9ab9777` 的 Wheel `0.1.0rc13` 和插件 `0.1.0rc4`。下方明确指定 rc13 联调，避免错误匹配到后来发布的新包。不要从同一条未校验证书的连接获取用来信任该连接的摘要。
 
 ```bash
 cd /opt/inference-regression
-bash deploy/daily/tc02.sh settings --notify off --import-https-proxy --insecure-downloads --wheel-manifest-sha256 8cfe8473c90cebad9d99cf163feb81a21cce28e5ccac2c5c091a6a98b38817fe --mooncake-manifest-sha256 4ed37d674387937fd85aabdb6159980711e85784066aa1d749a16dafaca5de02
-bash deploy/daily/tc02.sh check && bash deploy/daily/tc02.sh manual
+bash deploy/daily/tc02.sh settings --notify off --import-https-proxy --insecure-downloads --wheel-manifest-sha256 3e095871f4089b182eebcd7d2eec927ddc67435beae69682d60eedfb79223fdf --mooncake-manifest-sha256 4ed37d674387937fd85aabdb6159980711e85784066aa1d749a16dafaca5de02
+python3 daily.py check --case TC-02 --version 0.1.0rc13 && python3 daily.py run --case TC-02 --version 0.1.0rc13
 ```
 
 保存两种摘要不会启用 Mooncake 用例。两种清单分别保存在 `UCM_DAILY_WHEEL_MANIFEST_SHA256`、`UCM_DAILY_MOONCAKE_MANIFEST_SHA256`。服务核对清单、来源提交和包摘要，容器使用已校验的文件。跳过证书检查时保持 `UCM_AUTO_BUILD=0` 和 `UCM_RC_PUBLISH=0`。该批次保留用例结论，报告标记 `downloadTlsVerified=false`，不计入完整交付验收和 RC 放行。

@@ -1,22 +1,29 @@
 # 核心功能每日构建守护 Harness 方案与进展
 
-更新于 2026-12-21 · [用例清单与接入规范](../testcases/README.md) · [A2 部署与验收](nightly.md) · [A5 联调记录](tc02-a5-trial.md) · [其余四组的 A2 权重选择](a2-model-feasibility.md) · [历史验证记录](daily-evidence-history.md) · [框架解耦审查与实施清单](daily-decoupling-review.md)
+更新于 2026-12-22 · [用例清单与接入规范](../testcases/README.md) · [A2 部署与验收](nightly.md) · [A5 联调记录](tc02-a5-trial.md) · [其余四组的 A2 权重选择](a2-model-feasibility.md) · [历史验证记录](daily-evidence-history.md) · [框架解耦审查与实施清单](daily-decoupling-review.md)
 
 ## 01 目标与当前进展
 
 | 项目 | 汇报内容 |
 |---|---|
 | **目标** | 1. 每日使用最新源码对应的候选包验证 KV Client 核心功能，失败时可定位到版本、请求和步骤。<br>2. 在已有执行能力内，新增、停用或删除用例只改测试目录。不同环境复用同一套调度、执行、验收和归档机制。 |
-| **进展** | 1. 首批 5 组均已独立配置，当前只启用 **TC-02**，选择 MiniMax-M2.7 W8A8-QuaRot 和 8 卡 TP8。A2 新安装在固定 Docker 内按脚本运行，站点可选 DSH，框架复核结果。<br>2. 已在隔离 Docker 中复现引擎分配 KV 缓存失败，确认框架识别失败、释放资源并能再次启动。在临时副本中只改测试目录就能增加用例、调整顺序、插入健康检查和自定义断言。<br>3. A2 既往单卡脚本验证和 MiniMax 独立推理预检已有结果，TC-02 的正式定时全流程仍待实机验收。 |
-| **下一步计划** | 1. 保持 A2 固定镜像和关闭通知的设置，先跑通 TC-02，保存选包、安装、推理、逐层写入和重启回读的报告。<br>2. 在固定镜像上用未修改的官方 KV Client 源码构建 RC 并验证 TC-02。其余 4 组独立验证，通过一组再启用一组。<br>3. 恢复可信下载和通知网络后验收定时触发与实际收件，全流程跑通后再接入蓝区飞书通知。RC 继续独立复核。 |
+| **进展** | 1. 首批 5 组用例均已配置，当前只启用 TC-02。A5 950PR 共享八卡、脚本编排、MiniMax-M2.7 W8A8-QuaRot、UCM Connector 和 KV Client FAKE 已用 rc13 跑通逐层写入、重启回读。写入 4/4，回读 6/6。<br>2. 日常出包在个人 Fork 中单独编译 KV Client，不调整 UCM 根构建。新源码 rc14 已完成 ARM64 出包、下载和选包核验。 |
+| **下一步计划** | 1. 在 A5 新装站点复跑 rc13，再用同样的验收标准验证 rc14。A2 的 TC-02 仍待实机验收。<br>2. 长期站点恢复可信下载，确认独占窗口、调度、故障后恢复和通知收件。全流程通过后再接入蓝区飞书通知。<br>3. 其余四组独立验证，通过一组再加入一组。共享试跑不授权发布。 |
 
-### 2026-12-21　A5 手动功能回归通过
+### 2026-12-21 晚间　A5 使用 rc13 通过，日常出包切换到独立 KV Client 构建
 
-框架 `db186db` 使用诊断版 `0.0.0rc121` 在 A5 950PR 八卡共享环境按 script 执行 TC-02。运行 `91dd0b38-260d-4bd6-8d8e-306770fae5b4` 完成取包、安装、启动、写入、重启、回读，`DAILY_STATUS=passed`，退出 0。见[诊断版与标准候选对照](tc02-a5-trial.md)。未启用通知。独立诊断包的结果不计作原版 RC、正式定时或 DSH 验收。下一轮使用相同模型、镜像和断言，改用独立编译的 KV Client RC。只在 KV Client 构建时选用普通主机内存注册路径，保留原 UCM 内容。
+- **实机证据**。脚本运行 `c1bcca7f-82b0-4987-97f8-5b4ec9a0f878` 对应 `daily.KLMJL9Qr` 的 `output/wheel-result.json` 和两阶段 `test-report.json`。本轮使用官方源码 `9ab97778` 构建的 rc13，退出码 0，未发通知。详见[晚间问题清单与验证证据](tc02-a5-trial.md)。不据此推断定时服务、DSH、真实盘框或 rc14 已通过。
+- **生产候选包**。个人 Fork 出包分支 [codex/kvclient-pinned](https://github.com/xiaotangyuan528/unified-cache-management/commit/217140f59c614c0e4d56ee4474f0cda44fb6e5ae) 从同一提交构建 UCM 和独立 KV Client 产物，只有后者显式关闭注册优化。rc14 补构建通过，`delivery.py --verify` 从源码 `d157c5d6` 定位并校验已发布的候选。标签未出现主运行的原因仍需跟踪。
+- **安装与手动复验**。[安装器](tc02-download.md) 支持 `--environment a5 --pin-tested-wheel --run`，站点按固定清单复验，实际运行重新获取共享显存快照。普通每日站点默认仍按上游提交选包。安装不主动开启定时器。已有站点保留原策略。
+- **无卡验证**。隔离 Linux 中 `bash scripts/check-daily-offline.sh --dsh` 完成 365 项 Python、17 项 Node 测试及两组 DSH 本地回环，回环各含 7 次和 10 次决策。实际 rc13 文件和模拟设备用于检查 A5、A2 的离线安装、预检、系统服务调用和失败退出至 Docker 边界。使用 `--check` 只确认运行条件。
+
+### 2026-12-21　A5 诊断版功能回归
+
+框架 `db186db` 使用诊断版 `0.0.0rc121` 在 A5 950PR 八卡共享环境按 script 执行 TC-02。运行 `91dd0b38-260d-4bd6-8d8e-306770fae5b4` 完成取包、安装、启动、写入、重启、回读，`DAILY_STATUS=passed`，退出 0。见[诊断版与标准候选对照](tc02-a5-trial.md)。未启用通知。独立诊断包的结果不计作原版 RC、正式定时或 DSH 验收。已在随后的 rc13 复验中使用相同模型、镜像和断言。
 
 ### 2026-12-21　A5 写入与回读证据
 
-A5 共享八卡脚本试跑 `3f6bf20e-f39e-4bd2-b28a-0b6a887d89d6` 使用 [KV Client 分支修复](https://github.com/xiaotangyuan528/unified-cache-management/commit/c40cdcfcc528cf5b9d751676171c3e21102a5b9e) 和临时版 `0.0.0rc121`，首次启动、写入 4 项检查及重启成功。回读 HTTP 200，文件访问事件溢出，整轮未完成。已在 Linux 复现并改为每个写入对象只观测首次读取。详见 [A5 对照记录](tc02-a5-trial.md)。正式候选仍需纳入 KV Client 修复并独立复验。
+A5 共享八卡脚本试跑 `3f6bf20e-f39e-4bd2-b28a-0b6a887d89d6` 使用 [KV Client 分支修复](https://github.com/xiaotangyuan528/unified-cache-management/commit/c40cdcfcc528cf5b9d751676171c3e21102a5b9e) 和临时版 `0.0.0rc121`，首次启动、写入 4 项检查及重启成功。回读 HTTP 200，文件访问事件溢出，整轮未完成。已在 Linux 复现并改为每个写入对象只观测首次读取。详见 [A5 对照记录](tc02-a5-trial.md)。后续 rc13 已按原始源码独立构建并复验。
 
 ### 2026-12-21　A5 主机内存注册
 
@@ -47,7 +54,7 @@ A5 脚本试跑 `6e8c1aca-edb8-42b5-83d0-12cbb337ecb3` 已加载 54 个分片，
 
 ### 2026-12-21　统一部署入口
 
-本次打包用同一个 Git bundle 生成安装器、升级包和[手动试跑入口](tc02-download.md)。手动入口在新目录运行，不再单独向 GitHub 拉取框架源码。它默认用脚本模式与 rc11，安装后的模式和定时选包仍由站点配置决定。显式复跑可附加清单摘要。新装默认共享，已有站点沿用原策略。离线核对了版本、摘要、错误清单拦截和入口参数，未接入 A2、A5 真机。
+本次打包用同一个 Git bundle 生成安装器、升级包和[手动试跑入口](tc02-download.md)。手动入口在新目录运行，不再单独向 GitHub 拉取框架源码。该入口固定使用脚本模式和 rc13。安装时也可明确固定同一版本，未固定时按站点选包。显式复跑可附加清单摘要。新装默认共享，已有站点沿用原策略。离线核对了版本、摘要、错误清单拦截和入口参数，未接入 A2、A5 真机。
 
 ### 2026-12-21　前版 A2 联调与独立分支
 
@@ -88,8 +95,8 @@ flowchart TB
 
 | 操作 | 命令或约束 |
 |---|---|
-| 查看本轮计划 | `python3 daily.py plan --case TC-02 --version 0.1.0rc10`。部署前可通过 `--config` 指定配置，未配置时预览 A2 示例。 |
-| 单次复跑 | `python3 daily.py run --case TC-02 --version 0.1.0rc10`。仅查询该版本的清单和包，沿用站点策略。独占站点需要临时共享时另加 `--shared`。 |
+| 查看本轮计划 | `python3 daily.py plan --case TC-02 --version 0.1.0rc13`。部署前可通过 `--config` 指定配置，未配置时预览 A2 示例。 |
+| 单次复跑 | `python3 daily.py run --case TC-02 --version 0.1.0rc13`。仅查询该版本的清单和包，沿用站点策略。独占站点需要临时共享时另加 `--shared`。 |
 | 本地候选 | `python3 daily.py run --case TC-02 --local /data/candidates/rc10 --manifest-sha256 <可信清单摘要>`。清单与同名制品放在该目录，制品也可放在其 dist 子目录。摘要可从站点可信配置读取。仍会检查源码、版本、内容摘要和包结构。 |
 | 查看进度 | `python3 daily.py status`、`python3 daily.py logs --case TC-02 -f`、`python3 daily.py report`。默认选择最近的实际运行，跟随时固定批次。可指定 `--batch batch.XXXXXXXX` 查看预检或历史记录。 |
 

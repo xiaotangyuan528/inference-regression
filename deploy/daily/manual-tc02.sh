@@ -109,15 +109,16 @@ export ENGINE_IMAGE="${chosen[1]}" OUTPUT_IMAGE="kvclient-daily:trial-$(basename
 bash scripts/build-daily-image.sh
 image=$(docker image inspect "$OUTPUT_IMAGE" --format '{{.Id}}')
 python3 scripts/daily/tc02_site.py init "$site" "$image" "${chosen[0]}" "${setup[@]}"
-python3 scripts/daily/nightly.py "$site" --plan --case TC-02 "${trial[@]}" > "$work/plan.json"
-python3 - "$work/plan.json" "$target" "$UCM_MODEL" "$shared" "$fraction" "$minimum" <<'PY'
+python3 scripts/daily/nightly.py "$site" --plan --case TC-02 --version "$trial_version" --manifest-sha256 "$wheel_pin" "${trial[@]}" > "$work/plan.json"
+python3 - "$work/plan.json" "$target" "$UCM_MODEL" "$shared" "$fraction" "$minimum" "$trial_version" <<'PY'
 import json
 import sys
-_, path, environment, model, shared, fraction, minimum = sys.argv
+_, path, environment, model, shared, fraction, minimum, version = sys.argv
 with open(path, encoding="utf-8") as stream:
     plan = json.load(stream)
 case = plan["cases"]["TC-02"]
 if not (plan["environment"] == environment and plan["mode"] == "script"
+        and plan["selection"] == {"source": "version", "version": version}
         and plan["enabledCases"] == ["TC-02"] and case["variant"] == "w8a8"
         and case["model"] == model and case["layerwise"] and case["exclusive"] == (shared == "0")
         and (not fraction or float(case["engineMemoryArgs"][-1]) == float(fraction))
