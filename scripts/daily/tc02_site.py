@@ -23,7 +23,9 @@ import checkpoints
 TEMPLATE = Path(__file__).resolve().parents[2] / "deploy/daily/daily.env.example"
 
 
-def site_template():
+def site_template(trial=None, fraction=None):
+    if trial not in (None, "--shared"):
+        raise ValueError("临时共享参数须为 --shared")
     site = plans.read(plans.ROOT / "config/a2-site.json")
     if "UCM_INSTALL_ENVIRONMENT" in os.environ:
         site["environment"] = os.environ["UCM_INSTALL_ENVIRONMENT"]
@@ -31,6 +33,10 @@ def site_template():
         site["mode"] = os.environ["UCM_INSTALL_MODE"]
     if ENV_FILE.parent != Path("/etc/ucm-daily"):
         site["mooncake"] = str(ENV_FILE.parent / "mooncake.json")
+    if fraction is not None:
+        if trial != "--shared" or not re.fullmatch(r"0\.[0-9]{1,4}", fraction) or float(fraction) <= 0:
+            raise ValueError("共享联调显存比例需为大于 0、小于 1 的小数，如 0.50")
+        site["resources"] = {**site.get("resources", {}), "gpu_memory_utilization": float(fraction)}
     return site
 
 
@@ -122,12 +128,10 @@ def site_inputs(path):
     print(f"已核对 {len(selected)} 组用例，编排模式 {cfg['mode']}。", file=sys.stderr)
 
 
-def inputs(path, trial=None):
+def inputs(path, trial=None, fraction=None):
     """Check a fresh site's host inputs in a temporary checkout before installing any files."""
     first_network_settings()
-    if trial not in (None, "--shared"):
-        raise ValueError("inputs 支持的临时选项为 --shared")
-    site = site_template()
+    site = site_template(trial, fraction)
     name, cfg, case = bootstrap_case(plans.shared_trial(site) if trial else site)
     model = os.getenv("UCM_MODEL") or str(default_model(Path(case["model"])))
     alias = case["image"]
@@ -343,13 +347,13 @@ def check_upgrade(path, proposed, *args):
             stream.write("\n")
 
 
-def init_tc02(target, image, model):
+def init_tc02(target, image, model, trial=None, fraction=None):
     """Bind the first deployment to the enabled case without changing an existing site."""
     if target.exists():
         raise ValueError(f"Existing {target} left untouched. Review enabled_cases and image pins.")
     if not Path(model).is_absolute():
         raise ValueError("Use an absolute host model path")
-    site = site_template()
+    site = site_template(trial, fraction)
     name, _, original = bootstrap_case(site)
     site["images"][original["image"]] = image
     checkpoints.bind(site, original["profile"], model)

@@ -55,6 +55,33 @@ class SharedTC02(unittest.TestCase):
             with self.subTest(sample=invalid[:70]), self.assertRaises(ValueError):
                 preflight.device_snapshot(invalid, shared)
 
+    def test_950_trial_fraction_matches_engine_and_preflight_on_a_busy_host(self):
+        import tc02_site
+        with patch.dict(os.environ, {"UCM_INSTALL_ENVIRONMENT": "a5", "UCM_INSTALL_MODE": "script"}):
+            default = tc02_site.site_template()
+            trial = tc02_site.site_template("--shared", "0.50")
+            self.assertNotIn("resources", default)
+            self.assertNotIn("exclusive", trial["resources"])
+            for args in ((None, "0.5"), ("--shared", "nan"), ("--shared", "0.0"),
+                         ("--shared", "1.0"), ("--shared", "-0.5"), ("--wrong", None)):
+                with self.assertRaises(ValueError):
+                    tc02_site.site_template(*args)
+        def selected(site):
+            config = nightly.plans.site_config(nightly.plans.shared_trial(site))
+            return {**config["defaults"], **config["cases"]["TC-02"]}
+        info = "".join(
+            f"| {i} | Ascend950PR | OK | 251 44 0 / 0 |\n"
+            f"|   |             | NA | 0 0 / 0 {131072-free} / 131072 |\n"
+            f"| {i} | {123+i} | other | 48000 | NA |\n"
+            for i, free in enumerate((76937,76956,76953,76957,76937,76955,76658,76940)))
+        with self.assertRaisesRegex(ValueError, "111412 MB"):
+            preflight.device_snapshot(info, selected(default))
+        row = selected(trial)
+        self.assertEqual(preflight.device_snapshot(info, row)["freeHBMmb"]["6"], 76658)
+        self.assertEqual(engine_args(row["profile"])[-2:], ["--gpu-memory-utilization", "0.5"])
+        with self.assertRaisesRegex(ValueError, "65536 MB"):
+            preflight.device_snapshot(info.replace("54414 /", "65537 /", 1), row)
+
     def test_shared_only_when_explicit(self):
         self.assertEqual(self.cfg["enabled_cases"], ["TC-02"])
         with self.assertRaises(ValueError):
