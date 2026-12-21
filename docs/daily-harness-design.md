@@ -175,6 +175,17 @@ python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 
 [控制器锁](../scripts/run-daily.sh)按本轮报告目录隔离。宿主机卡锁及容器内卡组锁使用 `flock`，描述符关闭后自动释放。[锁回归测试](../tests/test_daily_host.py)保留历史锁文件并确认真实持锁时重复启动被拒。异常清理只处理本轮标签匹配的容器，随后检查容器及卡的释放情况。站点日志和失败证据保留，不手动删除锁。
 
+### A2 安装、手动触发与离线证据 · 2026-12-21
+
+[本次预发布](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261221.1)对应[框架提交 394c645](https://github.com/xiaotangyuan528/inference-regression/commit/394c6457458236bd5652c2976ac1de97b468cd2e)。[操作指南](tc02-download.md)分别给出新装、更新与复跑命令。新装和更新均不自动启用定时器。
+
+| 检查 | 结果与边界 |
+|---|---|
+| 安装与升级 | 在临时 Linux 环境执行真实部署包和 .7 到本版的 Git 更新，验证重复更新、拒绝覆盖本地修改、保留模型和镜像。新装批次 `batch.jx_w8gw1` 完成预检，未启动推理。模拟 ARM64 主机、设备、镜像及系统服务。 |
+| 手动与多组试跑 | 实际读取 rc10 和插件 rc3 的清单及文件。默认手动批次 `batch.bqo2omdl` 经模拟服务调起 TC-02，在 Docker 启动命令处注入失败，按预期返回 incomplete。另四组分别验证到同一边界。只有 TC-02 配好资源时，其余四组独立报告缺项。补齐模拟资源后五组预检通过，定时清单仍只有 TC-02。 |
+| 离线回归 | Python 3.12 下 285 项、Node.js 24 下 17 项及实际 Docker CPU 测试 16 项通过。DSH 通过本地模拟网关对 TC-02 作出 7 次决策（`e85074b2-dd2c-4fb5-923b-5bdc48d7dd5e`），对扩展组作出 10 次决策（`d13da262-6a07-48c2-9136-ce2a84d20fd0`）。本轮没有调用 A2、外部模型网关或真实通知服务。 |
+| A2 现场顺序 | 先用 `python3 daily.py run` 验证默认服务，核对两次引擎启动、答案、逐层读写、外部命中、加载证据、报告和清理。再检查定时触发与通知。其余组单独验证通过后，逐条加入 `enabled_cases`。 |
+
 ### 单组运行与五组预检 · 2026-12-21
 
 - `install.py` 完成首次部署及预检。站点 `mode` 决定脚本或 DSH 编排。正常手动入口 `python3 daily.py run` 和定时器调用同一 systemd 服务，经 nightly、用例清单、固定 Docker 和任务定义执行。A2 按 script 顺序运行，关闭通知。DSH 的决策验证单独保留。
