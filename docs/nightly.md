@@ -251,9 +251,15 @@ systemctl list-timers kvclient-daily.timer
 
 ### TC-02 启动与异常处理
 
-- 默认执行脚本编排，按 [A2 参数](../environments/profiles/a2/profile.minimax-w8a8-tp8.yaml) 在首次启动和重启使用同一显存比例 0.85。每卡至少 58,000 MB 空闲，正式运行还要求独占。站点可在 `nightly.json` 的 `resources.gpu_memory_utilization` 显式覆盖。比例为引擎预算，预检通过后仍须检查实际 KV 空间。
+- 默认执行脚本编排，按 [A2 参数](../environments/profiles/a2/profile.minimax-w8a8-tp8.yaml) 在首次启动和重启使用同一显存比例 0.85。每卡至少 58,000 MB 空闲，正式验收与 RC 放行要求独占。站点可在 `nightly.json` 的 `resources.gpu_memory_utilization` 显式覆盖。比例为引擎预算，预检通过后仍须检查实际 KV 空间。
 - `bash deploy/daily/tc02.sh manual` 跟随正式服务日志。服务加载大模型时每分钟输出进度，能识别分片时显示已加载数量。仅出现负值或长时间没有新日志不会提前判失败。明确的缓存分配失败、OOM、量化不匹配、端口占用或工作进程异常会结束等待。
 - 在 `summary.json` 查看 `repositories.wheel.downloadSeconds`、`cases.TC-02.stepDurationsSeconds` 及失败时的 `failure`。首次启动和重启分别定位 `output/write-engine.log` 与 `output/readback-engine.log`。发现残留先核对本轮容器与设备，保留原报告。旧版控制器锁可留在原处。
+
+### 新装共享与已有站点
+
+本分支的安装器默认写入 `resources.exclusive=false`。`--site` 提供的显式设置优先，已有站点升级时保留原文件中的资源策略。手动调用站点服务和定时触发都读取同一份 `nightly.json`。共享允许保留已有进程，仍然检查卡数、设备健康、进程表和每卡可用显存。切换独占在站点 `nightly.json` 将 `resources.exclusive` 设为 `true`，并重新生成预检和运行证据。
+
+单独的 [TC-02 临时手动脚本](../deploy/daily/manual-tc02.sh) 默认共享，不修改站点。仅 A5 共享试跑按本轮 HBM 快照自动计算，见 [A5 预算及启动参数](tc02-a5-trial.md)。A2 仍使用原显存预算。共享批次即使业务通过也不能用于正式验收或发布。
 
 ### 蓝区迁移
 

@@ -59,8 +59,11 @@ class TrialBudget(unittest.TestCase):
         self.assertEqual(args.count("--additional-config"), 1)
         self.assertEqual(json.loads(args[args.index("--additional-config") + 1]),
                          {"ascend_fusion_config": {"fusion_ops_gmmswigluquant": False}})
-        a2 = launch(dict(version=2, mode="script", environment="a2"))
-        self.assertNotIn("--additional-config", engine_args(a2["profile"]))
+        for environment in ("a2", "a3"):
+            with self.subTest(environment=environment):
+                row = launch(dict(version=2, mode="script", environment=environment))
+                self.assertNotIn("--additional-config", engine_args(row["profile"]))
+                self.assertNotIn("engine_options", row["profile"])
         for invalid in ({"unknown": False}, {"fusion_ops_gmmswigluquant": "false"}, None):
             with self.assertRaises(ValueError):
                 engine_args(dict(profile, engine_options=invalid))

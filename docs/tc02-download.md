@@ -17,7 +17,7 @@ grep -E '^[0-9a-f]{64}  update-tc02[.]pyz$' SHA256SUMS | sha256sum -c - &&
 /usr/bin/python3 update-tc02.pyz --model /data/models/MiniMax-M2.7-w8a8-QuaRot --notify off --run
 ```
 
-`--run` 通过正式服务手动运行一轮，服务内预检并只选择一次候选包。省略此参数仅更新代码和显式指定的站点设置。站点使用现有 `nightly.json` 的编排方式。需要使用当前终端代理时加 `--import-https-proxy`。如果现场临时跳过公开取包的证书检查，加 `--insecure-downloads`，升级包加载随包核对的 Wheel 和 Mooncake 插件清单摘要。上述设置保存在本站 `/etc/ucm-daily/daily.env`，详见[通知、代理和证书](#已有站点的通知代理和证书)。升级不自动启动定时器。正式服务默认要求独占 8 张卡。
+`--run` 通过正式服务手动运行一轮，服务内预检并只选择一次候选包。省略此参数仅更新代码和显式指定的站点设置。站点使用现有 `nightly.json` 的编排方式。需要使用当前终端代理时加 `--import-https-proxy`。如果现场临时跳过公开取包的证书检查，加 `--insecure-downloads`，升级包加载随包核对的 Wheel 和 Mooncake 插件清单摘要。上述设置保存在本站 `/etc/ucm-daily/daily.env`，详见[通知、代理和证书](#已有站点的通知代理和证书)。升级不自动启动定时器。链接中的旧版新装默认要求独占 8 张卡。开发分支后续版本的新装默认共享，升级沿用原策略，详见[共享与已有站点](nightly.md#新装共享与已有站点)。
 
 ### 先用已发布的候选包联调
 

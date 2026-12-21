@@ -36,6 +36,17 @@
 | 本轮调整 | 仅 [A5 的 W8A8 参数](../environments/profiles/a5/profile.minimax-w8a8-tp8.yaml) 关闭 `fusion_ops_gmmswigluquant`，使用引擎已有的拆分计算路径。保留原权重、TP8、专家并行、逐层缓存和同一候选包。不改镜像内源码，不重命名算子文件。 |
 | 复测证据 | 在 `plan.json` 核对 `engineOptions`。在写入与回读两次启动的 `*-argv.json` 中核对 `--additional-config` 和显存比例。须继续核对模型答案、逐层写入、外部命中和加载完成。 |
 
+## 换到 A3 是否复现
+
+同一个客户端和模型可以复用。引擎镜像及其编译出的算子需要匹配硬件。以下结论针对 vLLM-Ascend 0.30.0 的源码，未在 A3 实跑。
+
+| 环境 | 能从上游确认的内容 | 本仓库的处理 |
+|---|---|---|
+| A3，910_93 | [A3 编译清单](https://github.com/vllm-project/vllm-ascend/blob/v0.30.0/csrc/build_aclnn.sh#L142-L194)包含 `grouped_matmul_swiglu_quant`，[算子注册](https://github.com/vllm-project/vllm-ascend/blob/v0.30.0/csrc/gmm/grouped_matmul_swiglu_quant/op_host/grouped_matmul_swiglu_quant_def.cpp#L67-L68)包含 `ascend910_93`。[CANN 支持表](https://www.hiascend.com/document/detail/en/CANNCommunityEdition/910/API/aolapi/context/ops-transformer/aclnnGroupedMatmulSwigluQuantWeightNZ.md)列有 A3。 | 选 A3 配套镜像，按默认融合路径预热并完成一次实际请求，再执行整条 TC-02。若镜像缺少算子或搜索路径失效，仍可能报同样的错。 |
+| A5，950PR | [A5 编译清单](https://github.com/vllm-project/vllm-ascend/blob/v0.30.0/csrc/build_aclnn.sh#L195-L232)未包含这一自定义算子。CANN 目录中的 V2 与当前 W8A8 分支请求的 WeightNZ 不能仅凭名称近似就当成同一实现。 | 在该权重的环境配置中关闭这一项融合，保留其他启动参数。验证时分别记录服务就绪、推理、缓存写入与重启回读。 |
+
+在目标机替换镜像时，记录镜像 ID、驱动、CANN 和 vLLM-Ascend 版本，检查算子目录与模型预热结果。只发现文件不能证明算子可执行。无需从 A5 复制 JSON 或动态库到 A3。
+
 ## 测试范围与复现
 
 - 基础镜像 `quay.io/ascend/vllm-ascend:v0.30.0-a5`，现场为 ARM64、Python 3.12.16。已确认模块版本和权重加载，拆分算子兼容性仍需实跑。
@@ -58,6 +69,8 @@ TC02_SHARED=0 bash deploy/daily/manual-tc02.sh a5
 [设备与共享策略回归](../tests/test_shared_tc02.py)覆盖现场格式、两次空闲量、异常卡和预算边界。工作站用真实候选包和模拟设备、模拟 Docker 演练至容器调用处。现场仍需记录本轮 `BATCH_REPORT`、`RUN_ID`、镜像完整 ID、两阶段引擎日志和用例报告。缺少上述运行证据时保持 **未完成**，不能计作业务失败、DSH 验收或 RC 放行。
 
 ## 变更与回归定位
+
+本次[手动入口 3b10055](https://github.com/xiaotangyuan528/inference-regression/blob/3b10055a62fcf4426fdb0a4660913ff9f0250737/deploy/daily/manual-tc02.sh)固定[运行代码 1e00bdb](https://github.com/xiaotangyuan528/inference-regression/commit/1e00bdba71c67a5678a7c3962f87a1bdd9e2f973)。已核对 GitHub 下载摘要、A5 预算和 A2 参数隔离。下面保留早期处理记录。
 
 | 变更 | 对应文件与证据 |
 |---|---|
