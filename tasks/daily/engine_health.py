@@ -11,6 +11,8 @@ import time
 
 MESSAGES = {
     "kv-cache-memory": "KV cache memory exhausted during engine startup. KV 缓存分配失败",
+    "ascend-host-register": "KV Client 主机内存映射失败，CANN 107000 参数校验错误，请检查锁页标志及设备指针",
+    "ascend-host-buffer": "KV Client 初始化传输缓冲区失败，请查看此前的 ascend_buffer.cc 记录",
     "kv-namespace": "UCM 的 kv_ns_ids 配置类型错误，请核对 ucm.yaml 的非空字符串或字符串映射",
     "device-oom": "设备显存分配失败",
     "ascend-triton-swiglu-bf16": "Triton 编译 SwiGLU 时 sigmoid 收到了 BF16，请核对 vLLM-Ascend 修复 #19519",
@@ -34,13 +36,16 @@ FATAL = re.compile(
     r"Invalid_Argument\(EZ0026\):\s*Parameter clamp_limit\b)"
     r"|(?P<weightnz>RuntimeError:\s*call aclnnGroupedMatmulSwigluQuantWeightNZ failed"
     r"[^\r\n]{0,320}Config_Error\(EZ1013\))"
+    r"|(?P<hostregister>Failed to register host-mapped device memory[^\r\n]{0,180}status=107000\b)"
+    r"|(?P<hostbuffer>RuntimeError:\s*-1,\s*failed to allocate host-pinned memory, init transport failed)"
     r"|(?P<namespace>RuntimeError:\s*-50000,\s*kv_ns_ids must be a string or a dictionary of strings)"
     r"|(?P<quant>Quantization method specified in the model config [^\r\n]{1,128}does not match)"
     r"|(?P<port>OSError:\s*\[Errno 98\]\s*Address already in use)"
     r"|(?P<worker>(?:WorkerProc|Worker process|Worker_TP\d+(?:_EP\d+)?)\b[^\r\n]{0,120}?"
     r"(?:died unexpectedly|terminated unexpectedly|failed to start|exited with (?:exit )?code [1-9-]))"
     r"|(?P<core>EngineCore failed to start\.|RuntimeError:\s*Engine core initialization failed\.)", re.I)
-CODES = dict(namespace="kv-namespace", kv="kv-cache-memory", oom="device-oom", quant="quantization-mismatch",
+CODES = dict(hostregister="ascend-host-register", hostbuffer="ascend-host-buffer",
+             namespace="kv-namespace", kv="kv-cache-memory", oom="device-oom", quant="quantization-mismatch",
              swiglu="ascend-swiglu-limit", weightnz="ascend-weightnz-config", port="address-in-use", worker="worker-died", core="engine-core")
 KV = re.compile(r"Available KV cache memory:\s*(-?\d{1,6}(?:\.\d{1,6})?)\s*GiB")
 SHARDS = re.compile(r"Loading (?:safetensors )?checkpoint shards[^\r\n]{0,256}?\b(\d{1,7})/(\d{1,7})\b", re.I)

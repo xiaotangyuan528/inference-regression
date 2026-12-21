@@ -4,6 +4,14 @@
 
 **A5 已完成八卡预检、rc10 下载、安装、权重加载与 KV 缓存容量计算。** 最近一轮停止于 UCM 存储初始化，模型回答、逐层写入和重启回读仍需验证。
 
+## 2026-12-21 第五次联调
+
+`9a581b79-c1b3-4712-b512-06cd3a6a04bf` 确认 `kv_ns_ids: '100'`、FAKE、逐层配置。传输初始化报主机内存错误。更早的 `ascend_buffer.cc:205` 指向主机内存映射，[CANN 107000 表示入参校验失败](https://www.hiascend.com/doc_center/source/en/CANNCommunityEdition/910/API/runtimeapi/aclcppdevg_03_1345.html)。`aclrtMallocHost` 已成功，后续调用涉及注册及获取映射指针。KV 缓存可用 76.39 GiB 与该错误分开记录。
+
+[rc10 分配路径](https://github.com/ModelEngine-Group/unified-cache-management/blob/b186cf59affa2c137d5c932995b20eced439627b/kv_semantics/src/common/runtime/ascend/ascend_buffer.cc#L188-L215) 将锁页内存送入[通用注册函数](https://github.com/ModelEngine-Group/unified-cache-management/blob/b186cf59affa2c137d5c932995b20eced439627b/kv_semantics/src/common/runtime/ascend/ascend_buffer.cc#L72-L93)。依据 [CANN Host 内存管理](https://www.hiascend.com/document/detail/zh/CANNCommunityEdition/930beta2/API/runtimeapi/docs/zh/api_ref/11-02_host_memory_management.md)，PINNED 用于非锁页内存。实际镜像为 9.2.1，须在现场确认。
+
+在仍有原设备使用权的宿主机执行 `python3 scripts/daily/host_register_probe.py /绝对路径/daily.XXXX`。探针复用归档的完整镜像 ID，临时容器仅映射分配列表首卡，关闭网络，不挂模型，不重置设备。对比 MAPPED + PINNED 与 MAPPED 两组参数。两次申请均为 532480 字节加 4095 字节对齐余量。若前者返回 107000 且后者注册、取指针和回收均成功，可向 KV Client 提交按内存来源区分注册标志的修复。不能全局去掉普通内存需要的标志。探针不计作每日用例。
+
 ## 2026-12-21 第四次联调
 
 脚本批次 `6e8c1aca-edb8-42b5-83d0-12cbb337ecb3` 已加载 54/54 个分片，报告可用 KV 缓存 76.39 GiB。首条具体异常在 `output/write-engine.log` 第 711 行。UCM 注册 KV 缓存时，AsuStore 拒绝了旧模板的整数列表 `kv_ns_ids: [100]`，返回 -50000。尚未发送推理请求。
