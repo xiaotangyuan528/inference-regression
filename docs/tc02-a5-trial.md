@@ -2,7 +2,7 @@
 
 2026-12-21 · [总体设计](daily-harness-design.md) · [用例与断言](../testcases/kvclient/TC-02/README.md) · [A5 环境配置](../environments/a5.yaml)
 
-**截至本次记录，现场停在宿主机预检。确认 1 个代码缺陷，即设备表解析不兼容。** 其余现象涉及证书信任、下载提示、共享入口和显存预算。还没有本轮缓存读写的业务结论。
+**A5 现场已通过八卡预检、rc10 下载和安装，首次启动时遇到 CANN 算子错误。** 权重已加载。缓存写入、重启回读与模型回答均尚未验证。
 
 ## 现场问题与处理
 
@@ -25,15 +25,34 @@
 
 预检最低要求取配置下限与整卡容量乘以显存比例向上取整后的较大值。本次 A5 下限为 50,000 MB。按 85% 计算为 111,412 MB，按 50% 计算为 65,536 MB。差额只对采样时刻有效。框架没有预占这部分显存，权重、通信缓冲区、激活及 KV Cache 的实际用量还要看引擎日志。
 
+## 现场首次启动失败
+
+脚本批次 `batch.qkd3nxp5` 的运行 ID 为 `d7bf8576-c7d8-4150-8b82-72969542c128`。看 `output/write-engine.log` 的第 528–554 行，八个 Worker 各报告 27.0835 GB 的权重加载量。第 658 行首次报 `aclnnGroupedMatmulSwigluQuantWeightNZ` 的配置缺失，错误码 `EZ1013`。本轮 50% 预算通过了预检，日志没有显示本次因显存不足退出。
+
+| 核对项 | 结果 |
+|---|---|
+| 实际环境 | Ascend950PR，vLLM 和 vLLM-Ascend 0.30.0，torch-npu 2.10.0.post7，CANN 9.2.1。现场 ascend950 目录列出 V2 算子。 |
+| 故障定位 | [W8A8 动态量化实现](https://github.com/vllm-project/vllm-ascend/blob/v0.30.0/vllm_ascend/quantization/methods/w8a8/w8a8_dynamic.py#L407-L485) 在融合路径直接调 WeightNZ。运行时没有找到其 JSON 配置。当前属于引擎与算子兼容问题，尚不能据此判定 KV Client 功能失败。 |
+| 本轮调整 | 仅 [A5 的 W8A8 参数](../environments/profiles/a5/profile.minimax-w8a8-tp8.yaml) 关闭 `fusion_ops_gmmswigluquant`，使用引擎已有的拆分计算路径。保留原权重、TP8、专家并行、逐层缓存和同一候选包。不改镜像内源码，不重命名算子文件。 |
+| 复测证据 | 在 `plan.json` 核对 `engineOptions`。在写入与回读两次启动的 `*-argv.json` 中核对 `--additional-config` 和显存比例。须继续核对模型答案、逐层写入、外部命中和加载完成。 |
+
 ## 测试范围与复现
 
-- 基础镜像 `quay.io/ascend/vllm-ascend:v0.30.0-a5`，现场为 ARM64、Python 3.12.16。只确认 Python 能发现 torch_npu、vllm 和 vllm_ascend 模块，算子及模型兼容性仍需实跑。
+- 基础镜像 `quay.io/ascend/vllm-ascend:v0.30.0-a5`，现场为 ARM64、Python 3.12.16。已确认模块版本和权重加载，拆分算子兼容性仍需实跑。
 - 模型为 MiniMax-M2.7 W8A8-QuaRot，TP8，UCM Connector 经 KV Client 访问 FAKE。沿用 TC-02 的逐层写入、引擎重启、外部命中、逐层加载与回答校验。
-- [手动入口 97ed8f3](https://github.com/xiaotangyuan528/inference-regression/blob/97ed8f3eeac0065cb8bf197375cc901d95372c93/deploy/daily/manual-tc02.sh)固定[运行代码 89c5db8](https://github.com/xiaotangyuan528/inference-regression/tree/89c5db833b031298bc9ccc2fc7c6110e9d76a333)和候选 `0.1.0rc10`。手动调用 `nightly.py`，依次进入 Docker 宿主机入口、容器内 `run-daily.sh` 和任务分发器。本轮为 `script`，不使用 DSH 网关，不发通知、不启用定时、不发布。
-- 在已取得上述脚本的仓库根目录，可按下方命令显式选择共享和预算。默认验证下载证书。指定 `TC02_TOOLS_ARCHIVE` 时使用现场已有工具包。没有共用授权时，去掉两个临时变量，恢复独占与环境默认预算。
+- [手动入口](../deploy/daily/manual-tc02.sh)固定运行代码与候选 `0.1.0rc10`。离线 DSH 自检只检查镜像工具。实际批次从 `DAILY_MODE=script` 起算，关闭通知、定时和发布。`TC02_TOOLS_ARCHIVE` 可指定已有工具包，仍会核对摘要。
+- A5 默认共享。程序只检查已分配的卡，按最小空闲值减去预留量，再向下取整到 GiB，最后以配置的比例为上限。现场 76,658 MiB 的样本可用 66 GiB，换算为 0.515625。启动前仍要求每张卡至少空闲 75,776 MiB。快照在本轮 `hbm.json`，其他进程仍可能改变实际可用量。
+- 首次排查建议固定原比例对照，后续使用自动预算。以下命令任选一条，不并行运行。
 
 ```bash
-TC02_SHARED=1 TC02_GPU_MEMORY_UTILIZATION=0.50 bash deploy/daily/manual-tc02.sh a5
+# 只改融合开关，复用上轮 50% 预算
+TC02_GPU_MEMORY_UTILIZATION=0.50 bash deploy/daily/manual-tc02.sh a5
+# 共享，自动预算，默认预留 8 GiB
+bash deploy/daily/manual-tc02.sh a5
+# 仅调整每卡预留，不能与固定比例一起指定
+TC02_HBM_RESERVE_GIB=12 bash deploy/daily/manual-tc02.sh a5
+# 显式独占，恢复环境显存预算，要求八卡空闲
+TC02_SHARED=0 bash deploy/daily/manual-tc02.sh a5
 ```
 
 [设备与共享策略回归](../tests/test_shared_tc02.py)覆盖现场格式、两次空闲量、异常卡和预算边界。工作站用真实候选包和模拟设备、模拟 Docker 演练至容器调用处。现场仍需记录本轮 `BATCH_REPORT`、`RUN_ID`、镜像完整 ID、两阶段引擎日志和用例报告。缺少上述运行证据时保持 **未完成**，不能计作业务失败、DSH 验收或 RC 放行。

@@ -69,7 +69,8 @@ def details(run, phase, steps):
     code = recorded.get("code")
     if not isinstance(code, str) or code not in MESSAGES:
         code = None
-    if code not in ("kv-cache-memory", "quantization-mismatch", "device-oom", "address-in-use"):
+    if code not in ("kv-cache-memory", "quantization-mismatch", "device-oom", "address-in-use",
+                    "ascend-weightnz-config"):
         code = failure_code(text) or code
     if code:
         stats = log_stats(text)

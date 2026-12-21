@@ -506,7 +506,7 @@ def preview(config, *, shared=False, options=None):
                 launchEnv=row.get("launch_env", {}), launchEnvSource=row.get("launch_env_source", {}),
                 modelSource=row.get("model_source", "legacy"),
                 limits=runtime_limits.describe({**cfg["defaults"], **row}),
-                engineMemoryArgs=npu_policy.arguments(profile),
+                engineMemoryArgs=npu_policy.arguments(profile), engineOptions=profile.get("engine_options", {}),
                 cardModel=cfg["defaults"].get("card_model"), cardFamily=cfg["defaults"].get("card_family"),
                 variant=row.get("variant", "default"), scenario=profile["scenario"],
                 dataset=profile["dataset"], backend=profile["backend"],

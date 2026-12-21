@@ -25,18 +25,23 @@ export UCM_NOTIFY_WHEN=off UCM_RC_PUBLISH=0 UCM_AUTO_BUILD=0 GIT_TERMINAL_PROMPT
 exec > >(tee -a "$work/launch.log") 2>&1
 repo=https://github.com/xiaotangyuan528/inference-regression
 rev=89c5db833b031298bc9ccc2fc7c6110e9d76a333
+shared=${TC02_SHARED:-1}
 trial=()
-case "${TC02_SHARED:-0}" in
-  0) echo '本次使用空闲卡，要求独占' ;;
-  1) trial=(--shared); echo '本次按共享模式检查八张卡的健康、进程和剩余 HBM，不操作已有进程' ;;
+case "$shared" in
+  0) setup=(--exclusive); echo '本次使用空闲卡，要求独占' ;;
+  1) trial=(--shared); setup=(--shared); echo '本次按共享模式检查八张卡的健康、进程和剩余 HBM，不操作已有进程' ;;
   *) echo 'TC02_SHARED 只支持 0 或 1' >&2; exit 2 ;;
 esac
-setup=("${trial[@]}")
-if [[ -n ${TC02_GPU_MEMORY_UTILIZATION:-} ]]; then
-  [[ ${TC02_SHARED:-0} == 1 && $TC02_GPU_MEMORY_UTILIZATION =~ ^0[.][0-9]{1,4}$ && ! $TC02_GPU_MEMORY_UTILIZATION =~ ^0[.]0+$ ]] ||
+fraction=${TC02_GPU_MEMORY_UTILIZATION:-}
+minimum=
+if [[ $target == a5 && $shared == 1 && -z $fraction ]]; then fraction=auto; fi
+if [[ $fraction == auto ]]; then
+  [[ $shared == 1 && $target == a5 ]] || { echo '自动预算仅适用于 A5 共享试跑' >&2; exit 2; }
+elif [[ -n ${TC02_HBM_RESERVE_GIB:-} ]]; then
+  echo 'TC02_HBM_RESERVE_GIB 仅适用于 A5 共享自动预算，请勿与固定比例同时设置' >&2; exit 2
+elif [[ -n $fraction ]]; then
+  [[ $shared == 1 && $fraction =~ ^0[.][0-9]{1,6}$ && ! $fraction =~ ^0[.]0+$ ]] ||
     { echo 'TC02_GPU_MEMORY_UTILIZATION 仅允许在共享时设置，例如 0.50' >&2; exit 2; }
-  setup+=("$TC02_GPU_MEMORY_UTILIZATION")
-  echo "本轮每卡显存预算比例为 $TC02_GPU_MEMORY_UTILIZATION，预检和引擎使用相同配置"
 fi
 transport=()
 download=()
@@ -63,6 +68,17 @@ mkdir .daily-deps
 cp "$work/tc02-a2/pyyaml.zip" .daily-deps/
 export UCM_DAILY_TOOLS_DIR="$work/tc02-a2/tools"
 site="$work/nightly.json"
+if [[ $fraction == auto ]]; then
+  python3 scripts/daily/trial_budget.py "$work/hbm.json" "${TC02_HBM_RESERVE_GIB:-8}" > "$work/budget-inputs"
+  mapfile -t budget < "$work/budget-inputs"
+  [[ ${#budget[@]} == 2 ]] || exit 2
+  fraction=${budget[0]}
+  minimum=${budget[1]}
+  setup+=("$fraction" "$minimum")
+elif [[ -n $fraction ]]; then
+  echo "本轮每卡固定显存预算比例为 $fraction"
+  setup+=("$fraction")
+fi
 echo "检查模型、基础镜像、设备和工作盘"
 python3 scripts/daily/tc02_site.py inputs "$site" "${setup[@]}" > "$work/inputs"
 mapfile -t chosen < "$work/inputs"
@@ -72,6 +88,20 @@ bash scripts/build-daily-image.sh
 image=$(docker image inspect "$OUTPUT_IMAGE" --format '{{.Id}}')
 python3 scripts/daily/tc02_site.py init "$site" "$image" "${chosen[0]}" "${setup[@]}"
 python3 scripts/daily/nightly.py "$site" --plan --case TC-02 "${trial[@]}" > "$work/plan.json"
-python3 -c 'import json,sys; p=json.load(open(sys.argv[1])); c=p["cases"]["TC-02"]; sys.exit(0 if p["environment"]==sys.argv[2] and p["mode"]=="script" and p["enabledCases"]==["TC-02"] and c["variant"]=="w8a8" and c["model"]==sys.argv[3] and c["layerwise"] and c["exclusive"]==(sys.argv[4]=="0") and (not sys.argv[5] or float(c["engineMemoryArgs"][-1])==float(sys.argv[5])) else "Unexpected case configuration")' "$work/plan.json" "$target" "$UCM_MODEL" "${TC02_SHARED:-0}" "${TC02_GPU_MEMORY_UTILIZATION:-}"
+python3 - "$work/plan.json" "$target" "$UCM_MODEL" "$shared" "$fraction" "$minimum" <<'PY'
+import json
+import sys
+_, path, environment, model, shared, fraction, minimum = sys.argv
+with open(path, encoding="utf-8") as stream:
+    plan = json.load(stream)
+case = plan["cases"]["TC-02"]
+if not (plan["environment"] == environment and plan["mode"] == "script"
+        and plan["enabledCases"] == ["TC-02"] and case["variant"] == "w8a8"
+        and case["model"] == model and case["layerwise"] and case["exclusive"] == (shared == "0")
+        and (not fraction or float(case["engineMemoryArgs"][-1]) == float(fraction))
+        and (not minimum or case["minFreeHBMmb"] == int(minimum))):
+    sys.exit("Unexpected case configuration")
+print("本轮引擎选项", case.get("engineOptions", {}), "显存参数", case["engineMemoryArgs"], flush=True)
+PY
 echo "TC02_REPORT_ROOT=$UCM_DAILY_ARCHIVE"
 exec python3 -u scripts/daily/nightly.py "$site" --case TC-02 --version 0.1.0rc10 "${trial[@]}"

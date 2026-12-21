@@ -92,6 +92,8 @@ class Health(unittest.TestCase):
                 ("Worker process 'Worker_TP0' died unexpectedly.", "worker-died"),
                 ("OSError: [Errno 98] Address already in use", "address-in-use"),
                 ("EngineCore failed to start.", "engine-core"),
+                ("EngineCore failed to start.\nRuntimeError: call aclnnGroupedMatmulSwigluQuantWeightNZ failed, "
+                 "detail:[PID: 222] Config_Error(EZ1013): JSON missing", "ascend-weightnz-config"),
                 ("Quantization method specified in the model config (fp8) does not match the quantization method",
                  "quantization-mismatch")):
             self.assertEqual(engine.failure_code(text), expected)

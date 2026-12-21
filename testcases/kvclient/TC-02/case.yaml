@@ -17,6 +17,7 @@ quantization: ascend
 variant: w8a8
 resource_profiles:
   a2: profile.minimax-w8a8-tp8.yaml
+  a5: profile.minimax-w8a8-tp8.yaml
 supported_variants:
   - w8a8
   - fp8  # 仅供显式选择 FP8 的旧版清单使用，当前套件不回退。

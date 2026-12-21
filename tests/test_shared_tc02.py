@@ -60,8 +60,9 @@ class SharedTC02(unittest.TestCase):
         with patch.dict(os.environ, {"UCM_INSTALL_ENVIRONMENT": "a5", "UCM_INSTALL_MODE": "script"}):
             default = tc02_site.site_template()
             trial = tc02_site.site_template("--shared", "0.50")
-            self.assertNotIn("resources", default)
-            self.assertNotIn("exclusive", trial["resources"])
+            self.assertEqual(default["resources"], {"exclusive": False})
+            self.assertFalse(trial["resources"]["exclusive"])
+            self.assertTrue(tc02_site.site_template("--exclusive")["resources"]["exclusive"])
             for args in ((None, "0.5"), ("--shared", "nan"), ("--shared", "0.0"),
                          ("--shared", "1.0"), ("--shared", "-0.5"), ("--wrong", None)):
                 with self.assertRaises(ValueError):
@@ -82,7 +83,7 @@ class SharedTC02(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "65536 MB"):
             preflight.device_snapshot(info.replace("54414 /", "65537 /", 1), row)
 
-    def test_shared_only_when_explicit(self):
+    def test_new_site_shares_but_explicit_exclusivity_is_enforced(self):
         self.assertEqual(self.cfg["enabled_cases"], ["TC-02"])
         with self.assertRaises(ValueError):
             preflight.cards(self.info, ["0"], 50000)
@@ -90,7 +91,10 @@ class SharedTC02(unittest.TestCase):
         self.assertEqual(data["freeHBMmb"], dict.fromkeys(map(str, range(8)), 58056))
         self.assertEqual(data["devicePids"]["7"], [108, 208])
         self.assertEqual(engine_args(self.row["profile"])[-2:], ["--gpu-memory-utilization", "0.85"])
-        default = nightly.plans.load(ROOT / "examples/nightly.json")
+        template = nightly.plans.load(ROOT / "examples/nightly.json")
+        self.assertFalse(template["defaults"]["exclusive"])
+        self.assertEqual(template["cases"]["TC-02"], self.cfg["cases"]["TC-02"])
+        default = nightly.plans.site_config(dict(version=2, mode="script", resources={"exclusive": True}))
         row = default["cases"]["TC-02"]
         self.assertEqual(row["min_free_hbm_mb"], 58000)
         self.assertTrue(row["profile"]["npu_policy"]["exclusive"])

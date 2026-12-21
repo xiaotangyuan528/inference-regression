@@ -1,0 +1,4 @@
+# Ascend950PR, vLLM-Ascend 0.30.0, CANN 9.2.1. Avoid the W8A8 WeightNZ path (EZ1013).
+# The engine uses its own unfused implementation. Do not alias V2 kernels to WeightNZ.
+engine_options:
+  fusion_ops_gmmswigluquant: false

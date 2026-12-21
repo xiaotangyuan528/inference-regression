@@ -11,7 +11,7 @@ seed() {
 }
 if [[ -n ${UCM_INSTALL_SITE:-} ]]; then
   [[ ! -e $dir/nightly.json && ! -L $dir/nightly.json && -f $UCM_INSTALL_SITE && ! -L $UCM_INSTALL_SITE ]] || exit 2
-  seed "$UCM_INSTALL_SITE" nightly.json
+  /usr/bin/python3 scripts/daily/tc02_site.py seed-site "$UCM_INSTALL_SITE" "$dir/nightly.json"
 elif [[ -n ${UCM_DAILY_IMAGE:-} || -n ${UCM_MODEL:-} ]]; then
   : "${UCM_DAILY_IMAGE:?Supply the full ID of the prepared daily image}"
   : "${UCM_MODEL:?Supply the absolute path to the enabled model directory}"

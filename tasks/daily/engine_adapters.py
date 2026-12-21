@@ -1,5 +1,6 @@
 """Engine entry points. Keep launch flags and image requirements out of the workflow."""
 from dataclasses import dataclass
+import json
 from typing import Callable
 import sys
 
@@ -19,7 +20,21 @@ class Engine:
     quant_flag: str = ""
 
 
+def engine_options(case):
+    """Allow only typed adapter options, never raw CLI arguments from profiles."""
+    if "engine_options" not in case:
+        return []
+    options = case["engine_options"]
+    if (case["engine"] != "vllm_ascend" or not isinstance(options, dict)
+            or set(options) != {"fusion_ops_gmmswigluquant"}
+            or type(options["fusion_ops_gmmswigluquant"]) is not bool):
+        raise ValueError("无效的 engine_options，vLLM-Ascend 融合开关须为布尔值")
+    config = {"ascend_fusion_config": options}
+    return ["--additional-config", json.dumps(config, sort_keys=True, separators=(",", ":"))]
+
+
 def validate_launch(case):
+    engine_options(case)
     engine = ENGINES[case["engine"]]
     variant = case.get("model_variant", case.get("variant", "default"))
     if (variant not in engine.variants or case.get("quantization") not in engine.quantizations
@@ -32,6 +47,8 @@ def required_flags(case):
     """Describe required option/value pairs independently of the generated command."""
     validate_launch(case)
     engine = ENGINES[case["engine"]]
+    if "engine_options" in case:
+        yield engine_options(case), "引擎配置"
     if case.get("tensor_parallel_size"):
         yield [engine.tp_flag, str(case["tensor_parallel_size"])], "并行度"
     if case.get("expert_parallel"):
@@ -59,6 +76,7 @@ def engine_args(case):
         args.extend(("--quantization", case["quantization"]))
     if case["expert_parallel"]:
         args.append("--enable-expert-parallel")
+    args.extend(engine_options(case))
     args.extend(npu_policy.arguments(case))
     return args
 

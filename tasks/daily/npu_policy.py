@@ -1,4 +1,4 @@
-"""Validated per-engine NPU budgets. Sharing is opt-in, independent of the controller."""
+"""Validated per-engine NPU budgets. The site chooses sharing independently of the controller."""
 import re
 
 from engine_adapters import ENGINES

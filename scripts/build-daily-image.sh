@@ -56,8 +56,10 @@ if not layers or daily["RootFS"]["Layers"][:len(layers)] != layers:
     sys.exit("The daily image does not extend the requested engine image")
 '
 fi
+echo '镜像自检开始，容器断网，DSH 使用本地模拟响应。以下运行 ID 和结果仅用于检查镜像工具。'
 docker run --rm --network none --entrypoint /bin/bash -v "$PWD:/repo:ro" -w /repo "$image" -ec '
   source scripts/daily/fixed-tools.sh
   python tests/dsh_loopback.py
-'
+' 2>&1 | sed 's/^/[镜像自检] /'
+echo '镜像自检通过。后续用例的实际编排模式见 DAILY_MODE，结果见该批次报告。'
 printf 'DAILY_IMAGE=%s\n' "$image"

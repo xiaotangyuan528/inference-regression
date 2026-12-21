@@ -33,19 +33,24 @@ class DailyEntry(unittest.TestCase):
         self.fixture.mkdir()
 
     def test_preview_real_selector_and_exclusive_card_policy_are_independent(self):
-        for shared in (False, True):
+        defaults = json.loads(self.site.read_bytes())
+        self.assertIs(defaults["resources"]["exclusive"], False)
+        explicit = self.root / "exclusive.json"
+        explicit.write_text(json.dumps(dict(defaults, resources={"exclusive": True})))
+        for source, shared, expected_exclusive in ((self.site, False, False), (self.site, True, False),
+                                                   (explicit, False, True), (explicit, True, False)):
             options = Selection(("TC-02",), self.version, shared=shared)
-            cfg = options.configure(self.site, self.site.read_bytes())
+            cfg = options.configure(source, source.read_bytes())
             view = StringIO()
             with redirect_stdout(view):
-                self.assertEqual(daily.main(["plan", "--config", str(self.site), "--case", "TC-02", "--version",
+                self.assertEqual(daily.main(["plan", "--config", str(source), "--case", "TC-02", "--version",
                                              self.version] + (["--shared"] if shared else [])), 0)
             data = json.loads(view.getvalue())
             self.assertEqual(data["selection"], options.describe())
             self.assertTrue(data["trial"])
             self.assertEqual(data["mode"], "script")
-            self.assertIs(data["cases"]["TC-02"]["exclusive"], not shared)
-            self.assertIs(cfg["cases"]["TC-02"]["profile"]["npu_policy"]["exclusive"], not shared)
+            self.assertIs(data["cases"]["TC-02"]["exclusive"], expected_exclusive)
+            self.assertIs(cfg["cases"]["TC-02"]["profile"]["npu_policy"]["exclusive"], expected_exclusive)
         with self.assertRaises(ValueError):
             Selection(("TC-01", "TC-04"), self.version).configure(self.site, self.site.read_bytes())
         with self.assertRaises(ValueError):

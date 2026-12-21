@@ -23,9 +23,9 @@ import checkpoints
 TEMPLATE = Path(__file__).resolve().parents[2] / "deploy/daily/daily.env.example"
 
 
-def site_template(trial=None, fraction=None):
-    if trial not in (None, "--shared"):
-        raise ValueError("临时共享参数须为 --shared")
+def site_template(trial=None, fraction=None, minimum=None):
+    if trial not in (None, "--shared", "--exclusive"):
+        raise ValueError("临时资源策略须为 --shared 或 --exclusive")
     site = plans.read(plans.ROOT / "config/a2-site.json")
     if "UCM_INSTALL_ENVIRONMENT" in os.environ:
         site["environment"] = os.environ["UCM_INSTALL_ENVIRONMENT"]
@@ -33,10 +33,20 @@ def site_template(trial=None, fraction=None):
         site["mode"] = os.environ["UCM_INSTALL_MODE"]
     if ENV_FILE.parent != Path("/etc/ucm-daily"):
         site["mooncake"] = str(ENV_FILE.parent / "mooncake.json")
+    if trial is not None:
+        site["resources"]["exclusive"] = trial == "--exclusive"
     if fraction is not None:
-        if trial != "--shared" or not re.fullmatch(r"0\.[0-9]{1,4}", fraction) or float(fraction) <= 0:
+        if trial != "--shared" or not re.fullmatch(r"0\.[0-9]{1,6}", fraction) or float(fraction) <= 0:
             raise ValueError("共享联调显存比例需为大于 0、小于 1 的小数，如 0.50")
-        site["resources"] = {**site.get("resources", {}), "gpu_memory_utilization": float(fraction)}
+        site["resources"]["gpu_memory_utilization"] = float(fraction)
+    if minimum is not None:
+        if fraction is None or not re.fullmatch(r"[1-9][0-9]{0,7}", minimum):
+            raise ValueError("共享试跑的显存下限须和预算一起指定，单位为 MiB")
+        _, cfg, case = bootstrap_case(site)
+        floor = case.get("min_free_hbm_mb", cfg["defaults"]["min_free_hbm_mb"])
+        if int(minimum) < floor:
+            raise ValueError(f"自动预算不得降低用例显存下限 {floor} MiB")
+        site["resources"]["min_free_hbm_mb"] = int(minimum)
     return site
 
 
@@ -95,12 +105,31 @@ def output_defaults():
                 if line.startswith(("UCM_DOCKER_WORK_ROOT=", "UCM_DAILY_ARCHIVE=")))
 
 
-def site_inputs(path):
-    """Validate all enabled rows before installing the supplied v2 site, with one shared image catalog."""
-    first_network_settings()
+def new_site(path):
+    """Apply installation defaults only to a new site. Never rewrite an existing deployment."""
     site = plans.read(path)
     if site.get("version") != 2 or "mode" not in site:
         raise ValueError("--site 需提供 version=2 和 mode，参考 config/a2-site.json")
+    resources = site.setdefault("resources", {})
+    if not isinstance(resources, dict):
+        raise ValueError("--site 的 resources 需为对象")
+    default = plans.read(plans.ROOT / "config/a2-site.json")["resources"]["exclusive"]
+    resources.setdefault("exclusive", default)
+    return site
+
+
+def seed_site(source, target):
+    site = new_site(source)
+    plans.site_config(site)
+    with Path(target).open("x", encoding="utf-8") as stream:
+        json.dump(site, stream, indent=2, ensure_ascii=False)
+        stream.write("\n")
+
+
+def site_inputs(path):
+    """Validate all enabled rows with the same defaults that will be installed."""
+    first_network_settings()
+    site = new_site(path)
     cfg = plans.site_config(site)
     selected = nightly.matrix.enabled_cases(cfg)
     catalog = images.Catalog()
@@ -128,11 +157,11 @@ def site_inputs(path):
     print(f"已核对 {len(selected)} 组用例，编排模式 {cfg['mode']}。", file=sys.stderr)
 
 
-def inputs(path, trial=None, fraction=None):
+def inputs(path, trial=None, fraction=None, minimum=None):
     """Check a fresh site's host inputs in a temporary checkout before installing any files."""
     first_network_settings()
-    site = site_template(trial, fraction)
-    name, cfg, case = bootstrap_case(plans.shared_trial(site) if trial else site)
+    site = site_template(trial, fraction, minimum)
+    name, cfg, case = bootstrap_case(site)
     model = os.getenv("UCM_MODEL") or str(default_model(Path(case["model"])))
     alias = case["image"]
     prepared = os.getenv("UCM_DAILY_IMAGE")
@@ -347,13 +376,13 @@ def check_upgrade(path, proposed, *args):
             stream.write("\n")
 
 
-def init_tc02(target, image, model, trial=None, fraction=None):
+def init_tc02(target, image, model, trial=None, fraction=None, minimum=None):
     """Bind the first deployment to the enabled case without changing an existing site."""
     if target.exists():
         raise ValueError(f"Existing {target} left untouched. Review enabled_cases and image pins.")
     if not Path(model).is_absolute():
         raise ValueError("Use an absolute host model path")
-    site = site_template(trial, fraction)
+    site = site_template(trial, fraction, minimum)
     name, _, original = bootstrap_case(site)
     site["images"][original["image"]] = image
     checkpoints.bind(site, original["profile"], model)
@@ -392,7 +421,7 @@ def verify(path, action="manual"):
 if __name__ == "__main__":
     try:
         action, filename, *args = sys.argv[1:]
-        {"site-inputs": site_inputs, "verify": verify, "configure": configure, "settings": settings,
+        {"site-inputs": site_inputs, "seed-site": seed_site, "verify": verify, "configure": configure, "settings": settings,
          "check-upgrade": check_upgrade, "init": init_tc02, "inputs": inputs}[action](Path(filename), *args)
     except Problems as exc:
         for issue in exc.issues:

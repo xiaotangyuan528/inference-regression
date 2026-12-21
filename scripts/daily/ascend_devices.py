@@ -58,7 +58,8 @@ def snapshot(info, ids, minimum, policy=None):
             problems.append(f"NPU {device} 有 {len(pids[device])} 个进程，独占模式要求空闲")
     if problems:
         raise ValueError("；".join(problems))
-    return dict(freeHBMmb=free, cardModels=card_models(info, ids), exclusive=exclusive,
+    return dict(freeHBMmb=free, totalHBMmb={i: stats[i][1] for i in ids},
+                cardModels=card_models(info, ids), exclusive=exclusive,
                 devicePids={device: sorted(values) for device, values in pids.items()})
 
 
