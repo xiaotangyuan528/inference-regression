@@ -24,6 +24,37 @@ class SharedTC02(unittest.TestCase):
             f"| {i} 0 | {101+i} | aiv_bench | 3518 | NA |\n| {i} 0 | {201+i} | aiv_bench | 626 | NA |\n"
             for i in range(8))
 
+    def test_950_separate_name_no_chip_column_and_one_busy_device(self):
+        # npu-smi 25.6.0. The second row has no chip ID and the bus itself reads NA.
+        info = "".join(
+            f"| {i} | Ascend950PR | OK | 251.2 44 0 / 0 |\n"
+            f"|   |             | NA | 0 0 / 0 {used} / 131072 |\n"
+            for i, used in enumerate((5291, 5272, 5277, 5273, 5293, 5275, 5580, 5287)))
+        info += "| NPU ID | Process id | Process name | Process memory(MB) | Process id in container |\n"
+        info += "".join(f"| No running processes found in NPU {i} |\n" for i in range(8) if i != 6)
+        busy = "| 6 | 431 | existing_worker | 306 | NA |"
+        info += busy
+        site = dict(version=2, environment="a5", mode="script")
+        def load(cfg):
+            state = nightly.plans.site_config(cfg)
+            return {**state["defaults"], **state["cases"]["TC-02"]}
+        shared = load(nightly.plans.shared_trial(site))
+        exclusive = load(site)
+        with self.assertRaisesRegex(ValueError, "^NPU 6 有 1 个进程"):
+            preflight.device_snapshot(info, exclusive)
+        data = preflight.device_snapshot(info, shared)
+        self.assertEqual(data["cardModels"], dict.fromkeys(map(str, range(8)), "Ascend950PR"))
+        self.assertEqual(data["freeHBMmb"]["6"], 125492)
+        self.assertEqual(data["devicePids"]["6"], [431])
+        self.assertEqual(data["devicePids"]["0"], [])
+        self.assertTrue(preflight.device_snapshot(
+            info.replace(busy, "| No running processes found in NPU 6 |"), exclusive)["exclusive"])
+        for invalid in (info.replace("OK", "Fault", 1), info.replace("5580", "23000"),
+                        info.replace(busy, ""), info.replace(busy, busy + "\n| No running processes found in NPU 6 |"),
+                        info.replace("950PR", "950DT", 1)):
+            with self.subTest(sample=invalid[:70]), self.assertRaises(ValueError):
+                preflight.device_snapshot(invalid, shared)
+
     def test_shared_only_when_explicit(self):
         self.assertEqual(self.cfg["enabled_cases"], ["TC-02"])
         with self.assertRaises(ValueError):

@@ -122,10 +122,13 @@ def site_inputs(path):
     print(f"已核对 {len(selected)} 组用例，编排模式 {cfg['mode']}。", file=sys.stderr)
 
 
-def inputs(path):
+def inputs(path, trial=None):
     """Check a fresh site's host inputs in a temporary checkout before installing any files."""
     first_network_settings()
-    name, cfg, case = bootstrap_case(site_template())
+    if trial not in (None, "--shared"):
+        raise ValueError("inputs 支持的临时选项为 --shared")
+    site = site_template()
+    name, cfg, case = bootstrap_case(plans.shared_trial(site) if trial else site)
     model = os.getenv("UCM_MODEL") or str(default_model(Path(case["model"])))
     alias = case["image"]
     prepared = os.getenv("UCM_DAILY_IMAGE")

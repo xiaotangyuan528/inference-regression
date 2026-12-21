@@ -337,12 +337,17 @@ def site_config(overrides):
     return result
 
 
+def shared_trial(data):
+    """A transient override. Neither the installed site nor its default mode changes."""
+    if data.get("version") != 2:
+        raise ValueError("--shared 需要版本 2 的站点配置")
+    return dict(data, resources={**data.get("resources", {}), "exclusive": False})
+
+
 def load(path=DEFAULT, raw=None, *, shared=False):
     data = read(path, raw)
     if shared:
-        if data.get("version") != 2:
-            raise ValueError("--shared 需要版本 2 的站点配置")
-        data = dict(data, resources={**data.get("resources", {}), "exclusive": False})
+        data = shared_trial(data)
     if "version" not in data and "cases" in data:
         # Legacy sites keep their original selection, model paths and pins.
         keys(data, {"mode", "enabled_cases", "cases", "images", "defaults", "mooncake_sha",

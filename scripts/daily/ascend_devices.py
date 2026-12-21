@@ -7,6 +7,12 @@ import time
 import npu_policy
 
 
+# 910B: "0 910B3 | OK", 950: "0 | Ascend950PR | OK". A process has
+# a numeric PID in the next column, with a chip number only on 910B.
+_DEVICE = re.compile(r"^\|\s*(\d+)(?:\s*\|\s*|\s+)([A-Za-z0-9_.-]+)\s*\|\s*([^\s|]+)", re.M)
+_PROCESS = re.compile(r"^\|\s*(\d+)(?:\s+\d+)?\s*\|\s*([1-9]\d*)\s*\|\s*[^|]+\|\s*\d+\s*\|")
+
+
 def snapshot(info, ids, minimum, policy=None):
     """Read free HBM and host PIDs from the same npu-smi sample, including the 26.x PID column."""
     policy = policy or {}
@@ -18,15 +24,15 @@ def snapshot(info, ids, minimum, policy=None):
     stats = {}
     current = None
     for line in info.splitlines():
-        proc = re.match(r"\|\s*(\d+)\s+\d+\s*\|\s*([1-9]\d*)\s*\|\s*[^|]+\|\s*\d+\s*\|", line)
+        proc = _PROCESS.match(line)
         if proc:
             if proc[1] in pids:
                 pids[proc[1]].add(int(proc[2]))
             current = None
             continue
-        head = re.match(r"\|\s*(\d+)\s+[\w.-]+\s*\|\s*(\S+)", line)
+        head = _DEVICE.match(line)
         if head:
-            current = head[1] if head[2] == "OK" else None
+            current = head[1] if head[3] == "OK" else None
         elif current is not None:
             hbm = re.search(r"(\d+)\s*/\s*(\d+)\s*\|\s*$", line)
             if hbm:
@@ -62,7 +68,7 @@ def cards(info, ids, minimum):
 
 
 def card_models(info, ids):
-    models = dict(re.findall(r"^\|\s*(\d+)\s+([A-Za-z0-9_.-]+)\s*\|\s*OK\b", info, re.M))
+    models = {k: name for k, name, health in _DEVICE.findall(info) if health == "OK"}
     return {i: models.get(i, "unknown") for i in ids}
 
 
