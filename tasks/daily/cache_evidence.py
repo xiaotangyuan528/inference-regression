@@ -27,19 +27,31 @@ MC_ERROR = re.compile(r"KVClient (?:load|store|entry).*fail|failed to register b
 
 
 class FileReads:
-    """Watch the actual cold-write objects, excluding unrelated warmup traffic."""
+    """Record the first read of each cold-write object during this request.
+
+    The proof is a set, not an access count. With IN_ONESHOT each watched file
+    queues at most its first IN_ACCESS and the kernel's IN_IGNORED notification.
+    This bounds traffic even when many layers and ranks reread the same files.
+    """
+    IN_ACCESS = 0x00000001
+    IN_Q_OVERFLOW = 0x00004000
+    IN_ONESHOT = 0x80000000
+
     def __init__(self, cache, keys):
         self.names = {}
         self.fd = None
         if not keys:
             return
         libc = ctypes.CDLL(None, use_errno=True)
+        libc.inotify_add_watch.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_uint32)
         self.fd = libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)
         if self.fd < 0:
             raise OSError(ctypes.get_errno(), "inotify_init1")
         try:
             for name in keys:
-                wd = libc.inotify_add_watch(self.fd, os.fsencode(cache / name), 1)  # IN_ACCESS
+                wd = libc.inotify_add_watch(
+                    self.fd, os.fsencode(cache / name), self.IN_ACCESS | self.IN_ONESHOT
+                )
                 if wd < 0:
                     raise OSError(ctypes.get_errno(), "Cannot watch " + name)
                 self.names[wd] = name
@@ -58,9 +70,9 @@ class FileReads:
             while offset < len(data):
                 wd, mask, _, size = struct.unpack_from("iIII", data, offset)
                 offset += 16 + size
-                if mask & 0x4000:
+                if mask & self.IN_Q_OVERFLOW:
                     raise OSError("FAKE read event queue overflow")
-                if mask & 1:
+                if mask & self.IN_ACCESS:
                     seen.add(self.names[wd])
         return sorted(seen)
 

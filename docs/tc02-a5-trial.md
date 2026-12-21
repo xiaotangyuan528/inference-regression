@@ -2,7 +2,14 @@
 
 2026-12-21 · [总体设计](daily-harness-design.md) · [用例与断言](../testcases/kvclient/TC-02/README.md) · [A5 环境配置](../environments/a5.yaml)
 
-**A5 已完成八卡预检、rc10 下载、安装、权重加载与 KV 缓存容量计算。** 最近一轮停止于 UCM 存储初始化，模型回答、逐层写入和重启回读仍需验证。
+**A5 已完成八卡启动、推理、逐层写入和重启。** 第六轮使用独立修复 Wheel，首次回答与写入共 4 项断言通过。回读证据采集出现队列溢出，本轮保持未完成。
+
+## 2026-12-21 第六次联调
+
+- Ascend 950PR 单卡探针对相同的 532480 字节锁页缓冲区做了对照。原注册参数 `0x10000002` 返回 107000。仅传 `0x2` 时，注册、获取映射指针、注销和释放均返回 0。见 [KV Client 修改](https://github.com/xiaotangyuan528/unified-cache-management/commit/c40cdcfcc528cf5b9d751676171c3e21102a5b9e) 和 [ARM64 构建记录](https://github.com/xiaotangyuan528/inference-regression/actions/runs/50817535790)。原 rc10 和 rc11 均未包含该修复。
+- `3f6bf20e-f39e-4bd2-b28a-0b6a887d89d6` 使用修复版 `0.0.0rc121`、框架 `d9dd7d1`，共享 TP8，脚本编排。读请求 HTTP 200，引擎打印外部前缀命中率 97%。`readback.log` 报 `FAKE read event queue overflow`。第 1120 行请求结束，第 1121 至 1122 行进入停服，第 1151 行才出现 EngineDeadError。首次失败来自采集器。不能由命中率推定回答正确或逐层加载成功。
+- 新采集器只记录每个本轮对象首次被读，继续要求实际读取、外部命中、KV Client 加载、逐层等待完成、答案正确和无读写错误。若采集异常，保留模型回复并按未完成退出。在 Linux 上对 144 个文件交替读取 36864 次，队列上限 16384。原实现溢出，修复版识别全部 144 个文件。未修改宿主机内核参数。
+- [第二版手动对照包](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a5-hostmap-20261221.2) 沿用相同修复 Wheel。核对下载摘要后在原主机执行 `python3 tc02-a5.pyz /上一轮的/daily.XXXX`。读取上轮镜像和八卡分配，创建新批次和独立 FAKE 缓存，关闭通知与发布。检查 `output/readback/test-report.json`、`observations.json`、`io.json` 和最终批次结论。
 
 ## 2026-12-21 第五次联调
 

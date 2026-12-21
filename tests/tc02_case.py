@@ -74,6 +74,9 @@ class TC02(unittest.TestCase):
     def test_write_and_readback_replay_with_distinct_valid_answers(self):
         self.exercise_replay(True)
 
+    def test_collector_failure_retains_answer_without_a_passing_report(self):
+        self.exercise_replay("overflow")
+
     def exercise_replay(self, access):
         cache = self.root / "cache"
         cache.mkdir()
@@ -118,6 +121,16 @@ class TC02(unittest.TestCase):
                 out.mkdir()
                 with patch.object(case_probe.evidence, "FileReads") as watcher:
                     watcher.return_value.collect.return_value = ["entry.bin"] if name == "readback" and access else []
+                    if name == "readback" and access == "overflow":
+                        watcher.return_value.collect.side_effect = OSError("FAKE read event queue overflow")
+                        with self.assertRaisesRegex(OSError, "overflow"):
+                            case_probe.run(self.profile, out, cache, self.root,
+                                           f"http://127.0.0.1:{server.server_port}")
+                        watcher.return_value.close.assert_called_once()
+                        reply = json.loads((out / "response-1.json").read_text())
+                        self.assertIn("Shanghai", reply["choices"][0]["message"]["content"])
+                        self.assertFalse((out / "test-report.json").exists())
+                        return
                     if name == "readback" and not access:
                         with (patch.object(case_probe.time, "sleep", side_effect=case_probe.Incomplete("await evidence")),
                               self.assertRaisesRegex(case_probe.Incomplete, "await evidence")):

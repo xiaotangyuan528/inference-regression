@@ -130,10 +130,11 @@ def run(profile, out, cache, session, url):
     watch = evidence.FileReads(cache, keys)
     try:
         reply = json.loads(request("/v1/chat/completions", payload))
+        # Preserve the engine response even when the separate IO evidence is incomplete.
+        write_json(out / "response-1.json", reply)
         accessed = watch.collect()
     finally:
         watch.close()
-    write_json(out / "response-1.json", reply)
     choice = reply["choices"][0]
     if choice.get("finish_reason") == "length":
         raise Incomplete("Model reached the response token limit")
