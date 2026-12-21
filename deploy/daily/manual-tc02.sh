@@ -24,7 +24,7 @@ export UCM_INSTALL_WORK_ROOT=$work UCM_DOCKER_WORK_ROOT=$work UCM_DAILY_ARCHIVE=
 export UCM_NOTIFY_WHEN=off UCM_RC_PUBLISH=0 UCM_AUTO_BUILD=0 GIT_TERMINAL_PROMPT=0 PYTHONDONTWRITEBYTECODE=1
 exec > >(tee -a "$work/launch.log") 2>&1
 repo=https://github.com/xiaotangyuan528/inference-regression
-rev=89c5db833b031298bc9ccc2fc7c6110e9d76a333
+rev=1e00bdba71c67a5678a7c3962f87a1bdd9e2f973
 shared=${TC02_SHARED:-1}
 trial=()
 case "$shared" in
