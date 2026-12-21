@@ -12,6 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tasks/daily"))
 from case_config import resolve
 from a2_weights import checked_size
 import npu_policy
+import checkpoints
+import runtime_limits
 from images import Catalog
 from host_paths import ENV_FILE, SITE, Problems, check_space, master_endpoint, mount_dir
 
@@ -86,7 +88,7 @@ def check_model(row, name, hint):
         reason = str(exc) if isinstance(exc, ValueError) else "无法读取配置"
         issues.append(f"{path}/config.json 或量化描述校验失败（{reason}）。{hint}")
     try:
-        size = check_weights(root, check_headers=row.get("variant") == "w8a8")
+        size = check_weights(root, check_headers=checkpoints.FORMATS[row.get("variant", "default")].inspect_headers)
     except (OSError, ValueError, RuntimeError) as exc:
         issues.append(f"{path} 权重检查失败（{exc}）。{hint}")
     try:
@@ -256,7 +258,7 @@ def inspect(row, name, env, archive, catalog=None):
     model = profile["model"]
     alias = row.get("image_alias", profile["image"])
     image = row["image"]
-    key = f"cases.{name}.model" if row.get("legacy") else f'models["{model}"]'
+    key = f"cases.{name}.model" if row.get("legacy") else checkpoints.hint(profile)
     model_hint = row.get("model_hint") or f"请补齐模型文件或修改 {site} 的 {key}，填写模型完整目录"
     issues = []
     try:
@@ -286,5 +288,8 @@ def inspect(row, name, env, archive, catalog=None):
     if issues:
         raise Problems(issues)
     return dict(weightBytes=size, **device_info, engine=case["engine"], image=image,
+                launchEnv=row.get("launch_env", {}), launchEnvSource=row.get("launch_env_source", {}),
+                modelSource=row.get("model_source", "legacy"),
+                limits=runtime_limits.describe(row) if "timeout_seconds" in row else {},
                 model=case["model"], modelPath=str(row["model"]), connector=case["connector"],
                 tpSize=case["tensor_parallel_size"], modelVariant=case["model_variant"], port=row["port"])

@@ -14,14 +14,18 @@ import matrix
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tasks/daily"))
 from download import download, fetch, file_sha256, validate
 import artifact_mirror
+import artifact_sources
 
 ROOT = builder.OWNER
-REPOS = {("mooncake" if k == "plugin" else k): (repo, prefix + "-")
-         for k, (repo, _, _, prefix) in builder.TARGETS.items()}
+
+
+def repository(kind):
+    source = artifact_sources.spec(kind)
+    return source["repository"], source["tag_prefix"] + "-"
 
 
 def tags(kind, *, get=None):
-    repo, prefix = REPOS[kind]
+    repo, prefix = repository(kind)
     records = builder.public_refs(ROOT + repo, "matching-refs/tags/" + prefix, get=get)
     if not isinstance(records, list) or any(
             not isinstance(row, dict) or not isinstance(row.get("ref"), str)
@@ -31,7 +35,7 @@ def tags(kind, *, get=None):
 
 
 def versions(kind, *, get=None, from_git=False):
-    repo, prefix = REPOS[kind]
+    repo, prefix = repository(kind)
     if from_git:
         refs = builder.git_refs(ROOT + repo, "refs/tags/" + prefix + "*")
         available = [ref.removeprefix("refs/tags/") for ref in refs]
@@ -46,7 +50,7 @@ def versions(kind, *, get=None, from_git=False):
 
 
 def release_base(kind, version):
-    repo, prefix = REPOS[kind]
+    repo, prefix = repository(kind)
     return ROOT + repo + "/releases/download/" + prefix + version
 
 

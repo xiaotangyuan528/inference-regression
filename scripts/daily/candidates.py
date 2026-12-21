@@ -12,7 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tasks/daily"))
 from download import fetch
 
-from artifact_sources import BRANCH, SOURCES, UPSTREAM
+from artifact_sources import BRANCH, SOURCES, UPSTREAM, spec
 import plans
 
 SDK = UPSTREAM
@@ -20,11 +20,12 @@ SDK = UPSTREAM
 # Missing service credentials must never be interpreted as permission to use it.
 LOCAL_GIT = object()
 OWNER = "https://github.com/" + SOURCES["owner"] + "/"
-TARGETS = {
-    ("plugin" if name == "mooncake" else name): tuple(SOURCES[name][key] for key in
-                                                   ("repository", "branch", "workflow", "tag_prefix"))
-    for name in ("wheel", "mooncake")
-}
+BUILD_KINDS = {"wheel": "wheel", "plugin": "mooncake"}
+
+
+def target(kind):
+    source = spec(BUILD_KINDS[kind])
+    return tuple(source[key] for key in ("repository", "branch", "workflow", "tag_prefix"))
 
 
 def git(*args, cwd=None, secret=None):
@@ -98,7 +99,7 @@ def pin(value):
 def prepare(root, kind, version, source, interface):
     if not re.fullmatch(r"[0-9]+(?:\.[0-9]+){2}rc[0-9]+", version):
         raise ValueError("Expected a candidate version like 0.1.0rc5")
-    repo, branch, workflow, prefix = TARGETS[kind]
+    repo, branch, workflow, prefix = target(kind)
     url = OWNER + repo
     tag = f"{prefix}-{version}"
     if git("ls-remote", url, "refs/tags/" + tag):

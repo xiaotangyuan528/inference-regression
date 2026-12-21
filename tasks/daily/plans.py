@@ -7,7 +7,9 @@ import sys
 
 from criteria import adapter_checks, COMMON
 from connector_adapters import ARTIFACTS as ARTIFACT, validate as validate_connector
-from engine_adapters import ENGINES
+from engine_adapters import ENGINES, validate_launch
+import checkpoints
+import runtime_limits
 from scenarios import MANDATORY as REQUIRED_STEPS, ordered, workflow
 import npu_policy
 
@@ -20,7 +22,7 @@ NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,95}")
 PHASES = tuple(COMMON)  # Compatibility for legacy tooling. Active phases come from the scenario.
 PARAMS = {"max_model_len", "max_answer_tokens", "quantization", "expert_parallel", "backend",
           "scenario", "dataset", "variant", "npu_count", "tensor_parallel_size", "reasoning_parser"}
-TIMINGS = {"port", "ready_seconds", "timeout_seconds"}
+TIMINGS = runtime_limits.FIELDS
 
 
 def digest(value):
@@ -165,17 +167,9 @@ def compile_case(root, suite, name, defaults=None, *, environment=None):
     for key in ("quantization", "reasoning_parser"):
         if case.get(key) is not None and not NAME.fullmatch(case[key]):
             raise ValueError(f"Invalid {key}")
-    variants = names(case.get("supported_variants", ["default"]))
-    if case.get("variant", "default") not in variants or set(variants) - {"default", "fp8", "w8a8"}:
-        raise ValueError("Unsupported checkpoint variant")
-    if "checkpoint" in case:
-        checkpoint = case["checkpoint"]
-        keys(checkpoint, {"directory", "num_hidden_layers"}, "checkpoint")
-        if (not isinstance(checkpoint.get("directory"), str) or not NAME.fullmatch(checkpoint["directory"])
-                or type(checkpoint.get("num_hidden_layers")) is not int or checkpoint["num_hidden_layers"] <= 0):
-            raise ValueError("Invalid checkpoint directory or layer count")
-    if case.get("variant") == "w8a8" and ("checkpoint" not in case or case["quantization"] != "ascend"):
-        raise ValueError("W8A8 requires a checkpoint and quantization: ascend")
+    names(case.get("supported_variants", ["default"]))
+    checkpoints.validate(case, NAME)
+    validate_launch(case)
     validate_connector(case)
     keys(case.get("runtime", {}), TIMINGS, "case runtime")
     if any(type(v) is not int or v <= 0 for v in case.get("runtime", {}).values()):
@@ -229,26 +223,29 @@ def definition(name, root=CASES, suite="kvclient"):
 
 def discover(root, suites, defaults=None):
     """Discover without importing tests. Only explicitly listed IDs may run."""
-    catalog, active = {}, []
+    catalog, active, present = {}, [], set()
     for suite in names(suites, label="suites"):
         folder = beneath(root, suite)
         manifest = beneath(folder, "suite.yaml")
         if not manifest.is_file():
             raise ValueError(f"缺少 {manifest}。核对 test_root、suites 和套件的 suite.yaml")
         data = read(manifest)
-        keys(data, {"mode", "enabled_cases", "defaults"}, "suite")
+        if "mode" in data:
+            raise ValueError(f"{manifest} 不能设置 mode，请在每日或站点配置中指定编排方式")
+        keys(data, {"enabled_cases", "defaults"}, "suite")
         if defaults is not None:
             defaults[suite] = data.get("defaults", {})
         selected = names(data["enabled_cases"], CASE_ID, "enabled_cases")
         found = sorted(p.name for p in folder.iterdir() if p.is_dir() and (p / "case.yaml").exists())
-        for name in names(found, CASE_ID, "case directories"):
+        present.update(found)
+        # Reserve missing IDs in the catalog, so an incomplete group stays visible.
+        for name in names(sorted(set(found).union(selected)), CASE_ID, "case directories"):
             if name in catalog:
                 raise ValueError(f"Duplicate case ID across suites: {name}")
             catalog[name] = suite
-        if not set(selected) <= set(found):
-            missing = ", ".join(sorted(set(selected) - set(found)))
-            raise ValueError(f"{manifest} 的 enabled_cases 包含缺少 case.yaml 的用例 {missing}")
         active.extend(selected)
+    if not present.intersection(active):
+        raise ValueError(f"enabled_cases 中没有可读取的 case.yaml，请检查 {root} 下的 {active}")
     return catalog, active
 
 
@@ -264,7 +261,7 @@ def site_config(overrides):
     """Bind machine resources separately from the suite. Never accept an action or command here."""
     keys(overrides, {"version", "mode", "test_root", "suites", "environment", "build_wait_seconds",
                      "mooncake_sha", "build_poll_seconds", "defaults", "resources", "model_root", "models", "images",
-                     "mooncake"}, "nightly or site configuration")
+                     "mooncake", "checkpoints"}, "nightly or site configuration")
     base = read(DEFAULT)
     cfg = {**base, **overrides}
     if type(cfg["version"]) is not int or cfg["version"] != 2 or not NAME.fullmatch(cfg["environment"]):
@@ -273,8 +270,12 @@ def site_config(overrides):
     if not env_path.is_file():
         raise ValueError(f"缺少 {env_path}。请核对 environment 字段")
     env = read(env_path)
-    keys(env, {"model_root", "models", "mooncake", "resources", "images"}, "environment")
+    keys(env, {"model_root", "models", "checkpoints", "mooncake", "resources", "images"}, "environment")
     resources = {**env["resources"], **cfg.get("resources", {})}
+    if "launch_env" in env["resources"] and "launch_env" in cfg.get("resources", {}):
+        npu_policy.validate_launch(env["resources"]["launch_env"])
+        npu_policy.validate_launch(cfg["resources"]["launch_env"])
+        resources["launch_env"] = {**env["resources"]["launch_env"], **cfg["resources"]["launch_env"]}
     keys(resources, {"devices", "min_disk_gib", "min_free_hbm_mb", "shm_size", "card_model"}
          | npu_policy.FIELDS, "resources")
     npu_policy.validate(resources)
@@ -290,7 +291,6 @@ def site_config(overrides):
     model_root = PurePosixPath(cfg.get("model_root", env["model_root"]))
     if not model_root.is_absolute():
         raise ValueError("请在 model_root 填写模型根目录的绝对路径")
-    models = {**env["models"], **cfg.get("models", {})}
     if type(cfg["build_wait_seconds"]) is not int or cfg["build_wait_seconds"] <= 0:
         raise ValueError("Expected a positive build wait in seconds")
     if type(cfg["build_poll_seconds"]) is not int or not 1 <= cfg["build_poll_seconds"] <= 600:
@@ -310,12 +310,8 @@ def site_config(overrides):
             tuning = profile.pop("resource_profile", {})
             local = npu_policy.settings(profile["engine"], tuning, resources, cfg.get("resources", {}))
             profile = npu_policy.bind(profile, {**resources, **local})
-            model = profile["model"]
-            directory = profile.get("checkpoint", {}).get("directory", model)
-            model_path = models.get(model, str(model_root / directory))
-            if not isinstance(model_path, str) or not PurePosixPath(model_path).is_absolute():
-                raise ValueError(f'请在 models["{model}"] 填写模型完整目录的绝对路径')
-            row = dict(image=profile["image"], model=model_path, **local,
+            model_path, source = checkpoints.locate(profile, model_root, cfg, env)
+            row = dict(image=profile["image"], model=model_path, model_source=source, **local,
                        variant=profile.get("variant", "default"), profile=profile, **profile.get("runtime", {}))
             count = profile.get("npu_count", profile.get("tensor_parallel_size"))
             if count:
@@ -328,6 +324,7 @@ def site_config(overrides):
                 row["devices"] = ",".join(cards[:count])
             if profile["connector"] == "mooncake":
                 row["mooncake"] = cfg.get("mooncake", env["mooncake"])
+            runtime_limits.resolve({**result["defaults"], **row})
             result["cases"][name] = row
         except (ValueError, KeyError, TypeError, OSError) as exc:
             result["errors"][name] = str(exc)

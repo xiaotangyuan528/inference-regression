@@ -1,0 +1,171 @@
+"""Exercise the same production contracts from disposable suite and site copies."""
+import contextlib
+import io
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts/daily"))
+import nightly
+import case_evidence
+import matrix
+import plans
+import run_options
+import engine_adapters
+
+
+class SuiteCopy(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.root = self.tmp / "cases"
+        shutil.copytree(plans.CASES, self.root)
+        self.suite = self.root / "kvclient"
+        self.cfg = dict(version=2, test_root=str(self.root), mode="script")
+        self.path = self.tmp / "site.json"
+
+    def change(self, path, **items):
+        path = self.suite / path
+        path.write_text(json.dumps({**plans.read(path), **items}))
+
+    def plan(self, **selection):
+        self.path.write_text(json.dumps(self.cfg))
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            status = nightly.preview(self.path, options=run_options.Selection(**selection))
+        return status, json.loads(output.getvalue())
+
+    def test_ambient_environment_cannot_overrule_frozen_input(self):
+        self.cfg["resources"] = {"launch_env": {"HCCL_BUFFSIZE": "768"}}
+        for expected in ("768", "512"):
+            cfg = plans.site_config(self.cfg)
+            code, plan = self.plan()
+            self.assertEqual(code, 0)
+            case = plan["cases"]["TC-02"]
+            self.assertEqual(case["launchEnv"]["HCCL_BUFFSIZE"], expected)
+            child = {}
+            ambient = dict(HCCL_BUFFSIZE="1024", UCM_DAILY_WHEEL_BASE="test", UCM_DSH_API_KEY="never")
+            def run(name, cmd, env):
+                child.update(env)
+                return 0
+            row = nightly.expand_case(cfg, "TC-02", diagnose=True)
+            matrix.submit({"TC-02":row}, ambient, run, mode="script")
+            self.assertEqual(child["HCCL_BUFFSIZE"], expected)
+            self.assertNotIn("UCM_DSH_API_KEY", child)
+            self.assertIn("HCCL_BUFFSIZE", case["launchEnvSource"])
+            self.assertEqual(ambient["HCCL_BUFFSIZE"], "1024")
+            self.cfg.pop("resources", None)
+        with self.assertRaises(ValueError):
+            plans.site_config(dict(self.cfg, resources={"launch_env": {"PYTHONPATH": "bad"}}))
+
+    def test_strategy_is_a_site_decision(self):
+        self.change("suite.yaml", mode="dsh")
+        with self.assertRaisesRegex(ValueError, "mode"):
+            self.plan()
+
+    def test_preview_separates_draft_errors_from_selected_and_full_validation(self):
+        self.change("TC-03/case.yaml", unexpected="bad")
+        for selection in ({}, {"cases":("TC-02",)}):
+            status, plan = self.plan(**selection)
+            self.assertEqual(status, 0)
+            self.assertEqual(list(plan["inactiveErrors"]), ["TC-03"])
+            self.assertFalse(plan["errors"])
+        status, plan = self.plan(all_cases=True)
+        self.assertEqual(status, 2)
+        self.assertIn("TC-03", plan["errors"])
+        self.assertEqual(plan["scheduledCases"], ["TC-02"])
+
+    def test_missing_file_keeps_failed_group_in_result_and_other_group_executable(self):
+        self.change("suite.yaml", enabled_cases=["TC-02", "TC-03"])
+        (self.suite / "TC-03/case.yaml").unlink()
+        status, plan = self.plan()
+        self.assertEqual(status, 2)
+        self.assertIn("case.yaml", plan["errors"]["TC-03"])
+        self.assertIn("TC-02", plan["cases"])
+        self.assertEqual(self.plan(cases=("TC-02",))[0], 0)
+        self.assertEqual(plan["enabledCases"], ["TC-02", "TC-03"])
+
+    def test_different_checkpoint_ids_take_precedence_over_model_fallback(self):
+        self.cfg["models"] = {"DeepSeek-V4.1-Flash": "/legacy"}
+        for name, label in (("TC-01","va4"), ("TC-04","sg4")):
+            self.change(name+"/case.yaml", checkpoint={"id":label,"directory":label})
+        self.cfg["checkpoints"] = {"va4": "/mnt/va", "sg4": "/data/sg"}
+        status, plan = self.plan()
+        self.assertEqual(status, 0)
+        self.assertEqual([plan["cases"][n]["model"] for n in ("TC-01", "TC-04")],
+                         ["/mnt/va", "/data/sg"])
+        self.assertEqual(plan["cases"]["TC-01"]["modelSource"], "site.checkpoints.va4")
+        self.cfg["checkpoints"].pop("sg4")
+        self.assertEqual(self.plan()[1]["cases"]["TC-04"]["model"], "/data/models/sg4")
+        self.change("TC-04/case.yaml", checkpoint={"id":"../escape","directory":"sg4"})
+        self.assertIn("TC-04",self.plan(all_cases=True)[1]["errors"])
+
+    def test_engine_rejects_unregistered_quantization_before_model_or_docker(self):
+        self.change("TC-05/case.yaml", quantization="ascend", variant="w8a8", supported_variants=["w8a8"],
+                    npu_count=8, tensor_parallel_size=8, checkpoint=dict(directory="demo",num_hidden_layers=78))
+        status, plan = self.plan(cases=("TC-05",))
+        self.assertEqual(status, 2)
+        self.assertIn("sglang", plan["errors"]["TC-05"])
+
+    def test_engine_specific_tp_evidence(self):
+        out = self.tmp / "output"
+        out.mkdir()
+        for name, flag in (("TC-01","--tensor-parallel-size"),("TC-05","--tp-size")):
+            plan = dict(plans.definition(name), tensor_parallel_size=8)
+            for stage in ("write","readback"):
+                (out/(stage+"-engine-argv.json")).write_text(json.dumps([flag,"8"]))
+            case_evidence.verify_engine_args(self.tmp, plan)
+            (out/"readback-engine-argv.json").write_text(json.dumps([flag,"4"]))
+            with self.assertRaisesRegex(ValueError,"并行"):
+                case_evidence.verify_engine_args(self.tmp, plan)
+
+    def test_ready_timeout_conflict_surfaces_in_plan(self):
+        self.cfg["defaults"] = dict(ready_seconds=4200, timeout_seconds=9600)
+        status, plan = self.plan()
+        self.assertEqual(status,2)
+        self.assertIn("ready_seconds",plan["errors"]["TC-02"])
+
+    def test_missing_or_broken_repository_only_blocks_its_consumers(self):
+        import artifact_sources
+        from candidates import prepare
+        import releases
+        for kind, bad, inactive in (("mooncake", "TC-03", ["TC-03", "TC-04"]),
+                                    ("wheel", "TC-02", ["TC-01", "TC-02", "TC-05"])):
+            for value in (None, {"repository": "bad/repo"}):
+                with self.subTest(kind=kind, value=value), patch.dict(artifact_sources.SOURCES, {kind: value}):
+                    status, result = self.plan()
+                    self.assertEqual(status, 0 if kind == "mooncake" else 2)
+                    self.assertEqual(sorted({**result["errors"], **result["inactiveErrors"]}), inactive)
+                    self.assertEqual(self.plan(cases=(bad,))[0], 2)
+                    ok = "wheel" if kind == "mooncake" else "mooncake"
+                    self.assertIn("github.com", releases.release_base(ok, "0.1.0rc10"))
+                    with self.assertRaisesRegex(ValueError, kind):
+                        releases.release_base(kind, "0.1.0rc10")
+                    with self.assertRaisesRegex(ValueError, kind):
+                        prepare(self.tmp, "plugin" if kind == "mooncake" else kind,
+                                "0.1.0rc10", "a"*40, "b"*40)
+
+    def test_partial_source_map_loads_in_fresh_cli_and_full_lint_still_fails(self):
+        import artifact_sources
+        sources = plans.read(artifact_sources.CONFIG)
+        del sources["mooncake"]
+        checkout = self.tmp / "checkout"
+        for d in ("config", "environments", "tasks/daily", "scripts/daily", "testcases"):
+            shutil.copytree(ROOT / d, checkout / d)
+        path = checkout / "config/sources.json"
+        path.write_text(json.dumps(sources))
+        with self.assertRaises(ValueError):
+            artifact_sources.load(path)
+        cli = [sys.executable, "scripts/daily/nightly.py", "--plan"]
+        result = subprocess.run(cli, cwd=checkout, capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["enabledCases"], ["TC-02"])
+        result = subprocess.run([*cli, "--all"], cwd=checkout, capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(sorted(json.loads(result.stdout)["errors"]), ["TC-03", "TC-04"])

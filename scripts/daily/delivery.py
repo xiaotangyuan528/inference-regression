@@ -155,7 +155,7 @@ def resolve(kinds, interface, *, auto=False, credential=None, archive=None, seco
 
 def prepare(cfg, *, both=False, build=False, verify=False, state_dir=None, credential=None):
     """Blue-side producer. Never promote a candidate or require an NPU or Docker."""
-    kinds = set(releases.REPOS) if both else matrix.kinds(cfg)
+    kinds = set(candidates.BUILD_KINDS.values()) if both else matrix.kinds(cfg)
     if build:
         if (os.environ.get("GIT_SSL_NO_VERIFY") or os.environ.get("HARNESS_ALLOW_INSECURE_TLS") == "1"
                 or os.environ.get("UCM_DAILY_INSECURE_DOWNLOADS", "0") != "0"):

@@ -11,10 +11,40 @@ class Engine:
     modules: tuple
     memory: tuple
     command: Callable
+    tp_flag: str
+    variants: tuple = ("default",)
+    quantizations: tuple = (None,)
+    expert_flag: str = ""
+    parser_flag: str = ""
+    quant_flag: str = ""
+
+
+def validate_launch(case):
+    engine = ENGINES[case["engine"]]
+    variant = case.get("model_variant", case.get("variant", "default"))
+    if (variant not in engine.variants or case.get("quantization") not in engine.quantizations
+            or (case.get("expert_parallel") and not engine.expert_flag)
+            or (case.get("reasoning_parser") and not engine.parser_flag)):
+        raise ValueError(f'{case["engine"]} 无法按声明的权重、量化、专家并行或解析器参数启动，请核对用例')
+
+
+def required_flags(case):
+    """Describe required option/value pairs independently of the generated command."""
+    validate_launch(case)
+    engine = ENGINES[case["engine"]]
+    if case.get("tensor_parallel_size"):
+        yield [engine.tp_flag, str(case["tensor_parallel_size"])], "并行度"
+    if case.get("expert_parallel"):
+        yield [engine.expert_flag], "专家并行"
+    if case.get("quantization") and case.get("model_variant", case.get("variant")) != "fp8":
+        yield [engine.quant_flag, case["quantization"]], "量化"
+    if case.get("reasoning_parser"):
+        yield [engine.parser_flag, case["reasoning_parser"]], "解析器"
 
 
 def engine_args(case):
     import npu_policy
+    validate_launch(case)
     args = [
         "--served-model-name", case["model"],
         "--tensor-parallel-size", str(case["tensor_parallel_size"]),
@@ -40,6 +70,7 @@ def vllm(case, session, address, transfer, env):
 
 def sglang(case, session, address, transfer, env):
     import npu_policy
+    validate_launch(case)
     args = [
         sys.executable, "-m", "sglang.launch_server", "--model-path", case["model_path"],
         *address, "--served-model-name", case["model"], "--device", "npu",
@@ -51,6 +82,10 @@ def sglang(case, session, address, transfer, env):
 
 
 ENGINES = {
-    "vllm_ascend": Engine(("vllm", "vllm_ascend"), ("gpu_memory_utilization", "--gpu-memory-utilization"), vllm),
-    "sglang": Engine(("sglang",), ("mem_fraction_static", "--mem-fraction-static"), sglang),
+    "vllm_ascend": Engine(
+        ("vllm", "vllm_ascend"), ("gpu_memory_utilization", "--gpu-memory-utilization"),
+        vllm, "--tensor-parallel-size", variants=("default", "fp8", "w8a8"),
+        quantizations=(None, "ascend"), expert_flag="--enable-expert-parallel",
+        parser_flag="--reasoning-parser", quant_flag="--quantization"),
+    "sglang": Engine(("sglang",), ("mem_fraction_static", "--mem-fraction-static"), sglang, "--tp-size"),
 }

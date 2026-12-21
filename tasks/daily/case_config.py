@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 import plans
-import ascend_checkpoint
+import checkpoints
 from engine_adapters import engine_args
 import npu_policy
 
@@ -27,31 +27,10 @@ def resolve(case_id, model, devices, visible_count=None, variant=None, profile=N
     if case["tensor_parallel_size"] != len(cards):
         raise ValueError("TP must match the assigned NPU count")
     model_config = json.loads((Path(model) / "config.json").read_text(encoding="utf-8"))
-    if not isinstance(model_config, dict) or model_config.get("model_type") != case["model_type"]:
-        raise ValueError(f"{case_id} requires model type {case['model_type']}")
-    quantization = model_config.get("quantization_config") or {}
-    if not isinstance(quantization, dict):
-        raise ValueError("Invalid checkpoint quantization_config")
-    checkpoint_quantization = quantization.get("quant_method")
     if variant is None:
         variant = case.get("variant", "default")
-    if variant not in case.get("supported_variants", ["default"]):
-        raise ValueError(f"{case_id} does not accept checkpoint variant {variant}")
-    if variant == "w8a8":
-        case["quantization_description_sha256"] = ascend_checkpoint.w8a8(
-            model, case, model_config, checkpoint_quantization)
-    elif variant == "fp8":
-        if "fp8" not in case.get("supported_variants", []) or checkpoint_quantization != "fp8":
-            raise ValueError("The FP8 variant requires an FP8-capable profile and a checkpoint configured for FP8")
-        # Match the validated baseline and let vLLM read the quantization from config.json.
-        case["quantization"] = None
-    elif variant != "default":
-        raise ValueError(f"Unknown model variant: {variant}")
-    elif case["quantization"] == "ascend" and checkpoint_quantization == "fp8":
-        raise ValueError("For this FP8 checkpoint, set UCM_DAILY_MODEL_VARIANT=fp8")
-    return {**case, "model_path": model, "visible_devices": cards,
-            "npu_selection": "explicit", "model_variant": variant,
-            "checkpoint_quantization": checkpoint_quantization}
+    metadata = checkpoints.validate_metadata(model, case, model_config, variant)
+    return {**case, **metadata, "model_path": model, "visible_devices": cards, "npu_selection": "explicit"}
 
 
 def main(argv):

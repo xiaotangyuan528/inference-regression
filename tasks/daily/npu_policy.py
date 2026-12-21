@@ -4,7 +4,7 @@ import re
 from engine_adapters import ENGINES
 
 BUDGETS = {name: engine.memory for name, engine in ENGINES.items()}
-FIELDS = {"exclusive", *(field for field, _ in BUDGETS.values())}
+FIELDS = {"exclusive", "launch_env", *(field for field, _ in BUDGETS.values())}
 LAUNCH_ENV = {
     "UCM_ASCEND_INIT": r"[01]",
     "HCCL_OP_EXPANSION_MODE": r"AIV|AI_CPU|HOST",
@@ -27,16 +27,28 @@ def settings(engine, tuning, resources, overrides):
         if any(type(v) is not int or v <= 0 for v in floors):
             raise ValueError("resources.min_free_hbm_mb 需填写正整数")
         selected["min_free_hbm_mb"] = max(floors)
-    if "launch_env" in tuning:
-        env = tuning["launch_env"]
-        if (not isinstance(env, dict) or any(k not in LAUNCH_ENV or not isinstance(v, str)
-                or not re.fullmatch(LAUNCH_ENV[k], v) for k, v in env.items())):
-            raise ValueError("Invalid launch_env NPU settings")
-        selected["launch_env"] = env
+    settings_by_source = (("environment", resources.get("launch_env", {})),
+                          ("profile", tuning.get("launch_env", {})),
+                          ("site", overrides.get("launch_env", {})))
+    effective, origins = {}, {}
+    for source, values in settings_by_source:
+        validate_launch(values)
+        effective.update(values)
+        origins.update(dict.fromkeys(values, source))
+    if effective:
+        selected.update(launch_env=effective, launch_env_source=origins)
     return selected
 
 
+def validate_launch(values):
+    if not isinstance(values, dict) or any(
+            key not in LAUNCH_ENV or not isinstance(v, str) or not re.fullmatch(LAUNCH_ENV[key], v)
+            for key, v in values.items()):
+        raise ValueError("Invalid launch_env NPU settings")
+
+
 def validate(resources):
+    validate_launch(resources.get("launch_env", {}))
     exclusive = resources.get("exclusive", True)
     if type(exclusive) is not bool:
         raise ValueError("resources.exclusive 只能填写 true 或 false")

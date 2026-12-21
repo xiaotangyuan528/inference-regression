@@ -1,0 +1,29 @@
+"""Resolve operator-visible timeouts once, before acquiring a Docker or card lock."""
+import re
+
+FIELDS = {"port", "ready_seconds", "step_seconds", "timeout_seconds", "cleanup_seconds"}
+
+
+def resolve(row):
+    values = {"step_seconds": 3600, "cleanup_seconds": 600}
+    values.update({k: row[k] for k in FIELDS if k in row})
+    for k in sorted(FIELDS):
+        if type(values.get(k)) is not int or not 0 < values[k] <= 999999:
+            raise ValueError(f"defaults.{k} 需为 1 至 999999 的整数")
+    if values["port"] > 65535:
+        raise ValueError("defaults.port 必须在 1 至 65535 之间")
+    if not re.fullmatch("[1-9][0-9]*[gGmM]", row["shm_size"]):
+        raise ValueError("请核对 resources.shm_size")
+    if values["ready_seconds"] >= values["step_seconds"]:
+        raise ValueError("defaults.ready_seconds 须小于 defaults.step_seconds，启动任务需要收尾时间")
+    actions = row.get("profile", {}).get("workflow")
+    starts = 2 if not actions or any(s["id"] == "restart" for s in actions) else 1
+    if values["timeout_seconds"] <= starts * values["ready_seconds"]:
+        raise ValueError(f"defaults.timeout_seconds 须超过 {starts} 次引擎的 ready_seconds 总和")
+    return values
+
+
+def describe(row):
+    values = resolve(row)
+    values["docker_seconds"] = values["timeout_seconds"] + values["cleanup_seconds"]
+    return values

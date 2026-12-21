@@ -18,6 +18,7 @@ import nightly
 import plans
 import images
 import preflight
+import checkpoints
 
 TEMPLATE = Path(__file__).resolve().parents[2] / "deploy/daily/daily.env.example"
 
@@ -125,7 +126,7 @@ def inputs(path):
     catalog = images.Catalog() if prepared else BaseImage()
     row = {**cfg["defaults"], **case, "model": model, "image": prepared or base, "image_alias": alias,
            "site": str(path), "model_hint": f"首次安装用 --model 指定完整目录，安装后修改 {path} "
-                                          f'的 models["{case["profile"]["model"]}"]',
+                                          f'的 {checkpoints.hint(case["profile"])}',
            "image_hint": ("请核对 UCM_DAILY_IMAGE 指定的固定成品镜像完整 ID" if prepared else
                           "请根据 docker image ls 的结果，用 --image 提供本机基础镜像名称或 ID")
                          + f"，安装后修改 {path} 的 images.{alias}"}
@@ -290,14 +291,13 @@ def check_upgrade(path, proposed, *args):
         if name in cfg["errors"]:
             raise ValueError(f"{name} 配置异常，{cfg['errors'][name]}")
         row = cfg["cases"][name]
-        if row.get("variant") != "w8a8" and not args:
+        if not checkpoints.FORMATS[row["variant"]].inspect_headers and not args:
             continue
         profile = row["profile"]
-        model = profile["model"]
         if args:
             row = dict(row, model=args[0])
-            site.setdefault("models", {})[model] = args[0]
-        hint = f'请给升级命令加 --model 权重绝对目录，或修改 {path} 的 models["{model}"]'
+            checkpoints.bind(site, profile, args[0])
+        hint = f'请给升级命令加 --model 权重绝对目录，或修改 {path} 的 {checkpoints.hint(profile)}'
         case, size = preflight.check_model(row, name, hint)
         print(f"{name} 核对通过，{row['model']}，{case['model_variant']}，"
               f"TP={case['tensor_parallel_size']}，权重 {size / 2**30:.2f} GiB")
@@ -314,12 +314,12 @@ def init_tc02(target, image, model):
     site = site_template()
     name, _, original = bootstrap_case(site)
     site["images"][original["image"]] = image
-    site["models"][original["profile"]["model"]] = model
+    checkpoints.bind(site, original["profile"], model)
     cfg = plans.site_config(site)
     row = cfg["cases"][name]
     preflight.resolve(name, model, row.get("devices", cfg["defaults"]["devices"]),
                       variant=row["variant"], profile=row["profile"])
-    preflight.check_weights(model, check_headers=row["variant"] == "w8a8")
+    preflight.check_weights(model, check_headers=checkpoints.FORMATS[row["variant"]].inspect_headers)
     images.prepare_case(cfg, name, images.Catalog())
     with target.open("x", encoding="utf-8") as stream:
         json.dump(site, stream, indent=2)

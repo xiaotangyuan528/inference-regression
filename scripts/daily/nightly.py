@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 import delivery
 import candidate_inputs
 import artifact_mirror
+import artifact_sources
 import run_options
 from candidates import read_token
 import images
@@ -33,6 +34,7 @@ from case_config import resolve as resolve_case
 from criteria import phases, required_checks
 import plans
 import npu_policy
+import runtime_limits
 import progress
 
 DRILL_REASON = "Daily preflight failure drill"
@@ -81,15 +83,11 @@ def expand_case(cfg, name, *, diagnose=False):
             raise ValueError(reason) from None
         # Let a diagnostic run report missing model files and hardware in the same pass.
         row["image_error"] = reason
-    for key in ("ready_seconds", "timeout_seconds", "min_free_hbm_mb", "min_disk_gib", "port"):
+    row.update(runtime_limits.resolve(row))
+    for key in ("min_free_hbm_mb", "min_disk_gib"):
         if type(row[key]) is not int or row[key] <= 0:
-            field = "resources" if not row["legacy"] and key.startswith("min_") else "defaults"
+            field = "resources" if not row["legacy"] else "defaults"
             raise ValueError(f"{name} 请核对 {field}.{key}，需填写正整数")
-    if (row["port"] > 65535 or row["ready_seconds"] >= 3600
-            or row["timeout_seconds"] <= 2 * row["ready_seconds"]
-            or not re.fullmatch("[1-9][0-9]*[gGmM]", row["shm_size"])):
-        raise ValueError(f"{name} 请核对 defaults.port、defaults.ready_seconds、defaults.timeout_seconds 和 "
-                         + ("defaults" if row["legacy"] else "resources") + ".shm_size")
     if (not Path(row["model"]).is_absolute() or not isinstance(row["devices"], str)
             or not re.fullmatch("[0-9]+(,[0-9]+)*", row["devices"])):
         raise ValueError(f"{name} 请核对模型绝对路径及物理卡编号（resources.devices）")
@@ -332,6 +330,7 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
             try:
                 row = expand_case(cfg, name, diagnose=check)
                 row["site"] = str(config)
+                artifact_sources.spec(matrix.artifact(name, row))
                 plans.stage(folder / "plans" / name, cfg, name, row["profile"])
                 result["artifacts"][name] = matrix.artifact(name, row)
                 rows[name] = row
@@ -598,13 +597,16 @@ def preview(config, *, shared=False, options=None):
                 pinned = True
             except (KeyError, TypeError, ValueError):
                 pinned = False
+            artifact_sources.spec(matrix.artifact(name, row))
             overview["cases"][name] = dict(
                 enabled=name in selected, scheduled=name in overview["scheduledCases"],
                 image=row["image"], imagePinConfigured=pinned, model=row["model"],
                 devices=row.get("devices", cfg["defaults"]["devices"]),
                 exclusive=cfg["defaults"].get("exclusive", True),
                 minFreeHBMmb=row.get("min_free_hbm_mb", cfg["defaults"]["min_free_hbm_mb"]),
-                launchEnv=row.get("launch_env", {}),
+                launchEnv=row.get("launch_env", {}), launchEnvSource=row.get("launch_env_source", {}),
+                modelSource=row.get("model_source", "legacy"),
+                limits=runtime_limits.describe({**cfg["defaults"], **row}),
                 engineMemoryArgs=npu_policy.arguments(profile),
                 cardModel=cfg["defaults"].get("card_model"),
                 variant=row.get("variant", "default"), scenario=profile["scenario"],
@@ -615,9 +617,10 @@ def preview(config, *, shared=False, options=None):
                 minimumDeltas=profile.get("minimum_deltas", {}), planSha256=plans.digest(profile))
         except ERRORS as exc:
             errors[name] = describe(exc)
-    overview["errors"] = errors
+    overview["errors"] = {k: v for k, v in errors.items() if k in selected}
+    overview["inactiveErrors"] = {k: v for k, v in errors.items() if k not in selected}
     print(json.dumps(overview, indent=2, ensure_ascii=False))
-    return 2 if errors else 0
+    return 2 if overview["errors"] else 0
 
 
 def main():

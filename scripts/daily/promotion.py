@@ -12,8 +12,10 @@ import releases
 import execution_archive
 from case_evidence import verify_case
 
-API = ("https://api.github.com/repos/" + candidates.SOURCES["owner"] + "/"
-       + candidates.SOURCES["wheel"]["repository"] + "/releases/")
+def api_url():
+    return "https://api.github.com/repos/" + candidates.SOURCES["owner"] + "/" + releases.repository("wheel")[0] + "/releases/"
+
+
 MARKER = "<!-- kvclient-weekly-rc "
 FAILURES = (HTTPException, OSError, KeyError, IndexError, TypeError, ValueError, subprocess.SubprocessError)
 
@@ -32,7 +34,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 def _github(path, token, payload=None):
     request = urllib.request.Request(
-        API + path, method="GET" if payload is None else "PATCH",
+        api_url() + path, method="GET" if payload is None else "PATCH",
         data=json.dumps(payload).encode() if payload is not None else None,
         headers={"Accept": "application/vnd.github+json", "User-Agent": "kvclient-daily",
                  "Content-Type": "application/json", "Authorization": "Bearer " + token})
@@ -57,7 +59,7 @@ def _check_release(remote, tag, wheel):
 def publish(wheel, credential):
     """Mark the existing prerelease as verified. Never publish private logs or host paths."""
     version = wheel["version"]
-    tag = releases.REPOS["wheel"][1] + version
+    tag = releases.repository("wheel")[1] + version
     token = candidates.read_token(credential)
     if releases.read("wheel", version, wheel["source_sha"]) != wheel:
         raise ValueError("Candidate manifest changed after testing")

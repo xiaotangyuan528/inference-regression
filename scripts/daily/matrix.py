@@ -70,11 +70,13 @@ def submit(config, environ, runner=None, *, mode="dsh"):
                    UCM_DAILY_MODEL_VARIANT=row.get("variant", profile.get("variant", "default")))
         env.pop("UCM_MOONCAKE_CONFIG", None)
         env.pop("UCM_RELEASE_LOCK", None)
-        if row.get("launch_env"):
-            # Also validate direct submissions which did not go through the site compiler.
-            npu_policy.settings(row["profile"]["engine"], {"launch_env": row["launch_env"]}, {}, {})
-            for key, value in row["launch_env"].items():
-                env.setdefault(key, value)
+        # Only a validated, frozen site or profile value may tune a v2 submission.
+        launch = row.get("launch_env", {})
+        npu_policy.validate_launch(launch)
+        if "profile" in row and not row.get("legacy"):
+            for key in npu_policy.LAUNCH_ENV:
+                env.pop(key, None)
+        env.update(launch)
         # Normal batches use the frozen read-only plan. A standalone submission has no plan mount.
         env.pop("UCM_DAILY_NPU_POLICY", None)
         policy = row.get("profile", {}).get("npu_policy")
@@ -87,6 +89,7 @@ def submit(config, environ, runner=None, *, mode="dsh"):
             env.pop("UCM_DAILY_MOONCAKE_BASE", None)
             env.pop("UCM_DAILY_MC_SHA", None)
         for key, var in (("port", "UCM_TEST_PORT"), ("ready_seconds", "UCM_ENGINE_READY_SECONDS"),
+                         ("step_seconds", "UCM_STEP_SECONDS"), ("cleanup_seconds", "UCM_CLEANUP_SECONDS"),
                          ("timeout_seconds", "UCM_DAILY_TIMEOUT"), ("shm_size", "UCM_SHM_SIZE"),
                          ("manifest_lock", "UCM_RELEASE_LOCK")):
             if key in row:

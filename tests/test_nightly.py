@@ -353,8 +353,9 @@ class Nightly(unittest.TestCase):
         profile["model_path"] = "/models/daily"
         nightly.save(session / "case.json", profile)
         for engine in ("write-engine", "readback-engine"):
-            nightly.save(output / (engine + "-argv.json"), engine_args(profile) if profile["model_variant"] == "w8a8"
-                         else nightly.npu_policy.arguments(profile))
+            argv = (engine_args(profile) if profile["engine"] == "vllm_ascend" else
+                    ["--tp-size", str(profile["tensor_parallel_size"]), *nightly.npu_policy.arguments(profile)])
+            nightly.save(output / (engine + "-argv.json"), argv)
         nightly.save(session / "daily-result.json", dict(runId=run, mode=mode, exitCode=0,
                                                          status="passed", phase="passed"))
         return Mock(returncode=0)
@@ -591,10 +592,10 @@ class Nightly(unittest.TestCase):
         def endpoint(request, timeout):
             self.assertEqual(request.get_header("Authorization"), "Bearer test-only")
             if request.get_method() == "PATCH":
-                self.assertEqual(request.full_url, promotion.API+"123")
+                self.assertEqual(request.full_url, promotion.api_url()+"123")
                 release.update(json.loads(request.data))
             else:
-                self.assertEqual(request.full_url, promotion.API+"tags/"+tag)
+                self.assertEqual(request.full_url, promotion.api_url()+"tags/"+tag)
             return io.BytesIO(json.dumps(release).encode())
 
         old = {"wheel": "0.1.0rc5", "mooncake": "0.1.0rc1"}
@@ -605,7 +606,7 @@ class Nightly(unittest.TestCase):
                                              filename=data["filename"].replace(data["version"], version))).encode()
         with (patch.object(delivery.candidates, "develop", return_value=self.wheel["source_sha"]) as head,
               patch.object(delivery.candidates, "trigger", side_effect=upload) as builds,
-              patch.object(releases, "tags", side_effect=lambda k, get=None: [releases.REPOS[k][1]+old[k]]),
+              patch.object(releases, "tags", side_effect=lambda k, get=None: [releases.repository(k)[1]+old[k]]),
               patch.object(releases, "fetch", side_effect=uploaded.__getitem__),
               patch.object(preflight, "inspect", return_value=self.resources),
               patch.object(nightly.subprocess, "run", side_effect=self.fake) as jobs,

@@ -60,11 +60,13 @@ if (candidate && process.env.UCM_CASE_PROFILE) {
   workflow = path.join(session, 'workflow.json');
   fs.writeFileSync(workflow, JSON.stringify(plan.workflow, null, 2));
 }
+const step = process.env.UCM_STEP_SECONDS ?? '3600';
+if (!/^[1-9][0-9]{0,5}$/.test(step)) throw Error("Invalid step_seconds");
 const task = path.join(repo, 'tasks/daily/dispatch.sh');
 fs.writeFileSync(process.env.UCM_WORKFLOW_CONFIG, JSON.stringify({
   runId: fs.readFileSync(path.join(session, 'run-id'), 'utf8').trim(), adapter: 'process', taskShell: 'bash', taskScript: task, cleanupScript: task,
   // The shared flock on fd 9 protects the device group. Keep the CLI marker local to this run.
-  taskCwd: repo, runsDir: session, workflow, resourceKey: resource, timeoutMs: 3600000,
+  taskCwd: repo, runsDir: session, workflow, resourceKey: resource, timeoutMs: Number(step) * 1000,
 }, null, 2));
 JS
 if [[ $mode == dsh ]]; then

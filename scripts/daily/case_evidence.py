@@ -5,6 +5,8 @@ import re
 
 from matrix import plans
 import npu_policy
+import checkpoints
+from engine_adapters import required_flags
 from scenarios import engine_logs
 import releases
 from criteria import phases, valid_report
@@ -25,11 +27,7 @@ def verify_engine_args(run, profile):
     memory = npu_policy.arguments(profile)
     if memory:
         checks.append((memory, "显存"))
-    if profile.get("model_variant", profile.get("variant")) == "w8a8":
-        checks += [(["--quantization", "ascend"], "量化"),
-                   (["--tensor-parallel-size", str(profile["tensor_parallel_size"])], "并行度")]
-        if profile["expert_parallel"]:
-            checks.append((["--enable-expert-parallel"], "专家并行"))
+    checks.extend(required_flags(profile))
     if not checks:
         return
     for phase in engine_logs(profile):
@@ -75,11 +73,11 @@ def verify_case(folder, name, row, candidate, *, kind, mode):
             or not re.fullmatch("sha256:[0-9a-f]{64}", image)
             or (session / "image-id.txt").read_text().strip() != image):
         raise ValueError("Case or pinned image mismatch")
-    if expected.get("variant") == "w8a8" and (
-            profile.get("model_variant") != "w8a8" or profile.get("quantization") != "ascend"
-            or profile.get("tensor_parallel_size") != expected["tensor_parallel_size"]
-            or not re.fullmatch("[0-9a-f]{64}", profile.get("quantization_description_sha256", ""))):
-        raise ValueError("W8A8 checkpoint or parallelism mismatch")
+    checkpoints.verify(expected, profile)
+    if (("tensor_parallel_size" in expected and
+            profile.get("tensor_parallel_size") != expected["tensor_parallel_size"])
+            or profile.get("expert_parallel") != expected.get("expert_parallel")):
+        raise ValueError("Engine parallelism mismatch")
     run = session / identifier
     verify_engine_args(run, expected)
     history = verify_run(run, name, expected, mode)

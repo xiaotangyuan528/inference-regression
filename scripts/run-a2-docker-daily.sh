@@ -117,7 +117,7 @@ for dev in /dev/devmm_svm /dev/uburma /dev/ummu; do [[ ! -e $dev ]] || args+=(--
 for item in /usr/local/dcmi /usr/local/bin/npu-smi /etc/hccn.conf; do [[ ! -e $item ]] || args+=(-v "$item:$item:ro"); done
 for var in \
   http_proxy https_proxy no_proxy HTTP_PROXY HTTPS_PROXY NO_PROXY \
-  UCM_TEST_PORT UCM_DAILY_CASE UCM_DAILY_MODEL_VARIANT UCM_DAILY_WHEEL_BASE UCM_DAILY_WHEEL_MANIFEST_SHA256 UCM_DAILY_INSECURE_DOWNLOADS UCM_DAILY_SOURCE_REF UCM_GIT_URL UCM_DAILY_TIMEOUT UCM_ENGINE_READY_SECONDS UCM_ASCEND_INIT PIP_INDEX_URL \
+  UCM_TEST_PORT UCM_DAILY_CASE UCM_DAILY_MODEL_VARIANT UCM_DAILY_WHEEL_BASE UCM_DAILY_WHEEL_MANIFEST_SHA256 UCM_DAILY_INSECURE_DOWNLOADS UCM_DAILY_SOURCE_REF UCM_GIT_URL UCM_DAILY_TIMEOUT UCM_STEP_SECONDS UCM_ENGINE_READY_SECONDS UCM_ASCEND_INIT PIP_INDEX_URL \
   UCM_RELEASE_LOCK UCM_DAILY_SDK_SHA UCM_DAILY_MC_SHA UCM_DAILY_MOONCAKE_BASE ASCEND_GLOBAL_RESOURCE_CONFIG HCCL_OP_EXPANSION_MODE HCCL_BUFFSIZE PYTORCH_NPU_ALLOC_CONF; do
   args+=(-e "$var")
 done
@@ -128,7 +128,9 @@ rc=0
 # Bound tool bootstrap and the Docker client as well as the inner workflow.
 watchdog=()
 if [[ -n ${UCM_SESSION_INDEX:-} && ${UCM_DAILY_TIMEOUT:-} =~ ^[1-9][0-9]{0,5}$ ]]; then
-  watchdog=(timeout --kill-after=45s "$((UCM_DAILY_TIMEOUT + 600))s")
+  cleanup_seconds=${UCM_CLEANUP_SECONDS:-600}
+  [[ $cleanup_seconds =~ ^[1-9][0-9]{0,5}$ ]] || { echo "Invalid cleanup_seconds" >&2; exit 2; }
+  watchdog=(timeout --kill-after=45s "$((UCM_DAILY_TIMEOUT + cleanup_seconds))s")
 fi
 cleanup_host_container() {
   local owner

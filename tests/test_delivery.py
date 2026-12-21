@@ -256,7 +256,8 @@ class Delivery(unittest.TestCase):
         credential.chmod(0o600)
         with (patch.object(candidates, "OWNER", self.archive.as_uri() + "/"),
               patch.dict(os.environ, {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull})):
-            for kind, (repo, branch, workflow, prefix) in candidates.TARGETS.items():
+            for kind in ("wheel", "plugin"):
+                repo, branch, workflow, prefix = candidates.target(kind)
                 folder = self.archive / ("seed-" + kind)
                 remote = self.archive / repo
                 candidates.git("init", "--bare", str(remote))
