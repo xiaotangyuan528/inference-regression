@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# One read-only candidate trial. No credentials, site installation or systemd changes.
+set -euo pipefail
+umask 077
+target=${1:-a5}
+case "$target" in
+  a5) base=${2:-quay.io/ascend/vllm-ascend:v0.30.0-a5}; parent=${TC02_WORK:-/home}; root=/home/models ;;
+  a2) base=${2:-660ce23a8357}; parent=${TC02_WORK:-/data/zsx}; root=/data/models ;;
+  *) echo 'Usage: bash manual-tc02.sh a5|a2 [local-base-image]' >&2; exit 2 ;;
+esac
+test "$#" -le 2 && [[ $parent == /* && -d $parent && $base != -* ]] || exit 2
+export UCM_MODEL="${TC02_MODEL:-$root/MiniMax-M2.7-w8a8-QuaRot}"
+test -s "$UCM_MODEL/config.json" || { echo "未找到 $UCM_MODEL/config.json，请用 TC02_MODEL 指定 W8A8 目录" >&2; exit 2; }
+for tool in docker git npu-smi curl python3 tar sha256sum; do command -v "$tool" >/dev/null || { echo "缺少 $tool"; exit 2; }; done
+docker image inspect "$base" --format '{{.Id}} {{.Os}}/{{.Architecture}}' ||
+  { echo "请传入本机已有的 $target 基础镜像或完整镜像 ID，未自动拉取镜像" >&2; exit 2; }
+work=$(mktemp -d "$parent/tc02-$target.XXXXXXXX")
+echo "TC02_WORK=$work"
+echo "TC-02 | $target | script | TP8 | W8A8 | rc10 | 不通知、不发布"
+unset UCM_DSH_API_KEY UCM_DSH_MODEL UCM_DSH_UPSTREAM UCM_XIAOLUBAN_TOKEN UCM_XIAOLUBAN_RECEIVER GITHUB_TOKEN GH_TOKEN GIT_SSL_NO_VERIFY HARNESS_ALLOW_INSECURE_TLS UCM_DAILY_IMAGE UCM_KEEP_DAYS UCM_DAILY_DRILL UCM_INSTALL_SITE UCM_INSTALL_PUBLIC_PINS UCM_INSTALL_IMPORT_PROXY UCM_DAILY_INSECURE_DOWNLOADS
+unset UCM_ARTIFACT_MIRROR UCM_DAILY_SOURCE_REF UCM_DAILY_WHEEL_BASE UCM_DAILY_FIXED_IMAGE
+export UCM_INSTALL_MODE=script UCM_INSTALL_ENVIRONMENT=$target ENGINE_IMAGE=$base
+export UCM_INSTALL_WORK_ROOT=$work UCM_DOCKER_WORK_ROOT=$work UCM_DAILY_ARCHIVE="$work/reports/ucm-daily"
+export UCM_NOTIFY_WHEN=off UCM_RC_PUBLISH=0 UCM_AUTO_BUILD=0 GIT_TERMINAL_PROMPT=0 PYTHONDONTWRITEBYTECODE=1
+exec > >(tee -a "$work/launch.log") 2>&1
+repo=https://github.com/xiaotangyuan528/inference-regression
+rev=df4aa5bcfb735983bedf7cb88b177f2999f06cc8
+transport=()
+download=()
+if [[ ${TC02_PINNED_TLS_EXCEPTION:-0} == 1 ]]; then
+  echo '临时允许公开下载跳过证书验证，按固定提交和独立摘要校验。'
+  transport=(-c http.sslVerify=false -c http.extraHeader=)
+  download=(-k)
+  export UCM_DAILY_INSECURE_DOWNLOADS=1 UCM_DAILY_WHEEL_MANIFEST_SHA256=4d088948176ae8b88f21da8f0e91f86a27eb4ba67657ea1f4565240dbf066f2c
+fi
+git init -q "$work/app"
+cd "$work/app"
+git -c credential.helper= "${transport[@]}" fetch --no-tags --depth=1 "$repo.git" "$rev"
+test "$(git rev-parse FETCH_HEAD)" = "$rev"
+git checkout -q --detach "$rev"
+archive=${TC02_TOOLS_ARCHIVE:-$work/tc02-a2.tar}
+if [[ ! -f $archive ]]; then
+  test -z "${TC02_TOOLS_ARCHIVE:-}" || { echo '指定归档不存在' >&2; exit 2; }
+  curl -q "${download[@]}" -fLsS --proto '=https' --proto-redir '=https' --retry 2 --connect-timeout 15 --max-time 1800 -o "$archive" "$repo/releases/download/tc02-a2-20261221.2/tc02-a2.tar"
+fi
+printf '%s  %s\n' 64df2bcd5a72174d9d936c6f721cca8a763dd0014eacee8ecd503c63ee575eae "$archive" | sha256sum -c -
+tar -xf "$archive" -C "$work"
+mkdir .daily-deps
+cp "$work/tc02-a2/pyyaml.zip" .daily-deps/
+export UCM_DAILY_TOOLS_DIR="$work/tc02-a2/tools"
+site="$work/nightly.json"
+python3 scripts/daily/tc02_site.py inputs "$site" > "$work/inputs"
+mapfile -t chosen < "$work/inputs"
+[[ ${#chosen[@]} == 2 && ${chosen[1]} =~ ^sha256:[a-f0-9]{64}$ ]] || exit 2
+export ENGINE_IMAGE="${chosen[1]}" OUTPUT_IMAGE="kvclient-daily:trial-$(basename "$work" | tr '[:upper:]' '[:lower:]')"
+bash scripts/build-daily-image.sh
+image=$(docker image inspect "$OUTPUT_IMAGE" --format '{{.Id}}')
+python3 scripts/daily/tc02_site.py init "$site" "$image" "${chosen[0]}"
+python3 scripts/daily/nightly.py "$site" --plan --case TC-02 > "$work/plan.json"
+python3 -c 'import json,sys; p=json.load(open(sys.argv[1])); c=p["cases"]["TC-02"]; sys.exit(0 if p["environment"]==sys.argv[2] and p["mode"]=="script" and p["enabledCases"]==["TC-02"] and c["variant"]=="w8a8" and c["model"]==sys.argv[3] and c["layerwise"] else "Unexpected case configuration")' "$work/plan.json" "$target" "$UCM_MODEL"
+echo "TC02_REPORT_ROOT=$UCM_DAILY_ARCHIVE"
+exec python3 -u scripts/daily/nightly.py "$site" --case TC-02 --version 0.1.0rc10

@@ -334,3 +334,5 @@ python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 **部署与工具版本**　[工具版本清单](../scripts/daily/toolchain.json)统一提供 Node、DSH 和 wrapt 的版本及离线 SHA-256。[打包工具](../scripts/daily/package_tc02.py)从指定的干净提交构建，在独立输出目录生成安装器。仓库内 `install.py` 不写发布包摘要，首次安装从 Release 下载。升级包只接受[兼容版本](../config/upgrade-bases.json)或相同提交。`--model` 保留单组升级，`--case-model` 按启用的用例编号校验路径，有共享路径冲突时拒绝更新。
 
 **A5 单次验证**　新增显式选择的 `environments/a5.yaml`，默认权重为 `/home/models/MiniMax-M2.7-w8a8-QuaRot`，保留 TP8 和逐层验证。A5 试验配置只接受同型号 950 系列设备，不继承 910B3 的 AIV 选项。两类环境同用 TC-02。基础镜像探测不挂卡、不挂模型、不联网。隔离环境验证配置和拦截逻辑，尚无真实 A5 验收结果。
+
+**手动试跑**　`bash deploy/daily/manual-tc02.sh a5` 在独立目录按提交 `df4aa5b` 和 `0.1.0rc10` 走现有每日入口。可替换为 `a2`。复用工具包内的 ARM64 依赖，基础镜像由目标机器提供。`script` 模式关闭通知、出包和发布，无需安装或启用定时服务。Linux 模拟 950 设备与镜像后已核对真实 Wheel 和模型挂载参数，实际推理与回读需要现场验证。
