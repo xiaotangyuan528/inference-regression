@@ -71,6 +71,15 @@ def installer(source, commit, size, digest, pins=None):
     return text.encode("utf-8")
 
 
+def framework_template(source):
+    # A previous standalone pin inside a new checkout breaks install.py --check on that host.
+    template = installer(source, "", 0, "", {})
+    if source != template:
+        raise ValueError("The framework revision still embeds a previous release. Clear COMMIT, SIZE, SHA256 "
+                         "and CANDIDATE_PINS in install.py before creating a new kit.")
+    return source
+
+
 def update_kit(output, bundle, commit, manifests):
     """A self-contained, pinned code-only upgrade for sites with the same Docker image and tools."""
     pins = dict(target=commit, bundle=sha(bundle), **manifests)
@@ -89,6 +98,7 @@ def build(offline, output, manifest=None, *, branch=BRANCH, mooncake_manifest=No
             or git("branch", "--show-current").decode().strip() != branch or git("status", "--porcelain")):
         raise ValueError("Use a clean " + branch + " checkout")
     commit = git("rev-parse", "HEAD").decode().strip()
+    template = framework_template(git("show", commit + ":install.py"))
     stamp = int(git("show", "-s", "--format=%ct", commit))
     # Only explicitly pinned files are admitted, regardless of the other contents of offline.
     files = {"pyyaml.zip": parser_zip()}
@@ -125,7 +135,7 @@ def build(offline, output, manifest=None, *, branch=BRANCH, mooncake_manifest=No
     digest = sha(archive)
     (output / "tc02-a2.tar.sha256").write_bytes((digest + "  tc02-a2.tar\n").encode())
     (output / "tc02-a2.md").write_bytes(files["README.md"])
-    entry = installer(git("show", commit + ":install.py"), commit, archive.stat().st_size, digest, manifests)
+    entry = installer(template, commit, archive.stat().st_size, digest, manifests)
     (output / "install.py").write_bytes(entry)
     (output / "download-tc02.sh").write_bytes(git("show", commit + ":deploy/daily/download-tc02.sh"))
     sums = "".join(sha(path) + "  " + path.name + "\n" for path in sorted(output.iterdir()) if path.is_file())

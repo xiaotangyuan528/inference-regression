@@ -316,6 +316,10 @@ class FirstInstall(unittest.TestCase):
         prepared = pack.installer(template, "a"*40, 123, "b"*64, pins)
         self.assertIn(("CANDIDATE_PINS = " + json.dumps(pins, sort_keys=True)).encode(), prepared)
         self.assertEqual(template, SOURCE.read_bytes())
+        clean = pack.installer(template, "", 0, "", {})
+        self.assertEqual(pack.framework_template(clean), clean)
+        with self.assertRaisesRegex(ValueError, "previous release"):
+            pack.framework_template(prepared)
         with self.assertRaises(ValueError):
             pack.installer(template + b'SHA256 = "duplicate"\n', "a"*40, 123, "b"*64)
 
