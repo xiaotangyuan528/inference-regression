@@ -45,57 +45,66 @@ def kinds(cfg):
     return {artifact(name, cfg["cases"][name]) for name in enabled_cases(cfg)}
 
 
-def submit(config, environ, runner=None, *, mode="dsh"):
+def case_environment(name, row, environ, *, standalone=False):
+    plugin = artifact(name, row) == "mooncake"
+    if plugin:
+        if not environ.get("UCM_DAILY_MOONCAKE_BASE"):
+            raise ValueError("Set UCM_DAILY_MOONCAKE_BASE to the plugin Release")
+        for key in ("UCM_DAILY_SDK_SHA", "UCM_DAILY_MC_SHA"):
+            if not re.fullmatch("[0-9a-f]{40}", environ.get(key, "")):
+                raise ValueError(f"Missing source pin: {key}")
+    elif not environ.get("UCM_DAILY_WHEEL_BASE"):
+        raise ValueError("Set UCM_DAILY_WHEEL_BASE to a fixed candidate Release")
+    if not all(isinstance(row.get(k), str) and row[k] for k in ("image", "model", "devices")):
+        raise ValueError(f"{name} requires image, model and devices strings")
+    profile = row.get("profile") or plans.definition(name)
+    env = dict(environ, UCM_DAILY_CASE=name, UCM_DAILY_IMAGE=row["image"],
+               UCM_MODEL=row["model"], UCM_TEST_NPU=row["devices"],
+               UCM_DAILY_MODEL_VARIANT=row.get("variant", profile.get("variant", "default")))
+    env.pop("UCM_MOONCAKE_CONFIG", None)
+    env.pop("UCM_RELEASE_LOCK", None)
+    # Only a validated, frozen site or profile value may tune a v2 submission.
+    launch = row.get("launch_env", {})
+    npu_policy.validate_launch(launch)
+    if "profile" in row and not row.get("legacy"):
+        for key in npu_policy.LAUNCH_ENV:
+            env.pop(key, None)
+    env.update(launch)
+    # Normal batches use the frozen read-only plan. A standalone submission has no plan mount.
+    env.pop("UCM_DAILY_NPU_POLICY", None)
+    policy = row.get("profile", {}).get("npu_policy")
+    if standalone and policy:
+        env["UCM_DAILY_NPU_POLICY"] = json.dumps(policy)
+    if plugin:
+        env.pop("UCM_DAILY_WHEEL_BASE", None)
+        env["UCM_MOONCAKE_CONFIG"] = row["mooncake"]
+    else:
+        env.pop("UCM_DAILY_MOONCAKE_BASE", None)
+        env.pop("UCM_DAILY_MC_SHA", None)
+    for key, var in (("port", "UCM_TEST_PORT"), ("ready_seconds", "UCM_ENGINE_READY_SECONDS"),
+                     ("step_seconds", "UCM_STEP_SECONDS"), ("cleanup_seconds", "UCM_CLEANUP_SECONDS"),
+                     ("timeout_seconds", "UCM_DAILY_TIMEOUT"), ("shm_size", "UCM_SHM_SIZE"),
+                     ("manifest_lock", "UCM_RELEASE_LOCK")):
+        if key in row:
+            env[var] = str(row[key])
+    return env
+
+
+def submit(config, environ, runner=None, *, mode="dsh", on_invalid=None):
     plans.execution_mode({"mode": mode})
     if mode == "script":
         environ = {key: value for key, value in environ.items() if not key.startswith("UCM_DSH_")}
     if not config or not all(plans.CASE_ID.fullmatch(name) for name in config):
         raise ValueError("Expected a nonempty mapping of case IDs")
-    moon = {name for name in config if artifact(name, config[name]) == "mooncake"}
-    if set(config) & moon:
-        if not environ.get("UCM_DAILY_MOONCAKE_BASE"):
-            raise ValueError("Set UCM_DAILY_MOONCAKE_BASE to the plugin Release")
-        for name in ("UCM_DAILY_SDK_SHA", "UCM_DAILY_MC_SHA"):
-            if not re.fullmatch("[0-9a-f]{40}", environ.get(name, "")):
-                raise ValueError(f"Missing source pin: {name}")
-    if set(config) - moon and not environ.get("UCM_DAILY_WHEEL_BASE"):
-        raise ValueError("Set UCM_DAILY_WHEEL_BASE to a fixed candidate Release")
-    jobs = []
+    jobs, results = [], {}
     for name, row in config.items():
-        if not all(isinstance(row.get(k), str) and row[k] for k in ("image", "model", "devices")):
-            raise ValueError(f"{name} requires image, model and devices strings")
-        profile = row.get("profile") or plans.definition(name)
-        env = dict(environ, UCM_DAILY_CASE=name, UCM_DAILY_IMAGE=row["image"],
-                   UCM_MODEL=row["model"], UCM_TEST_NPU=row["devices"],
-                   UCM_DAILY_MODEL_VARIANT=row.get("variant", profile.get("variant", "default")))
-        env.pop("UCM_MOONCAKE_CONFIG", None)
-        env.pop("UCM_RELEASE_LOCK", None)
-        # Only a validated, frozen site or profile value may tune a v2 submission.
-        launch = row.get("launch_env", {})
-        npu_policy.validate_launch(launch)
-        if "profile" in row and not row.get("legacy"):
-            for key in npu_policy.LAUNCH_ENV:
-                env.pop(key, None)
-        env.update(launch)
-        # Normal batches use the frozen read-only plan. A standalone submission has no plan mount.
-        env.pop("UCM_DAILY_NPU_POLICY", None)
-        policy = row.get("profile", {}).get("npu_policy")
-        if runner is None and policy:
-            env["UCM_DAILY_NPU_POLICY"] = json.dumps(policy)
-        if name in moon:
-            env.pop("UCM_DAILY_WHEEL_BASE", None)
-            env["UCM_MOONCAKE_CONFIG"] = row["mooncake"]
-        else:
-            env.pop("UCM_DAILY_MOONCAKE_BASE", None)
-            env.pop("UCM_DAILY_MC_SHA", None)
-        for key, var in (("port", "UCM_TEST_PORT"), ("ready_seconds", "UCM_ENGINE_READY_SECONDS"),
-                         ("step_seconds", "UCM_STEP_SECONDS"), ("cleanup_seconds", "UCM_CLEANUP_SECONDS"),
-                         ("timeout_seconds", "UCM_DAILY_TIMEOUT"), ("shm_size", "UCM_SHM_SIZE"),
-                         ("manifest_lock", "UCM_RELEASE_LOCK")):
-            if key in row:
-                env[var] = str(row[key])
-        jobs.append((name, env))
-    results = {}
+        try:
+            jobs.append((name, case_environment(name, row, environ, standalone=runner is None)))
+        except (KeyError, TypeError, ValueError, OSError) as exc:
+            if on_invalid is None:
+                raise
+            on_invalid(name, exc)
+            results[name] = 2
     for name, env in jobs:
         print(f"Running {name}", flush=True)
         command = ["bash", str(ENTRY), mode]

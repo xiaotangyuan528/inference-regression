@@ -27,3 +27,21 @@ def describe(row):
     values = resolve(row)
     values["docker_seconds"] = values["timeout_seconds"] + values["cleanup_seconds"]
     return values
+
+
+def batch(rows, wait_seconds, service):
+    """Report the configured window, not a duration forecast or the site's actual systemd override."""
+    by_case = {name: describe(row)["docker_seconds"] for name, row in rows.items()}
+    total = sum(by_case.values())
+    # Candidate builds share one wait window. Docker jobs run sequentially on the same devices.
+    data = {"caseDockerSeconds": by_case, "sequentialDockerSeconds": total,
+            "buildWaitSeconds": wait_seconds, "configuredSeconds": total + wait_seconds}
+    try:
+        text = service.read_text(encoding="utf8")
+    except OSError:
+        return data
+    value = re.search(r"^TimeoutStartSec=([0-9]+)([smh]?)$", text, re.M)
+    if value:
+        limit = int(value[1]) * {"h": 3600, "m": 60, "s": 1, "": 1}[value[2]]
+        data.update(serviceTemplateSeconds=limit, remainingSeconds=limit - data["configuredSeconds"])
+    return data

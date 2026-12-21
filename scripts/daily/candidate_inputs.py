@@ -3,8 +3,11 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import tarfile
+import time
 
 import delivery
+from batch_record import ERRORS
 import public_downloads
 import releases
 import artifact_mirror
@@ -58,3 +61,26 @@ def select(options, kinds, env, folder, cfg, check, pins):
         credential=env.get("UCM_BUILD_TOKEN_FILE") if auto else None,
         seconds=cfg.get("build_wait_seconds", 3000), interval=cfg.get("build_poll_seconds", 30),
         **transport)
+
+
+STAGE_ERRORS = ERRORS + (tarfile.TarError,)
+
+
+def stage(result, kinds, directory, interface, pins, options, mirror):
+    """Stage one verified candidate per kind. A broken archive affects only its own consumers."""
+    for kind in sorted(kinds & result["candidates"].keys()):
+        item = result["candidates"][kind]
+        repo = result["repositories"][kind]
+        transfer_start = time.monotonic()
+        try:
+            releases.stage(kind, item, directory / kind,
+                           result["source"], interface,
+                           **({"manifest_sha": pins[kind]} if pins else {}),
+                           **({"staged": Path(options.local)} if options.local else {}),
+                           **({"mirror": mirror} if mirror else {}))
+            repo["download"] = "verified"
+        except STAGE_ERRORS as exc:
+            repo.update(status="incomplete", phase="download", error=delivery.problem(exc))
+            del result["candidates"][kind]
+        finally:
+            repo["downloadSeconds"] = round(time.monotonic() - transfer_start, 3)

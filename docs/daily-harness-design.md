@@ -324,3 +324,5 @@ python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 - 在 Python 3.9.9 隔离环境中用[增量包](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261217.6/update-from-5.bundle)将 .5 更新到 .6，核对服务单元、定时器、站点模型配置、YAML 依赖均未改变。复测设置通知、导入模拟代理、恢复证书校验及离线计划。两种证书策略均通过本地代理路由测试。另用模拟设备与服务完成首次安装、同版复检和手动触发转交。A2 上的代理可达性、完整推理和缓存结果仍以现场批次报告为准。
 
 **2026-12-21 独立分支的运行目录**　站点模板为 [config/a2-site.json](../config/a2-site.json)，引擎启停在 [managed-task.sh](../tasks/daily/managed-task.sh)，DSH 网关在 [run-dsh.mjs](../scripts/daily/run-dsh.mjs)。示例目录只保留兼容入口和示例配置。50 项入口与安装相关测试通过。隐藏示例目录后，脚本计划正常生成，DSH CLI 回环再次通过，未使用生产模型服务。
+
+**逐组隔离验证**　`nightly.py` 控制阶段，`candidate_inputs.py` 分仓暂存候选包，`batch_cases.py` 管理单组执行和汇总，`ascend_devices.py` 读取卡状态与退出后的资源证据，Docker 入口持有设备锁。独立分支在 Linux 上通过 307 项 Python 和 17 项 Node 校验，包括损坏的压缩包、无效参数、资源检查异常和双重失败。

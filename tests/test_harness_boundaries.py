@@ -187,3 +187,79 @@ class SuiteCopy(unittest.TestCase):
                                 env={"RUN_OUTPUT": str(self.tmp / "job")}, capture_output=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(plans.read(checkout / "config/a2-site.json"), plans.read(ROOT / "examples/nightly.json"))
+
+    def test_batch_lists_one_shared_wait_and_sequential_docker_limits(self):
+        _, plan = self.plan()
+        budget = plan["budget"]
+        self.assertEqual(list(budget["caseDockerSeconds"]), ["TC-02"])
+        self.assertEqual(budget["configuredSeconds"], 9000 + 600 + 3000)
+        self.assertEqual(budget["serviceTemplateSeconds"], 20 * 3600)
+        self.cfg["defaults"] = dict(step_seconds=5200, ready_seconds=4200, cleanup_seconds=900, timeout_seconds=9600)
+        _, plan = self.plan(all_cases=True)
+        self.assertEqual(plan["budget"]["configuredSeconds"], 5 * (9600 + 900) + 3000)
+
+    def test_damaged_plugin_archive_does_not_block_wheel_staging(self):
+        import candidate_inputs
+        import tarfile
+
+        kinds = {"wheel", "mooncake"}
+        result = dict(source="a"*40, candidates={k: {} for k in kinds}, repositories={k: {} for k in kinds})
+        with patch("releases.stage", side_effect=[tarfile.ReadError("incomplete plugin"), None]) as stage:
+            candidate_inputs.stage(result, kinds, self.tmp, "b"*40, {}, run_options.Selection(), "")
+        self.assertEqual([call.args[0] for call in stage.call_args_list], ["mooncake", "wheel"])
+        self.assertEqual(list(result["candidates"]), ["wheel"])
+        self.assertEqual(result["repositories"]["mooncake"]["phase"], "download")
+        self.assertEqual(result["repositories"]["wheel"]["download"], "verified")
+
+    def simulate_cases(self, fail, invalidate_first=False):
+        import batch_cases
+        from types import SimpleNamespace
+
+        names = ["TC-01", "TC-02"]
+        cfg = plans.site_config(self.cfg)
+        rows = {name: {"model": "/model", "devices": "0", "image": "image",
+                       "profile": cfg["cases"][name]["profile"]} for name in names}
+        resources = {name: {} for name in names}
+        result = dict(artifacts=dict.fromkeys(names, "wheel"), enabledCases=names, mode="script",
+                      candidates={"wheel": {"lock": "pin", "base": "release"}}, cases={})
+        if invalidate_first:
+            del rows["TC-01"]["model"]
+        seen = []
+
+        def execute(name, row, cmd, env, folder, entry, check, catalog):
+            self.assertNotIn("UCM_DSH_API_KEY", env)
+            self.assertNotIn("UCM_RC_TOKEN_FILE", env)
+            self.assertNotIn("http_proxy", env)
+            seen.append(name)
+            if fail and name == names[0]:
+                entry.update(status="failed", phase="write", error="answer mismatch")
+                return 1
+            entry.update(status="passed", phase="passed")
+            return 0
+
+        release = {"status": "observed"}
+        responses = [release] if invalidate_first else [OSError("device poll failed"), release]
+        with patch("progress.identify", return_value=self.tmp/"run"), \
+             patch("progress.object_at", return_value={}), \
+             patch("preflight.release_state", side_effect=responses):
+            code = batch_cases.run(self.tmp, result, rows, resources, None, False,
+                                   SimpleNamespace(name=str(self.tmp)),
+                                   {"UCM_DSH_API_KEY": "fixture", "UCM_RC_TOKEN_FILE": "/file", "http_proxy": "host"},
+                                   execute, "script")
+        self.assertEqual(seen, names[1:] if invalidate_first else names)
+        self.assertEqual(result["cases"]["TC-02"]["status"], "passed")
+        return code, result["cases"]["TC-01"]
+
+    def test_failed_business_assertion_survives_secondary_cleanup_failure(self):
+        code, entry = self.simulate_cases(True)
+        self.assertEqual((code, entry["phase"], entry["error"]), (1, "write", "answer mismatch"))
+        self.assertEqual(entry["release"]["status"], "unknown")
+
+    def test_resource_observer_exception_does_not_abort_next_case(self):
+        code, entry = self.simulate_cases(False)
+        self.assertEqual((code, entry["phase"]), (2, "resource-release"))
+        self.assertEqual(entry["workflowStatus"], "passed")
+
+    def test_invalid_child_launch_parameters_only_reject_one_row(self):
+        code, entry = self.simulate_cases(False, invalidate_first=True)
+        self.assertEqual((code, entry["phase"]), (2, "configuration"))

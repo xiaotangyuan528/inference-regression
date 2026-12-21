@@ -1,7 +1,6 @@
 """Linux Docker batch controller. Each batch uses its configured workflow controller."""
 import argparse
 import hashlib
-from http.client import HTTPException
 import json
 import os
 from pathlib import Path
@@ -10,10 +9,11 @@ import subprocess
 import sys
 import tempfile
 import time
-from urllib.error import URLError
 from urllib.parse import urlsplit
 
 import delivery
+from batch_record import ERRORS, blocked, describe, save
+import batch_cases
 import candidate_inputs
 import artifact_mirror
 import artifact_sources
@@ -38,30 +38,6 @@ import runtime_limits
 import progress
 
 DRILL_REASON = "Daily preflight failure drill"
-ERRORS = (HTTPException, OverflowError, ValueError, TypeError, OSError, KeyError, IndexError, subprocess.SubprocessError)
-
-
-def save(path, data):
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
-    for delay in (0.02, 0.05, 0.1, 0.2, None):
-        try:
-            tmp.replace(path)
-            return
-        except PermissionError:
-            if delay is None:
-                raise
-            time.sleep(delay)
-
-
-def describe(exc):
-    if isinstance(exc, URLError):
-        return delivery.problem(exc)
-    if isinstance(exc, subprocess.CalledProcessError):
-        return f"{Path(exc.cmd[0]).name} exited {exc.returncode}"
-    if isinstance(exc, subprocess.TimeoutExpired):
-        return f"{Path(exc.cmd[0]).name} timed out"
-    return str(exc)[:512]
 
 
 def expand_case(cfg, name, *, diagnose=False):
@@ -96,10 +72,6 @@ def expand_case(cfg, name, *, diagnose=False):
     if not isinstance(row.get("variant", "default"), str):
         raise ValueError("Invalid model variant")
     return row
-
-
-def blocked(phase, message):
-    return dict(status="incomplete", phase=phase, error=message, exitCode=2)
 
 
 def collect(session, name, rc, lock, profile=None, *, mode="dsh"):
@@ -278,6 +250,11 @@ def print_issues(report):
             print(f"  - {name} {entry['error']}", file=sys.stderr)
 
 
+def batch_limits(rows, cfg):
+    return runtime_limits.batch(rows, cfg.get("build_wait_seconds", 3000),
+                                plans.ROOT / "deploy/daily/kvclient-daily.service")
+
+
 def batch(config, folder, env, check=False, *, probe_connections=False, shared=False,
           replay_wheel=None, options=None):
     options = options or run_options.Selection(shared=shared, version=replay_wheel or "", wheel_only=bool(replay_wheel))
@@ -336,6 +313,7 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
                 rows[name] = row
             except ERRORS as exc:
                 result["cases"][name] = blocked("configuration", f"{config} · {name} · {describe(exc)}")
+        result["budget"] = batch_limits(rows, cfg)
         mirror = "" if options.local else artifact_mirror.configured(env)
         result["artifactProvider"] = "local" if options.local else "mirror" if mirror else "github"
         if options.local:
@@ -400,89 +378,9 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
                 result["phase"] = "candidate-download"
                 save(target, result)
                 staging = tempfile.TemporaryDirectory(dir=folder, prefix="inputs.")
-                for kind in sorted(kinds & result["candidates"].keys()):
-                    item = result["candidates"][kind]
-                    repo = result["repositories"][kind]
-                    transfer_start = time.monotonic()
-                    try:
-                        releases.stage(kind, item, Path(staging.name) / kind,
-                                       result["source"], env["UCM_DAILY_MC_SHA"],
-                                       **({"manifest_sha": pins[kind]} if pins else {}),
-                                       **({"staged": Path(options.local)} if options.local else {}),
-                                       **({"mirror": mirror} if mirror else {}))
-                        repo["download"] = "verified"
-                    except ERRORS as exc:
-                        repo.update(status="incomplete", phase="download", error=delivery.problem(exc))
-                        del result["candidates"][kind]
-                    finally:
-                        repo["downloadSeconds"] = round(time.monotonic() - transfer_start, 3)
-        ready = {}
-        for name, resources in available.items():
-            row = rows[name]
-            kind = result["artifacts"][name]
-            item = result["candidates"].get(kind)
-            if not item:
-                issue = result["repositories"][kind]
-                entry = blocked("release-" + issue["phase"], issue["error"])
-                entry["resources"] = resources
-                result["cases"][name] = entry
-                continue
-            row["manifest_lock"] = item["lock"]
-            row["candidate"] = item
-            env["UCM_DAILY_" + kind.upper() + "_BASE"] = item["base"]
-            ready[name] = row
-        result["phase"] = "cases"
-        save(target, result)
-
-        def run(name, cmd, child):
-            entry = result["cases"][name] = dict(status="incomplete", phase="preflight", resources=available[name])
-            started = time.monotonic()
-            save(target, result)
-            try:
-                if not check:
-                    child["UCM_STAGED_CANDIDATE"] = str(Path(staging.name) / result["artifacts"][name])
-                rc = execute(name, rows[name], cmd, child, folder, entry, check, catalog)
-            except ERRORS as exc:
-                entry["status"] = "incomplete"
-                entry["error"] = describe(exc)
-                if isinstance(exc, host_paths.Problems):
-                    entry["issues"] = exc.issues
-                rc = 2
-            run_dir = None if check else progress.identify(folder / name, mode)
-            if run_dir:
-                entry.update(session=str(run_dir.parent), runId=run_dir.name)
-                state = progress.object_at(run_dir / "result.json") or progress.object_at(run_dir / "state.json")
-                entry.update(progress.details(run_dir, entry["phase"], state.get("steps", {})))
-                if entry.get("failure"):
-                    entry["error"] = entry["failure"]["message"]
-                    print(f"[{name}] {entry['phase']} {entry['error']}，日志 {run_dir / entry['failure']['log']}",
-                          file=sys.stderr, flush=True)
-                if entry["stepDurationsSeconds"]:
-                    elapsed = " ".join(f"{k}={v:g}s" for k, v in entry["stepDurationsSeconds"].items())
-                    print(f"[{name}] 各步骤耗时 {elapsed}", flush=True)
-                entry["release"] = preflight.release_state(entry["runId"], rows[name], entry.get("resources"))
-                if entry["release"]["status"] != "observed":
-                    print(f"[{name}] 资源释放未确认 {entry['release']['status']}，未终止其他进程", file=sys.stderr)
-                    if rc == 0:
-                        entry.update(workflowStatus=entry["status"], status="incomplete", phase="resource-release",
-                                     error="资源释放未确认，未终止其他进程")
-                        rc = 2
-            entry["durationSeconds"] = round(time.monotonic() - started, 3)
-            entry["exitCode"] = rc
-            save(target, result)
-            return rc
-
-        # Downloads are staged by the host. Do not forward its exceptions, proxies or credentials.
-        host_only = {"UCM_BUILD_TOKEN_FILE", "UCM_RC_TOKEN_FILE", *channels.HOST_ONLY,
-                     "UCM_CANDIDATE_MIRROR", public_downloads.SWITCH, *public_downloads.PINS.values()}
-        child_env = {k: v for k, v in env.items() if k not in host_only
-                     and k.lower() not in ("https_proxy", "http_proxy", "all_proxy")}
-        code = matrix.submit(ready, child_env, runner=run, mode=mode) if ready else 2
-        if code != 3 and (set(result["cases"]) != set(enabled) or set(ready) != set(enabled)):
-            code = 2
-        result["status"] = {0: "ready" if check else "passed", 1: "failed",
-                            2: "incomplete", 3: "workflow_error"}[code]
-        result["caseStatus"] = result["status"]
+                candidate_inputs.stage(result, kinds, Path(staging.name), env["UCM_DAILY_MC_SHA"],
+                                       pins, options, mirror)
+        code = batch_cases.run(folder, result, rows, available, catalog, check, staging, env, execute, mode)
         if not check:
             result["phase"] = "archive"
             if not execution_archive.record(folder, result, save):
@@ -617,6 +515,9 @@ def preview(config, *, shared=False, options=None):
                 minimumDeltas=profile.get("minimum_deltas", {}), planSha256=plans.digest(profile))
         except ERRORS as exc:
             errors[name] = describe(exc)
+    valid_rows = {name: {**cfg["defaults"], **cfg["cases"][name]} for name in selected
+                  if name not in errors and name in cfg["cases"]}
+    overview["budget"] = batch_limits(valid_rows, cfg)
     overview["errors"] = {k: v for k, v in errors.items() if k in selected}
     overview["inactiveErrors"] = {k: v for k, v in errors.items() if k not in selected}
     print(json.dumps(overview, indent=2, ensure_ascii=False))
