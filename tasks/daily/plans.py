@@ -277,12 +277,16 @@ def site_config(overrides):
         npu_policy.validate_launch(env["resources"]["launch_env"])
         npu_policy.validate_launch(cfg["resources"]["launch_env"])
         resources["launch_env"] = {**env["resources"]["launch_env"], **cfg["resources"]["launch_env"]}
-    keys(resources, {"devices", "min_disk_gib", "min_free_hbm_mb", "shm_size", "card_model"}
+    keys(resources, {"devices", "min_disk_gib", "min_free_hbm_mb", "shm_size", "card_model", "card_family"}
          | npu_policy.FIELDS, "resources")
     npu_policy.validate(resources)
     if "card_model" in resources and (not isinstance(resources["card_model"], str)
                                       or not NAME.fullmatch(resources["card_model"])):
         raise ValueError("resources.card_model 需填写 npu-smi info 中的卡型号")
+    family = env["resources"].get("card_family")
+    if ("card_family" in resources and (not isinstance(family, str)
+            or not re.fullmatch(r"[A-Za-z0-9]+", family) or resources["card_family"] != family)):
+        raise ValueError("card_family 必须由所选环境定义")
     timings = {**base["defaults"], **cfg.get("defaults", {})}
     keys(timings, TIMINGS, "daily defaults")
     path = Path(cfg["test_root"])
@@ -375,6 +379,8 @@ def identities(cfg, raw):
         placement = {k: launch.get(k) for k in (
             "model", "variant", "devices", "min_disk_gib", "min_free_hbm_mb", "shm_size",
             "card_model", "launch_env", "exclusive", *sorted(TIMINGS))}
+        if "card_family" in launch:
+            placement["card_family"] = launch["card_family"]
         placement.update(image=cfg["images"].get(row["image"]), npuPolicy=profile.get("npu_policy"))
         if service:
             placement["service"] = row[service]

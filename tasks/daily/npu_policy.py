@@ -7,7 +7,7 @@ BUDGETS = {name: engine.memory for name, engine in ENGINES.items()}
 FIELDS = {"exclusive", "launch_env", *(field for field, _ in BUDGETS.values())}
 LAUNCH_ENV = {
     "UCM_ASCEND_INIT": r"[01]",
-    "HCCL_OP_EXPANSION_MODE": r"AIV|AI_CPU|HOST",
+    "HCCL_OP_EXPANSION_MODE": r"AIV|AI_CPU|HOST|CCU_SCHED",
     "HCCL_BUFFSIZE": r"[1-9][0-9]{0,4}",
     "PYTORCH_NPU_ALLOC_CONF": r"expandable_segments:(True|False)",
 }

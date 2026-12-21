@@ -57,10 +57,12 @@ class SiteChecks(unittest.TestCase):
         with (patch.dict(os.environ, env, clear=True), redirect_stdout(out),
               patch.object(tc02_site, "check_outputs"),
               patch.object(preflight, "hardware", return_value=self.cards),
+              patch.object(tc02_site.images, "dependencies") as inspect_image,
               patch.object(subprocess, "check_output", return_value="sha256:" + "a"*64 + " linux/arm64\n") as docker):
             tc02_site.inputs(self.config)
         self.assertEqual(out.getvalue().splitlines(), [str(self.model), "sha256:" + "a"*64])
         self.assertEqual(docker.call_args.args[0][:4], ["docker", "image", "inspect", "local-engine"])
+        self.assertFalse(inspect_image.call_args.kwargs["prepared"])
         self.assertEqual(json.loads(self.config.read_bytes()), self.site)
 
     def test_fresh_missing_model_and_image_explain_both_arguments(self):

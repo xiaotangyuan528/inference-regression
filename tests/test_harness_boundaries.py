@@ -123,6 +123,63 @@ class SuiteCopy(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Duplicate"):
             toolchain.read(self.path)
 
+    def test_base_image_inspection_never_passes_npus_mounts_or_host_configuration(self):
+        import images
+        import tc02_site
+
+        base = tc02_site.BaseImage()
+        image = "sha256:" + "7"*64
+        profile = plans.definition("TC-02")
+        with (patch.object(images.subprocess, "check_output", return_value=image+" linux/arm64"),
+              patch.object(images.subprocess, "run") as run):
+            base.prepare("local:engine", None, profile, None, local_only=True)
+            run.assert_not_called()
+            base.prepare("local:engine", None, profile, None)
+            cmd = run.call_args.args[0]
+            for arg in (image, "--read-only", "vllm", "vllm_ascend", "torch_npu", "none"):
+                self.assertIn(arg, cmd)
+            self.assertIn("CPython 3.12", "".join(cmd))
+            for arg in ("--device", "--privileged", "-v", "UCM_PREPARED_TOOLS", "local:engine"):
+                self.assertNotIn(arg, "".join(cmd))
+            run.side_effect = subprocess.CalledProcessError(1, cmd)
+            with self.assertRaisesRegex(ValueError, "Python 3.12"):
+                base.prepare("local:engine", None, profile, None)
+
+    def test_a5_uses_the_same_case_without_a2_hccl_or_mismatched_cards(self):
+        import ascend_devices
+        self.cfg["environment"] = "a5"
+        code, plan = self.plan()
+        self.assertEqual(code, 0)
+        self.assertEqual(plan["environment"], "a5")
+        self.assertEqual(plan["enabledCases"], ["TC-02"])
+        slot = plan["cases"]["TC-02"]
+        self.assertEqual(slot["model"], "/home/models/MiniMax-M2.7-w8a8-QuaRot")
+        self.assertEqual(slot["devices"], "0,1,2,3,4,5,6,7")
+        self.assertEqual(slot["variant"], "w8a8")
+        self.assertEqual(slot["cardFamily"], "950")
+        self.assertEqual(slot["launchEnv"], {})
+        self.assertIsNone(slot["cardModel"])
+        self.assertEqual(slot["engineMemoryArgs"], ["--gpu-memory-utilization","0.85"])
+        row = nightly.expand_case(plans.site_config(self.cfg), "TC-02", diagnose=True)
+        def info(model):
+            return "\n".join(f"| {i} {model} | OK |\n| 0 0000:C1 | 0 0 / 0 3414 / 131072 |\n"
+                             f"No running processes found in NPU {i}" for i in range(8))
+        for model in ("950DT", "950PR", "Ascend950DT"):
+            self.assertEqual(ascend_devices.device_snapshot(info(model), row)["cardModels"]["7"], model)
+        for data in (info("910B3"), info("950PR").replace("0 950PR", "0 950DT", 1)):
+            with self.assertRaisesRegex(ValueError, "950"):
+                ascend_devices.device_snapshot(data, row)
+        self.cfg["resources"] = {"card_family": "910"}
+        with self.assertRaisesRegex(ValueError, "card_family"):
+            self.plan()
+        self.cfg.pop("resources")
+        self.cfg.pop("environment")
+        a2 = self.plan()[1]["cases"]["TC-02"]
+        self.assertEqual(a2["cardModel"], "910B3")
+        self.assertEqual(a2["steps"], slot["steps"])
+        self.assertEqual(a2["checks"], slot["checks"])
+        self.assertEqual(a2["launchEnv"]["HCCL_OP_EXPANSION_MODE"], "AIV")
+
     def test_multi_case_update_only_changes_the_requested_binding(self):
         import tc02_site
 

@@ -292,7 +292,8 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
                                        for n in matrix.enabled_cases(cfg) if n in cfg["cases"]):
                 result["replayWheel"] = options.version
         enabled = matrix.enabled_cases(cfg)
-        result.update(plans.identities(cfg, raw), **promotion.policy_snapshot(enabled))
+        result.update(plans.identities(cfg, raw), environment=cfg.get('environment', 'legacy'),
+                      **promotion.policy_snapshot(enabled))
         if result.get("releasePolicyError"):
             print("RC 放行规则不可用，继续用例验证。" + result["releasePolicyError"], file=sys.stderr)
         result["enabledCases"] = list(enabled)
@@ -480,7 +481,7 @@ def preview(config, *, shared=False, options=None):
     options = options or run_options.Selection(shared=shared)
     cfg = options.configure(config, raw)
     selected = matrix.enabled_cases(cfg)
-    overview = dict(trial=options.trial, selection=options.describe(), mode=plans.execution_mode(cfg),
+    overview = dict(environment=cfg.get("environment", "legacy"), trial=options.trial, selection=options.describe(), mode=plans.execution_mode(cfg),
                     scheduledCases=cfg.get("scheduled_cases", list(selected)), enabledCases=list(selected), cases={},
                     **plans.identities(cfg, raw), **promotion.policy_snapshot(selected))
     errors = {}
@@ -506,7 +507,7 @@ def preview(config, *, shared=False, options=None):
                 modelSource=row.get("model_source", "legacy"),
                 limits=runtime_limits.describe({**cfg["defaults"], **row}),
                 engineMemoryArgs=npu_policy.arguments(profile),
-                cardModel=cfg["defaults"].get("card_model"),
+                cardModel=cfg["defaults"].get("card_model"), cardFamily=cfg["defaults"].get("card_family"),
                 variant=row.get("variant", "default"), scenario=profile["scenario"],
                 dataset=profile["dataset"], backend=profile["backend"],
                 connector=profile["connector"], engine=profile["engine"], layerwise=profile["layerwise"],

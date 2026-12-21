@@ -25,6 +25,8 @@ TEMPLATE = Path(__file__).resolve().parents[2] / "deploy/daily/daily.env.example
 
 def site_template():
     site = plans.read(plans.ROOT / "config/a2-site.json")
+    if "UCM_INSTALL_ENVIRONMENT" in os.environ:
+        site["environment"] = os.environ["UCM_INSTALL_ENVIRONMENT"]
     if "UCM_INSTALL_MODE" in os.environ:
         site["mode"] = os.environ["UCM_INSTALL_MODE"]
     if ENV_FILE.parent != Path("/etc/ucm-daily"):
@@ -73,6 +75,11 @@ class BaseImage:
         if not re.fullmatch(r"sha256:[0-9a-f]{64} linux/arm64", raw.strip()):
             raise ValueError("需要本地 Linux ARM64 镜像")
         self.image_id = raw.split()[0]
+        if not local_only:
+            try:
+                images.dependencies(self.image_id, case, None, prepared=False)
+            except subprocess.SubprocessError as exc:
+                raise ValueError("基础镜像需提供 Linux ARM64、Python 3.12 和对应引擎依赖，详见探测日志") from exc
 
 
 def output_defaults():
@@ -144,7 +151,7 @@ def inputs(path):
         issues.extend(exc.issues)
     if issues:
         raise Problems(issues)
-    print(f"{name} 主机输入检查通过，编排 {cfg['mode']}，模型 {model}，权重 {info['weightBytes'] / 2**30:.2f} GiB，"
+    print(f"{name} 主机输入检查通过，环境 {cfg['environment']}，编排 {cfg['mode']}，模型 {model}，权重 {info['weightBytes'] / 2**30:.2f} GiB，"
           f"物理卡 {row['devices']}，端口 {row['port']}，报告目录 {defaults['UCM_DAILY_ARCHIVE']}", file=sys.stderr)
     # The installer reads these two lines as data, never as a shell program.
     print(model)

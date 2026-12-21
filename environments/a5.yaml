@@ -1,0 +1,12 @@
+# Optional 950-family trial. No automatic image selection or change to the daily suite.
+model_root: /home/models
+models: {}
+mooncake: /etc/ucm-daily/mooncake.json
+resources:
+  exclusive: true
+  card_family: "950"
+  devices: "0,1,2,3,4,5,6,7"
+  shm_size: 32g
+  min_free_hbm_mb: 50000
+  min_disk_gib: 30
+  gpu_memory_utilization: 0.85

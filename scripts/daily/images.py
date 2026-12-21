@@ -15,7 +15,7 @@ import toolchain
 FIXED_TOOLS = Path(__file__).with_name("fixed-tools.sh")
 
 
-def dependencies(image, case, interface):
+def dependencies(image, case, interface, *, prepared=True):
     modules = ["torch", "torch_npu", "yaml", "venv", "pip"]
     modules.extend(ENGINES[case["engine"]].modules)
     modules.extend(connector_adapters.for_case(case).modules)
@@ -37,9 +37,14 @@ missing += [name for name in ("bash", "git", "timeout", "curl", "sha256sum", "fl
 if missing:
     sys.exit("Missing dependencies: " + ", ".join(missing))
 """
-    check = f'daily_tool_pins="{toolchain.versions()}"\n' + FIXED_TOOLS.read_text(encoding="utf-8") + '\nexec python "$@"'
-    subprocess.run(["docker", "run", "--rm", "--network", "none", "--entrypoint", "/bin/bash",
-                    image, "-euc", check, "probe", "-c", probe, interface or "", *modules],
+    # The base probe has no tool layer, device, mount or external network.
+    check = 'exec python "$@"'
+    if prepared:
+        check = (f'daily_tool_pins="{toolchain.versions()}"\n'
+                 + FIXED_TOOLS.read_text(encoding="utf-8") + "\n" + check)
+    subprocess.run(["docker", "run", "--rm", "--network", "none", "--read-only",
+                    "--entrypoint", "/bin/bash", image, "-euc", check, "probe", "-B", "-c",
+                    probe, interface or "", *modules],
                    timeout=60, check=True, stdout=sys.stderr)
 
 

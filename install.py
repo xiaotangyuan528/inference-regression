@@ -218,11 +218,12 @@ def prepare(command, **inputs):
     if "UCM_INSTALL_SITE" in inputs:
         log("按首次部署的站点清单核对所有已启用用例。")
     elif not (SITE / "nightly.json").exists():
-        log("默认检查 /data/models/MiniMax-M2.7-w8a8-QuaRot，固定 8 卡 TP8。其他目录可通过 --model 指定。")
+        selection = inputs.get("UCM_INSTALL_ENVIRONMENT") or "默认站点"
+        log(f"按 {selection} 的用例清单核对权重和资源，可通过 --model 指定权重目录。")
     env = os.environ.copy()
     for key in ("BASH_ENV", "ENV", "PYTHONPATH", "PYTHONHOME", "GITHUB_TOKEN", "GH_TOKEN",
                 "UCM_BUILD_TOKEN_FILE", "UCM_DSH_API_KEY", "UCM_XIAOLUBAN_TOKEN", "UCM_INSTALL_WORK_ROOT",
-                "UCM_DSH_MODEL", "UCM_DSH_UPSTREAM", "UCM_INSTALL_MODE", "UCM_INSTALL_NOTIFY", "UCM_INSTALL_SITE",
+                "UCM_DSH_MODEL", "UCM_DSH_UPSTREAM", "UCM_INSTALL_MODE", "UCM_INSTALL_NOTIFY", "UCM_INSTALL_SITE", "UCM_INSTALL_ENVIRONMENT",
                 "UCM_INSTALL_IMPORT_PROXY", "UCM_INSTALL_PUBLIC_PINS", "UCM_DAILY_DRILL"):
         env.pop(key, None)
     env.update(UCM_AUTO_BUILD="0", UCM_RC_PUBLISH="0", UCM_INSTALL_ROOT=str(ROOT), UCM_SITE_DIR=str(SITE), **inputs)
@@ -267,16 +268,17 @@ def layout_paths(root, site):
 
 def main(argv=None):
     global ROOT, SITE
-    parser = argparse.ArgumentParser(description="首次部署 TC-02 固定 Docker 环境并预检站点配置")
+    parser = argparse.ArgumentParser(description="首次部署固定 Docker 环境并预检站点配置")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--download-only", action="store_true", help="仅取包和校验，生成可转移目录")
     mode.add_argument("--verify-only", action="store_true", help="仅校验本地部署包，不联网")
     mode.add_argument("--check", action="store_true", help="仅检查首次安装输入或已有站点，不安装或启用服务")
+    parser.add_argument("--environment", help="首次安装选择 environments 下的配置名，默认 a2")
     parser.add_argument("--mode", choices=("script", "dsh"), help="首次安装的编排模式，A2 默认 script")
     parser.add_argument("--notify", choices=("off", "failure", "always"), help="首次安装的通知策略，默认取部署模板")
     parser.add_argument("--work-root", help="首次部署的工作目录，默认 /data/zsx，报告写入其下的 reports/ucm-daily")
     parser.add_argument("--site", type=Path, help="首次部署使用 v2 nightly.json，按套件检查全部模型和固定镜像")
-    parser.add_argument("--model", help="首次部署时指定 MiniMax-M2.7 W8A8-QuaRot 完整目录，默认在 /data/models 下查找")
+    parser.add_argument("--model", help="首次部署时指定权重完整目录，默认按选定环境和用例解析")
     parser.add_argument("--image", help="首次部署时指定本机 vLLM-Ascend 基础镜像名称或 ID")
     parser.add_argument("--archive", type=Path, help="指定本地 tc02-a2.tar，默认查找当前目录和脚本目录")
     parser.add_argument("--ca-bundle", type=Path, help="下载用的可信 CA，默认读取 UCM_CA_BUNDLE")
@@ -304,7 +306,8 @@ def run(args):
     if args.verify_only and source is None:
         raise ValueError("未找到本地包，请将 tc02-a2.tar 与脚本放在一起或指定 --archive")
     deploying = not (args.download_only or args.verify_only)
-    custom = any(value is not None for value in (args.mode, args.model, args.image, args.work_root, args.notify, args.site))
+    custom = any(value is not None for value in (args.mode, args.model, args.image, args.work_root, args.notify, args.site,
+                                                      args.environment))
     network_setup = args.import_https_proxy or args.site_insecure_downloads
     if network_setup and (not deploying or args.check or (SITE / "nightly.json").exists()):
         raise ValueError("站点网络选项仅供首次部署。已有站点用 deploy/daily/tc02.sh settings")
@@ -314,9 +317,11 @@ def run(args):
         raise ValueError("部署包缺少有效的可信候选清单摘要，请使用可信 CA")
     if args.import_https_proxy and not (os.getenv("https_proxy") or os.getenv("HTTPS_PROXY")):
         raise ValueError("请在能够访问 GitHub 的终端设置 https_proxy，或去掉 --import-https-proxy")
-    if args.site and (args.mode or args.image or args.model or os.getenv("UCM_DAILY_IMAGE")
+    if args.environment is not None and not re.fullmatch("[A-Za-z0-9][A-Za-z0-9_-]*", args.environment):
+        raise ValueError("--environment 需填写配置名，例如 a2 或 a5")
+    if args.site and (args.environment or args.mode or args.image or args.model or os.getenv("UCM_DAILY_IMAGE")
                       or os.getenv("ENGINE_IMAGE") or os.getenv("UCM_MODEL")):
-        raise ValueError("--site 请在 JSON 中统一设置 mode、images 和 models，不可同时指定单镜像参数")
+        raise ValueError("--site 请在 JSON 中统一设置 environment、mode、images 和 models，不可同时指定单镜像参数")
     if not deploying and custom:
         raise ValueError("--site、--mode、--notify、--model、--image 和 --work-root 仅用于安装或 --check")
     if args.notify and args.check:
@@ -326,7 +331,7 @@ def run(args):
         if args.notify and (SITE / "nightly.json").exists():
             raise ValueError(f"已有站点请修改 {SITE}/daily.env 的 UCM_NOTIFY_WHEN，再执行 python3 install.py --check")
         if custom and (SITE / "nightly.json").exists():
-            raise ValueError(f'已有站点请修改 {SITE}/nightly.json 的 mode、models["MiniMax-M2.7"] 或 images.minimax，'
+            raise ValueError(f'已有站点请修改 {SITE}/nightly.json 的 environment、mode 或对应的模型与镜像，例如 models["MiniMax-M2.7"]、images.minimax。'
                              f'工作目录请修改 {SITE}/daily.env 的 UCM_DOCKER_WORK_ROOT 和 UCM_DAILY_ARCHIVE。'
                              '再运行 python3 install.py --check')
         if args.work_root is not None and ("'" in args.work_root or not Path(args.work_root).is_absolute()):
@@ -361,6 +366,7 @@ def run(args):
                 command.append("check")
             options = {k: v for k, v in (("UCM_MODEL", args.model), ("ENGINE_IMAGE", args.image),
                                          ("UCM_INSTALL_WORK_ROOT", args.work_root), ("UCM_INSTALL_MODE", args.mode),
+                                         ("UCM_INSTALL_ENVIRONMENT", args.environment),
                                          ("UCM_INSTALL_NOTIFY", args.notify))
                        if v is not None}
             if args.import_https_proxy:

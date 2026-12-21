@@ -62,8 +62,18 @@ def cards(info, ids, minimum):
 
 
 def card_models(info, ids):
-    models = dict(re.findall(r"^\|\s*(\d+)\s+([A-Za-z0-9_-]+)\s*\|\s*OK\b", info, re.M))
+    models = dict(re.findall(r"^\|\s*(\d+)\s+([A-Za-z0-9_.-]+)\s*\|\s*OK\b", info, re.M))
     return {i: models.get(i, "unknown") for i in ids}
+
+
+def card_family_matches(models, row):
+    family = row.get("card_family")
+    if family is None:
+        return True
+    names = [models.get(i) for i in row["devices"].split(",")]
+    # One homogeneous family per local TP group, with optional vendor prefix in npu-smi.
+    return (all(isinstance(name, str) for name in names) and len(set(names)) == 1
+            and re.fullmatch(r"(?:Ascend)?" + re.escape(family) + r"[A-Za-z0-9_.-]*", names[0], re.I) is not None)
 
 
 def device_snapshot(info, row):
@@ -72,6 +82,8 @@ def device_snapshot(info, row):
         raise ValueError("站点与用例的 NPU 共享策略不一致")
     ids = row["devices"].split(",")
     data = snapshot(info, ids, row["min_free_hbm_mb"], policy)
+    if not card_family_matches(data["cardModels"], row):
+        raise ValueError(f'请核对设备与环境，要求同型号 {row["card_family"]} 系列，实际 {data["cardModels"]}')
     expected = row.get("card_model")
     if expected and any(model != expected for model in data["cardModels"].values()):
         raise ValueError(f"分配卡型号与 {expected} 不一致，请核对 resources.card_model")

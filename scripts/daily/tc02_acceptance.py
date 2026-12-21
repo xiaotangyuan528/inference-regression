@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 import nightly
+from ascend_devices import card_family_matches
 import execution_archive
 import artifact_mirror
 from case_evidence import verify_case
@@ -108,6 +109,7 @@ def resources_released(entry, row):
             and len(devices) == len(set(devices)) == count and before["tpSize"] == parallel
             and before.get("weightBytes", 0) > 0 and before["modelVariant"] == row.get("variant", "default")
             and all(before[key] == profile[key] for key in ("model", "connector", "engine"))
+            and all(card_family_matches(data.get("cardModels", {}), row) for data in (before, after))
             and all(data.get("cardModels", {}).get(device) == (expected or before["cardModels"].get(device))
                     and data["cardModels"].get(device) not in (None, "unknown")
                     and data.get("freeHBMmb", {}).get(device, -1) >= row["min_free_hbm_mb"]

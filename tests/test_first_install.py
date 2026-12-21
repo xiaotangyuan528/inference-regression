@@ -109,6 +109,19 @@ class FirstInstall(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "--site"):
                 bootstrap.main(["--site", str(site), "--image", "not-used"])
 
+    def test_environment_name_is_an_explicit_site_input(self):
+        self.network.side_effect = self.serve
+        with patch.object(bootstrap, "check_host"), patch.object(bootstrap, "prepare", return_value=0) as prepare:
+            for selector in ("../a5", "", "a5.yaml", "a/5"):
+                with self.assertRaisesRegex(ValueError, "--environment"):
+                    bootstrap.main(["--environment", selector])
+            with self.assertRaisesRegex(ValueError, "--site"):
+                bootstrap.main(["--environment", "a5", "--site", str(self.config)])
+            self.network.assert_not_called()
+            self.assertEqual(bootstrap.main(["--environment", "a5", "--image", "local:demo", "--check"]), 0)
+            self.assertEqual(prepare.call_args.kwargs["UCM_INSTALL_ENVIRONMENT"], "a5")
+            self.assertFalse(self.config.exists())
+
     def test_network_settings_require_explicit_first_install_flags_and_pins(self):
         args = ["--site-insecure-downloads", "--import-https-proxy", "--mode", "script"]
         self.network.side_effect = self.serve
