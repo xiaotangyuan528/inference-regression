@@ -1,0 +1,209 @@
+# 每日看护框架解耦审查与实施清单
+
+**2026-12-21 · 仅完成审查 · TC-02 在 A2 跑通后再开始改造**
+
+[审查基线 443767d](https://github.com/xiaotangyuan528/inference-regression/tree/443767de865b8b7ff4105def4c66b05961edb68d) · [总体设计](daily-harness-design.md) · [TC-02 操作说明](tc02-download.md) · [实施清单](#9-问题清单与实施顺序)
+
+## 1. 评审范围与结论
+
+**先把一次运行实际使用的配置确定下来，再拆分模型适配和批次执行。** 当前已经能通过测试目录复用同一场景、切换题库和追加断言。维护成本主要来自一项设置在多个地方被重新解释。例如，同一份权重由用例选型、站点定位、引擎生成命令、宿主机验收。四处必须使用同一份生效配置。
+
+| 以后要做的事 | 当前能做到什么 | 改造后应改哪里 |
+|---|---|---|
+| 同模型换目录 | 站点可覆盖路径，多份权重共用模型名时可能互相覆盖 | 只改站点的权重映射 |
+| 同场景换已支持的权重 | 用例、资源、预检和参数复核各自含量化知识 | 用例引用权重配置，兼容的设备和镜像可以沿用 |
+| 新增同类用例 | 已支持独立目录、题库、附加断言及按清单启停 | 只改 `testcases/`，不动调度、执行器、环境或发布门禁 |
+| 换引擎、Connector 或通知渠道 | 已有适配器，部分判断仍留在通用代码 | 已支持的能力改配置，新能力补对应适配器及契约测试 |
+
+**优先做 4 件事。** 让预览与执行用同一组参数，让同名模型能选不同权重，让每个引擎按自己的参数规则验收，让一组配置错误只影响依赖它的任务。对应[清单 01 至 04](#9-问题清单与实施顺序)。
+
+**本轮保持不变**　固定 Docker 镜像、TP8、现有候选包、脚本与 DSH 编排、通知策略、定时器和 RC 条件。没有启动 A2、发送消息或执行发布。文中的目标接口和待办均未实施。
+
+## 2. 需求和假设
+
+### 什么时候开始
+
+先保留一轮 A2 上 [TC-02](../testcases/kvclient/TC-02/case.yaml) 的真实成功报告，作为重构前后的比较依据。当前只启用这一组。使用 `script` 编排、固定 Docker 镜像、8 张 910B3、MiniMax-M2.7 W8A8-QuaRot 和 vLLM-Ascend，通过 UCM 和 KV Client 向 FAKE 逐层写入，重启引擎后回读。
+
+**部署版本要单独记录。** [A2 部署包 20261221.2](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261221.2) 内的框架提交为 [b889395](https://github.com/xiaotangyuan528/inference-regression/commit/b88939560dd67ac82763171cf78d7171daf58d1a)。与本次审查基线相比，仅 `install.py` 和总体设计文档有差异。现场对照时填写实际部署提交，避免把仓库最新提交当作实跑版本。
+
+| 比较依据 | 需要留在站点报告里的证据 |
+|---|---|
+| 同一轮输入 | 批次号、运行 ID、实际框架提交、Wheel 版本及摘要、镜像 ID、模型与量化描述摘要、设备映射、计划摘要 |
+| 写入与回读 | 两次回答各自通过参考答案规则。写入阶段有 KV Client 和逐层写入证据及新建对象。重启后有外部命中、KV Client 加载、逐层等待完成、本轮对象被读取，且无读写错误 |
+| 运行收尾 | `summary.json` 中本组通过，`execution.json` 可复核，容器已移除、设备释放已确认。保存首次启动与重启的参数及两阶段报告 |
+
+**手动指定版本的成功记录可用于代码回归对照。** 定时触发、异常后恢复、可信下载和通知送达仍按[正式验收流程](nightly.md)独立验证。单次联调不作为 RC 放行依据。若实机发现阻断，单独定位和修复，避免在同一轮同时更换镜像、权重和执行逻辑。
+
+## 3. 架构与模块边界
+
+| 控制路径 | 当前实现 | 建议保留的职责 |
+|---|---|---|
+| 入口和计划 | [手动入口][daily]、[定时服务][unit] → [批次入口][batch] → [配置解析][plan] | 站点选择编排方式，套件选择用例，计划列出每组实际输入。指定版本的联调保留单独标记 |
+| 环境和执行 | [预检][preflight] → [选包][inputs] → [逐组提交][matrix] → [Docker][docker] → [容器入口][inside] | 宿主机检查和锁定资源，每组新建容器，按计划只读挂载输入 |
+| 编排和业务 | [控制器][controller] → [动作校验][state] → [任务分发][dispatch] → [探测与断言][probe] | 脚本按序选择，DSH 逐步提出动作。共用依赖检查、任务与验收规则，DSH 异常保留证据，不自动切换策略 |
+| 结果和交付 | [执行归档][archive] → [RC 复核][gate] → [通知与服务退出][notice] | 分别报告业务结果、归档、放行与送达。保留原始失败位置和每组独立结果 |
+
+目前两种模式都通过 [Node.js 运行入口][inside]加载 Workflow。`script` 使用 `cli.mjs` 按序执行，无需 DSH 密钥或模型网关。`dsh` 另行调用决策进程。后续拆分时要保留同一套执行及验收规则，单独验证两条动作选择路径。
+
+配置职责建议按变化原因划分。**模型**描述名称、架构和解析器，**权重**描述量化格式、目录标识和校验规则，**环境**负责镜像、设备和显存预算，**用例**负责测试步骤和断言。新文件只在出现多处复用或独立变更时增加。
+
+## 4. 正确性与一致性
+
+下表为在基线代码上使用临时副本、模拟参数和本地函数调用得到的结果。复现均未修改当前用例清单。
+
+| 编号 | 复现方法 | 实际观察与影响 |
+|---|---|---|
+| R1 | 通过 [引擎适配器][engine]生成写入和重启的参数，交给 [verify_engine_args][argv]。对照组使用 TC-02，临时组在 TC-05 配置副本中声明 W8A8、TP8 和示例权重元数据 | TC-02 参数复核通过。临时 SGLang 计划可编译，命令使用 `--tp-size`，复核却要求 `--quantization ascend` 和 `--tensor-parallel-size`，首次复核报量化参数不符。仅证明参数约定冲突，原 TC-05 没有声明这一量化组合 |
+| R2 | 在 TC-01、TC-04 副本中为同名 DeepSeek 模型分别指定目录 A、B，再设置站点 `models[模型名]` | [路径合并][binding]先得到 A、B，随后两组都指向同一个站点路径。若两个引擎需要不同权重，现有按名称覆盖无法独立定位 |
+| R3 | 在 [TC-02 资源配置](../environments/profiles/a2/profile.minimax-w8a8-tp8.yaml)保留 `HCCL_BUFFSIZE=512`，给 [matrix.submit][matrix] 传入已有值 `1024`，由模拟执行器读取子进程环境 | 计划值为 512，交给执行器的是 1024。`setdefault` 让已有环境优先。另在套件写 `mode: script`、站点设 `dsh`，套件字段被接受但未参与选择。应让预览明确显示生效值和来源 |
+| R4 | 仅启用 TC-02，分别单改发布日及未使用的 Mooncake 提交号。比较 [configuration_digest][digest]，再用 [matching_scope][scope] 对照旧报告 | 两次摘要均改变。只改发布日后，旧报告的范围匹配返回假。正式复核仍应严格，历史业务证据应能单独回看 |
+| R5 | 临时同时启用 TC-02、TC-03。先写入非法 TC-03 字段，再移走该组 `case.yaml`。另在仅启用 TC-02 时保留非法的 TC-03 草稿 | 字段错误能按组隔离。已启用文件缺失会让[目录发现][discover]整体失败。草稿有错时，即使 `--plan --case TC-02` 也返回 2，[预览][preview]仍显示 TC-02 可解析 |
+| R6 | 向 [制品源加载器][sources] 提供只缺 Mooncake 节点的来源配置副本 | 整份来源表加载失败。当前模块导入时就校验两仓。单仓下载失败已有隔离，来源配置错误发生得更早 |
+| R7 | 在 TC-02 副本中删除一项最低写入断言，保留另一项 | [计划编译][floor]拒绝该组合。保留这条保护。若拆分判据，由适配器自动提供最低项，测试目录只能加严 |
+| R8 | 临时注册 HTTPS 通知端点，只提供 HTTPS 代理，使用模拟连接函数记录目标 | [渠道探测][channels]只读取 HTTP 代理，记录到直连端点。这是以后接入飞书前要验证的路径，未发真实请求 |
+
+## 5. 并发与资源生命周期
+
+继续按清单串行跑组。宿主机保留[批次锁][lock]和[物理卡锁][cards]，每组下载后、容器启动前复查资源。TC-02 仍要求 8 张已分配的独占卡，卡数不足记未完成，不做自动降卡。
+
+后续让环境层负责一组任务从分配到释放的完整记录，包括物理卡和逻辑卡映射、启动前可用显存、容器身份、终止原因及释放结果。保留[按运行 ID 匹配容器][cleanup]及[退出后复查设备][release]。共享联调保留已有进程基线。对归属不明的进程只能报告，不能清理。
+
+## 6. 故障与恢复
+
+| 故障范围 | 期望处理 | 已有保护与剩余工作 |
+|---|---|---|
+| 单组缺权重或用例内容错误 | 记录出错用例和配置位置，其他就绪组继续，整批不能全绿 | 已有逐组预检。补 R5 的缺文件和停用草稿场景 |
+| 一个仓库缺少候选 | 仅阻断使用该包的组，保留另一仓结果 | [双仓查询][resolve]已有隔离。补 R6 的来源配置错误，仍需同一上游提交 |
+| 无法确定整批身份或资源归属 | 对冲突范围停止执行并报告，不猜测版本或横跨任务清理 | 共用上游无法定位、重复 ID、锁冲突、摘要不符均须保留原有保护 |
+| 编排、业务、交付中任一失败 | 各留原始结论，并标明最早异常阶段 | 保留[任务分类][results]、`caseStatus`、`archiveStatus`、`rc`、`notification` 和 `serviceExitCode`。通知失败不得覆盖业务断言，重发不得重新运行推理 |
+
+恢复测试使用临时目录和模拟容器。验证首组启动失败、第二组可继续、下一批可重新取锁。对缺失归档、未知回执和共享卡上其他进程均保留原始证据。失败演练与正式定时验收分别记录。
+
+## 7. 性能与容量
+
+| 限制 | 基线值 | 风险和建议 |
+|---|---|---|
+| [引擎就绪与单组总时限](../config/nightly.yaml) | 2,700 秒和 9,000 秒 | TC-02 首启和重启各加载一次，分别记录耗时和最低可用 HBM，依据新权重实测调整 |
+| [单步配置][inside]及[执行上限][limits] | 3,600 秒 | 临时将 `ready_seconds` 设为 4,200、组时限设为 9,600 秒，计划仍能生成。执行器可能先超时。预检应指出冲突字段 |
+| [Docker 等待][cleanup]及[服务时限][unit] | 单组总时限加 600 秒，服务 20 小时 | 5 组若都沿用默认值，单计 Docker 等待上限为 48,000 秒，即 13 小时 20 分钟。选包、资源预检和收尾另计。此为预算推算，实际执行时间未知 |
+
+保留宿主机统一下载、按批次固定版本的方式。没有重复下载或预检瓶颈的实测数据前，保留启动前复检，也不新增并行调度或跨批次缓存。
+
+## 8. 安全、兼容与可运维性
+
+- **保留可信边界。** 宿主机持有交付凭据，脚本模式不访问 DSH 网关。只允许已注册动作和白名单变量。归档只留必要参数及摘要，禁止记录密钥、代理口令或原始环境。证书例外仍需独立可信清单摘要且禁止 RC。
+- **兼容旧版。** 迁移期间兼容旧站点及现有 `install.py`、`update-tc02.pyz`、`daily.py` 入口。旧报告按原字段复核，缺证据时明确报告。回退时用相同框架、站点配置和镜像组合，保留原始批次。
+- **明确安装器和框架版本。** [部署包生成器][pack]要求干净的框架模板。实测 `b889395` 的模板检查通过，`443767d` 的入口已写入发布摘要，直接作为下一版模板会被拒。默认打包分支仍是 `codex/kvclient-case-suites`。这是现有出包前置条件，已发布的安装包仍可使用。
+- **保留放行策略。** [现行策略](../config/release.yaml)要求 UCM 三组、同一份 Wheel、DSH 和独立复核。脚本模式、单次联调、共享设备、未验证下载均不能放行。Mooncake 独立插件失败影响每日结果，UCM 按自身必测组复核。不得靠删除用例或更换通知渠道放宽门禁。
+
+## 9. 问题清单与实施顺序
+
+以下均为待办。优先级代表 TC-02 跑通后的实施顺序，影响程度按触发条件成立时的后果评估。沿用现有模块完成重构，每次只改变一处职责。表中的“已复现”指第 4 节所列离线行为。
+
+### P0 先固定输入，消除计划与实际执行的差异
+
+| 待办与影响 | 触发条件和证据 | 建议修改范围 | 通过条件 |
+|---|---|---|---|
+| 01 生效配置 · 高 | R3 已复现。站点变量与用例调优值同时存在，预览未解释覆盖关系 | [配置解析][plan]、[资源策略][policy]、[逐组提交][matrix]。一次解析白名单参数、覆盖来源和有效值，提交时不再二次选择。套件不决定编排模式 | 512 与 1024 冲突时明确取值或拒绝。预览、子进程与归档一致。密钥不进入报告，两种编排共用同一任务定义 |
+| 02 权重与模型 · 高 | R2 已复现。[用例参数][checkpt]、[权重校验][quant]、[升级预检][upgrade]都识别量化类型 | 把模型名称、权重标识和站点目录分开。提供按权重标识的显式映射，保留无歧义的旧模型名映射。新装、升级和运行共用校验逻辑，保留宿主机和容器两处检查 | 同名模型的两份权重可分别定位。旧站点照常运行。错误 FP8、草稿模型或缺分片均在启动前拦截，升级失败不覆盖原配置 |
+| 03 引擎参数与复核 · 高 | R1 已复现。[启动参数][engine]按引擎生成，[复核器][argv]则按量化名选择 vLLM 参数 | 由引擎声明支持的量化、TP 和专家并行组合。独立复核器按引擎解析实际参数，与冻结计划比较。保留两段启动证据 | 支持组合两次启动都可核对。未知组合在预检说明原因。刻意改错重启的 TP、量化或内存比例必须拦截 |
+| 04 清单与失败隔离 · 高 | R5、R6 已复现。未选组和未用仓库仍可能影响所选范围 | [目录发现][discover]与[预览][preview]区分目录诊断、启用范围和单次选择。按使用的制品检查来源，保留显式全量检查 | TC-03 出错仍能独立执行 TC-02。启用项缺失必须记该组未完成，禁止静默跳过。全量检查呈现所有问题，缺必测组不得发布 |
+
+### P1 结合其余四组的接入逐项处理
+
+| 待办与影响 | 触发条件和证据 | 建议修改范围 | 通过条件 |
+|---|---|---|---|
+| 05 批次控制 · 中 | [批次入口][batch]同时处理计划、预检、选包、执行、归档和放行，内层回调还处理日志与资源复查 | 原入口保留批次状态推进，分出单组执行和结果汇总，复用已有选包、归档和放行模块 | 一组异常后下一组仍能执行。每一行保留最早失败阶段，回放旧报告得到相同结论 |
+| 06 引擎运行与示例 · 高 | [engine.sh][wrap]直接调用 [managed-task.sh][managed]，DSH 调用 [run-dsh.mjs][dsh]，安装器读取 [站点示例][template]。移除示例会破坏运行或安装 | 将正式启停、网关适配和默认模板移入运行目录，示例改为薄入口。先核对打包依赖和历史命令 | 在不带 `examples/` 的临时部署副本验证新装、脚本、DSH 模拟决策及异常清理。原示例入口仍可使用 |
+| 07 场景与证据 · 中 | R7 已复现。[场景][scenario]要求 `start` 和 `write`，新动作需登记依赖。[Connector][connector]、[探测][probe]和[缓存证据][cache]共同解释指标 | 适配器声明最低证据和采集方式，通用执行器只运行已登记动作并归档。题库、阈值和附加断言留在用例。保留 FAKE 限制 | 同场景新增一组只修改测试目录。答案错、命中缺失、只命中本地缓存分别有明确结论。TC-05 的集中写入与逐层加载使用各自证据 |
+| 08 制品与 Connector · 中 | [分发器][dispatch]按 Mooncake 改写 Wheel 交接字段，[下载][download]、[矩阵][matrix]和[镜像检测][images]重复识别插件 | 分开声明 Connector 所需制品、制品的清单与交接规则、外部服务依赖。保持两条流水线独立。按组传入所需配置 | Wheel 组不要求 Mooncake Master。缺插件只影响依赖组。两类制品同时使用时核对同一 KV Client 源码及插件配套版本 |
+| 09 设备与超时 · 高 | 第 5、7 节。延长就绪窗口仍可能被固定单步时限截断。资源检查分散在[预检][preflight]、Docker 和验收 | 统一派生就绪、单步、整组、清理和批次预算。由环境层负责设备分配与释放，控制层消费状态 | 矛盾配置在启动前指出字段。模拟超时仅停止本组容器，释放卡锁，下一轮可运行。保留 TC-02 八卡约束 |
+
+### P2 在跨站点部署、接入飞书或调整发布规则时完成
+
+| 待办与影响 | 触发条件和证据 | 建议修改范围 | 通过条件 |
+|---|---|---|---|
+| 10 归档与发布策略 · 中 | R4 已复现。历史验收会读取今天的站点和规则，[归档][archive]与[验收][scope]用途不同 | 分别保存实际执行输入、部署条件和发布策略的版本与摘要。历史回看使用本轮快照，重新放行必须独立校验现行要求 | 仅修改发布日期不改变历史业务结论。篡改候选或断言仍然失败。历史结果不能自动授权新版发布 |
+| 11 渠道和调度证据 · 中 | R8 已复现。[渠道配置][channels]、[送达结果][notice]、[定时证据][timer]及[验收][scope]有各自职责，当前仅提供小鲁班和本地记录 | 按端点协议选择代理，分开保存发送回执、人工收件和调度证明。飞书待正式流程跑通后再接入 | 关闭通知时不访问通知服务。模拟 HTTPS 走正确代理。未知回执不改业务结论，本地记录不能冒充送达，手动触发不能冒充定时 |
+| 12 安装与发布包 · 中 | 第 8 节。[打包模板][pack]和下载入口共用文件，[单组升级][upgrade]与多组 `--site` 入口不同 | 将无版本模板与生成的带摘要安装器分离，显式选择框架提交和工具版本。延续单组命令，多组按站点逐组绑定 | 从同一干净提交构建及复检，覆盖新装、重复升级、错误目录和多组配置。升级不改其他组、镜像或定时器 |
+
+## 10. 结论与遗留事项
+
+### 执行记录
+
+- [ ] **开始前**　登记 TC-02 的 A2 成功批次号、运行 ID、实际框架提交及报告索引。当前留空。敏感路径、完整日志和密钥留在站点。
+- [ ] **P0**　先补 R1、R2、R3、R5、R6 的回归用例，再按 01 至 04 分开提交。每项记录修改文件、复用模块、投入工时和验证结果。将首次适配投入和以后每组新增成本分开统计。
+- [ ] **P1**　以临时同类用例验证只改测试目录的目标，再分别验证其余四组。一次只新增一个已独立通过的组合，不以预览成功替代上机结果。
+- [ ] **P2**　按需处理发布、渠道和安装器，复核历史报告、旧站点升级和正式定时恢复。飞书在正式看护流程跑通后接入。
+- [ ] **每次合入前**　对照本轮变更预计影响的字段，复核两种编排的任务顺序、关键参数和业务结论。运行 ID、时间戳、临时路径与计划摘要允许按实际变更。执行路径有变时用同一候选、镜像和权重在 A2 复跑。
+
+暂不建设插件平台、并行调度器或新的编排语言。真实 ASU 与 AISBench 的正式版本验证保留独立范围。现有蓝区每日看护只使用 FAKE。
+
+### 本次验证记录
+
+| 验证 | 观察 |
+|---|---|
+| 仓库默认预览 / A2 示例预览 | 分别选择 `dsh` / `script`，均只启用 TC-02。A2 示例验证配置解析，现场固定镜像和权重仍以站点报告为准 |
+| 五组预览 / 指定版本预览 | `--all` 临时列出五组，`scheduledCases` 仍只有 TC-02。`--case TC-02 --version 0.1.0rc10` 标记 `trial=true` |
+| 离线验证 | 隔离 Linux，Python 3.12.16，Node 24.24.0。291 项 Python 测试、17 项 Node 测试通过，另执行第 4 节的临时对照 |
+| DSH 回归 | 使用真实 DSH 命令行、本地模拟网关及模拟任务。TC-02 运行 `80c5e9fb-c995-4347-872c-7ebce3910ba7` 共 7 次决策。临时扩展组运行 `1bb2fbba-4792-47ed-9ce0-9f15c5ffd7ae` 共 10 次决策。均未调用现场模型服务 |
+
+在具备依赖的 Linux 测试环境中，从仓库根目录复核计划及原有离线回归。R1 至 R8 是本轮临时对照，尚未编入回归套件。
+
+```bash
+python3 scripts/daily/nightly.py --plan
+python3 scripts/daily/nightly.py examples/nightly.json --plan
+python3 scripts/daily/nightly.py examples/nightly.json --plan --all
+python3 scripts/daily/nightly.py examples/nightly.json --plan --case TC-02 --version 0.1.0rc10
+bash scripts/check-daily-offline.sh --dsh
+```
+
+[daily]: https://github.com/xiaotangyuan528/inference-regression/blob/443767de865b8b7ff4105def4c66b05961edb68d/daily.py#L35
+[unit]: https://github.com/xiaotangyuan528/inference-regression/blob/443767de865b8b7ff4105def4c66b05961edb68d/deploy/daily/kvclient-daily.service#L12-L13
+[batch]: https://github.com/xiaotangyuan528/inference-regression/blob/443767de865b8b7ff4105def4c66b05961edb68d/scripts/daily/nightly.py#L283-L516
+[plan]: https://github.com/xiaotangyuan528/inference-regression/blob/443767de865b8b7ff4105def4c66b05961edb68d/tasks/daily/plans.py#L263
+[preflight]: https://github.com/xiaotangyuan528/inference-regression/blob/443767de865b8b7ff4105def4c66b05961edb68d/scripts/daily/preflight.py#L253
+[inputs]: https://github.com/xiaotangyuan528/inference-regression/blob/443767de865b8b7ff4105def4c66b05961edb68d/scripts/daily/candidate_inputs.py#L37
+[matrix]: https://github.com/xiaotangyuan528/inference-regression/blob/443767de865b8b7ff4105def4c66b05961edb68d/scripts/daily/matrix.py#L48
+[docker]: https://github.com/xiaotangyuan528/inference-regression/blob/443767de865b8b7ff4105def4c66b05961edb68d/scripts/run-a2-docker-daily.sh#L67
+[inside]: https://github.com/xiaotangyuan528/inference-regression/blob/443767de865b8b7ff4105def4c66b05961edb68d/scripts/run-daily.sh#L51-L84
+[controller]: https://github.com/xiaotangyuan528/inference-regression/blob/443767de865b8b7ff4105def4c66b05961edb68d/lib/controller.mjs#L3
+[state]: https://github.com/xiaotangyuan528/inference-regression/blob/443767de865b8b7ff4105def4c66b05961edb68d/lib/state.mjs#L32
+[dispatch]: https://github.com/xiaotangyuan528/inference-regression/blob/443767de865b8b7ff4105def4c66b05961edb68d/tasks/daily/dispatch.py#L46
+[probe]: https://github.com/xiaotangyuan528/inference-regression/blob/443767de865b8b7ff4105def4c66b05961edb68d/tasks/daily/case_probe.py#L125
+[archive]: https://github.com/xiaotangyuan528/inference-regression/blob/443767de865b8b7ff4105def4c66b05961edb68d/scripts/daily/execution_archive.py#L6
+[gate]: https://github.com/xiaotangyuan528/inference-regression/blob/443767de865b8b7ff4105def4c66b05961edb68d/scripts/daily/promotion.py#L85
+[notice]: https://github.com/xiaotangyuan528/inference-regression/blob/443767de865b8b7ff4105def4c66b05961edb68d/scripts/daily/nightly.py#L519
+[engine]: https://github.com/xiaotangyuan528/inference-regression/blob/443767de865b8b7ff4105def4c66b05961edb68d/tasks/daily/engine_adapters.py#L16-L55
+[argv]: https://github.com/xiaotangyuan528/inference-regression/blob/443767de865b8b7ff4105def4c66b05961edb68d/scripts/daily/case_evidence.py#L22-L43
+[binding]: https://github.com/xiaotangyuan528/inference-regression/blob/443767de865b8b7ff4105def4c66b05961edb68d/tasks/daily/plans.py#L307-L320
+[digest]: https://github.com/xiaotangyuan528/inference-regression/blob/443767de865b8b7ff4105def4c66b05961edb68d/tasks/daily/plans.py#L359
+[scope]: https://github.com/xiaotangyuan528/inference-regression/blob/443767de865b8b7ff4105def4c66b05961edb68d/scripts/daily/tc02_acceptance.py#L52
+[discover]: https://github.com/xiaotangyuan528/inference-regression/blob/443767de865b8b7ff4105def4c66b05961edb68d/tasks/daily/plans.py#L230-L252
+[preview]: https://github.com/xiaotangyuan528/inference-regression/blob/443767de865b8b7ff4105def4c66b05961edb68d/scripts/daily/nightly.py#L580-L620
+[sources]: https://github.com/xiaotangyuan528/inference-regression/blob/443767de865b8b7ff4105def4c66b05961edb68d/tasks/daily/artifact_sources.py#L24
+[floor]: https://github.com/xiaotangyuan528/inference-regression/blob/443767de865b8b7ff4105def4c66b05961edb68d/tasks/daily/plans.py#L197-L204
+[channels]: https://github.com/xiaotangyuan528/inference-regression/blob/443767de865b8b7ff4105def4c66b05961edb68d/scripts/daily/notification_channels.py#L53
+[lock]: https://github.com/xiaotangyuan528/inference-regression/blob/443767de865b8b7ff4105def4c66b05961edb68d/scripts/daily/nightly.py#L652-L662
+[cards]: https://github.com/xiaotangyuan528/inference-regression/blob/443767de865b8b7ff4105def4c66b05961edb68d/scripts/run-a2-docker-daily.sh#L39-L44
+[cleanup]: https://github.com/xiaotangyuan528/inference-regression/blob/443767de865b8b7ff4105def4c66b05961edb68d/scripts/run-a2-docker-daily.sh#L127-L142
+[release]: https://github.com/xiaotangyuan528/inference-regression/blob/443767de865b8b7ff4105def4c66b05961edb68d/scripts/daily/preflight.py#L176
+[resolve]: https://github.com/xiaotangyuan528/inference-regression/blob/443767de865b8b7ff4105def4c66b05961edb68d/scripts/daily/delivery.py#L136
+[results]: https://github.com/xiaotangyuan528/inference-regression/blob/443767de865b8b7ff4105def4c66b05961edb68d/lib/results.mjs#L17
+[pack]: https://github.com/xiaotangyuan528/inference-regression/blob/443767de865b8b7ff4105def4c66b05961edb68d/scripts/daily/package_tc02.py#L74-L103
+[upgrade]: https://github.com/xiaotangyuan528/inference-regression/blob/443767de865b8b7ff4105def4c66b05961edb68d/scripts/daily/tc02_site.py#L278
+[policy]: https://github.com/xiaotangyuan528/inference-regression/blob/443767de865b8b7ff4105def4c66b05961edb68d/tasks/daily/npu_policy.py#L16
+[checkpt]: https://github.com/xiaotangyuan528/inference-regression/blob/443767de865b8b7ff4105def4c66b05961edb68d/tasks/daily/case_config.py#L14
+[quant]: https://github.com/xiaotangyuan528/inference-regression/blob/443767de865b8b7ff4105def4c66b05961edb68d/tasks/daily/ascend_checkpoint.py#L7
+[wrap]: https://github.com/xiaotangyuan528/inference-regression/blob/443767de865b8b7ff4105def4c66b05961edb68d/tasks/daily/engine.sh#L6
+[managed]: https://github.com/xiaotangyuan528/inference-regression/blob/443767de865b8b7ff4105def4c66b05961edb68d/examples/existing-vllm/managed-task.sh#L91
+[dsh]: https://github.com/xiaotangyuan528/inference-regression/blob/443767de865b8b7ff4105def4c66b05961edb68d/examples/existing-vllm/run-dsh.mjs#L133
+[template]: https://github.com/xiaotangyuan528/inference-regression/blob/443767de865b8b7ff4105def4c66b05961edb68d/scripts/daily/tc02_site.py#L25
+[scenario]: https://github.com/xiaotangyuan528/inference-regression/blob/443767de865b8b7ff4105def4c66b05961edb68d/tasks/daily/scenarios.py#L5
+[connector]: https://github.com/xiaotangyuan528/inference-regression/blob/443767de865b8b7ff4105def4c66b05961edb68d/tasks/daily/connector_adapters.py#L48
+[cache]: https://github.com/xiaotangyuan528/inference-regression/blob/443767de865b8b7ff4105def4c66b05961edb68d/tasks/daily/cache_evidence.py#L70
+[download]: https://github.com/xiaotangyuan528/inference-regression/blob/443767de865b8b7ff4105def4c66b05961edb68d/tasks/daily/download.py#L113
+[images]: https://github.com/xiaotangyuan528/inference-regression/blob/443767de865b8b7ff4105def4c66b05961edb68d/scripts/daily/images.py#L17
+[timer]: https://github.com/xiaotangyuan528/inference-regression/blob/443767de865b8b7ff4105def4c66b05961edb68d/scripts/daily/scheduler_evidence.py#L25
+[limits]: https://github.com/xiaotangyuan528/inference-regression/blob/443767de865b8b7ff4105def4c66b05961edb68d/adapters.mjs#L73
