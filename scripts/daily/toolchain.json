@@ -1,0 +1,15 @@
+{
+  "node": {
+    "version": "v24.22.3",
+    "sha256": "261af2af250dfd7e9f25cf151d1b2713a0adf8f10a9ad116c4947f68627affe8"
+  },
+  "dsh": {
+    "version": "0.2.2-rc.1",
+    "sha256": "863073db5c5966d061f45a73a16a607718e6d488a40ef7a267cf93a102425705"
+  },
+  "wrapt": {
+    "version": "1.17.2",
+    "sha256": "5bb1d0dbf99411f3d871deb6faa9aabb9d4e744d67dcaaa05399af89d847a91d",
+    "download_path": "73/54/3bfe5a1febbbccb7a2f77de47b989c0b85ed3a6a41614b104204a788c20e"
+  }
+}

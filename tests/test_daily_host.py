@@ -73,7 +73,8 @@ esac
         cmd = ["bash", str(ROOT / "scripts/build-daily-image.sh")]
         subprocess.run(cmd, env=env, check=True, capture_output=True, timeout=15)
         self.assertEqual(set((self.root / "context").read_text().splitlines()),
-                         {"docker/daily/Dockerfile", "scripts/restore-daily-tools.sh"})
+                         {"docker/daily/Dockerfile", "scripts/restore-daily-tools.sh",
+                          "scripts/daily/toolchain.json", "scripts/daily/toolchain.py"})
         args = (self.root / "loopback").read_text()
         self.assertIn("--network\nnone", args)
         self.assertIn("tests/dsh_loopback.py", args)

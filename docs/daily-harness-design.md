@@ -330,3 +330,5 @@ python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 **动作、证据与制品**　[动作目录](../tasks/daily/scenarios.py)负责顺序、日志和报告槽位。[Connector](../tasks/daily/connector_adapters.py)按引擎、读写方式声明最低证据，探测与结果复核共用这份约定。[制品定义](../tasks/daily/artifact_specs.py)负责文件名、摘要、安装任务和配套版本。309 项 Python 与 17 项 Node 测试通过，覆盖两种包、五组配置和旧 `ucm` 标识。
 
 **归档复查与发布**　`daily.py report --batch batch.批次号 --verify` 只校对当轮执行快照、用例定义及可选的 `verify.py` 内容摘要。复查不会重跑脚本，也不授予发布权限。v2 站点按启用范围计算执行配置摘要。发布日期变更不会重写历史结论，现行规则与快照不符时拒绝放行。发布配置缺失时保留可执行用例结果，阻断发布并报告配置异常。通知渠道按端点协议选择代理，验收仍分别列出调度、服务回执与人工收件。
+
+**部署与工具版本**　[工具版本清单](../scripts/daily/toolchain.json)统一提供 Node、DSH 和 wrapt 的版本及离线 SHA-256。[打包工具](../scripts/daily/package_tc02.py)从指定的干净提交构建，在独立输出目录生成安装器。仓库内 `install.py` 不写发布包摘要，首次安装从 Release 下载。升级包只接受[兼容版本](../config/upgrade-bases.json)或相同提交。`--model` 保留单组升级，`--case-model` 按启用的用例编号校验路径，有共享路径冲突时拒绝更新。

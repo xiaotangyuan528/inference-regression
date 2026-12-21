@@ -38,7 +38,7 @@ class Upgrade(unittest.TestCase):
         data = b"fake bundle"
         with ZipFile(self.kit, "w") as archive:
             archive.writestr("framework.bundle", data)
-            archive.writestr("pins.json", json.dumps(dict(target="b"*40, wheel="a"*64,
+            archive.writestr("pins.json", json.dumps(dict(target="b"*40, wheel="a"*64, bases=["c"*40],
                               bundle=digest or sha256(data).hexdigest(), **pins)))
 
     def invoke(self, args, state="inactive"):
@@ -81,6 +81,15 @@ class Upgrade(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "校验失败"):
             self.invoke(["--insecure-downloads"])
 
+    def test_multi_case_upgrade_accepts_only_distinct_absolute_targets(self):
+        changed, commands = self.invoke(["--case-model", "TC-02=/data/mini", "--case-model", "TC-03=/data/glm"])
+        self.assertTrue(changed)
+        self.assertFalse(commands)
+        for args in (["--case-model", "TC-02=relative"], ["--case-model", "TC-02=/a", "--case-model", "TC-02=/b"],
+                     ["--case-model", "TC-02=/a", "--verify-only"]):
+            with self.assertRaises(ValueError):
+                self.invoke(args)
+
     def test_builder_accepts_manifest_pin_before_parsing_arguments(self):
         usage = subprocess.check_output(
             [sys.executable, str(ROOT / "scripts/daily/package_tc02.py"), "--help"], text=True)
@@ -109,17 +118,17 @@ class Upgrade(unittest.TestCase):
         data = bundle.read_bytes()
         with self.assertRaises(ValueError):
             update.upgrade(client, target, data)
-        with patch.object(update, "BASES", {initial}):
+        with self.subTest(approved_base=initial):
             extra = client / "local-change"
             extra.write_text("preserve me")
             with self.assertRaises(ValueError):
-                update.upgrade(client, target, data)
+                update.upgrade(client, target, data, bases=[initial])
             self.assertEqual(extra.read_text(), "preserve me")
             extra.unlink()
             with self.assertRaises(ValueError):
-                update.upgrade(client, "1"*40, data)
+                update.upgrade(client, "1"*40, data, bases=[initial])
             self.assertEqual(update.git(client, "rev-parse", "HEAD"), initial)
             for _ in range(2):
-                update.upgrade(client, target, data)
+                update.upgrade(client, target, data, bases=[initial])
                 self.assertEqual(update.git(client, "rev-parse", "HEAD"), target)
                 self.assertEqual((client / "new.txt").read_text(), "upgrade\n")

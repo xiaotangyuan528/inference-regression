@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+pins=$(python "$(dirname "$(realpath "$0")")/../../scripts/daily/toolchain.py" wrapt wrapt_file wrapt_sha wrapt_base)
+read -r wrapt_version wrapt wrapt_sha wrapt_base <<<"$pins"
 job=${RUN_OUTPUT:?}
 check="$job/runtime"
 (cd "$job" && sha256sum -c wheel.sha256)
@@ -11,17 +13,16 @@ mkdir "$check"
 cd "$check"
 python -m venv --system-site-packages "$check/runtime-env"
 source "$check/runtime-env/bin/activate"
-if [[ ${UCM_DAILY_INSECURE_DOWNLOADS:-0} == 1 ]]; then
-  wrapt='wrapt-1.17.2-cp312-cp312-manylinux_2_17_aarch64.manylinux2014_aarch64.whl'
-  url=https://files.pythonhosted.org/packages/73/54/3bfe5a1febbbccb7a2f77de47b989c0b85ed3a6a41614b104204a788c20e/$wrapt
-  curl -q -kfLsS --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 120 -o "$wrapt" "$url"
-  printf '%s  %s\n' 5bb1d0dbf99411f3d871deb6faa9aabb9d4e744d67dcaaa05399af89d847a91d "$wrapt" | sha256sum -c -
-  python -m pip install --no-index --ignore-installed --no-deps "$wheel" "./$wrapt"
-elif [[ -n ${UCM_PREPARED_TOOLS:-} ]]; then
+if [[ -n ${UCM_PREPARED_TOOLS:-} ]]; then
   python -m pip install --no-index --find-links "$UCM_PREPARED_TOOLS/wheels" \
-    --ignore-installed --no-deps "$wheel" 'wrapt==1.17.2'
+    --ignore-installed --no-deps "$wheel" "wrapt==$wrapt_version"
+elif [[ ${UCM_DAILY_INSECURE_DOWNLOADS:-0} == 1 ]]; then
+  url=$wrapt_base/$wrapt
+  curl -q -kfLsS --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 120 -o "$wrapt" "$url"
+  printf '%s  %s\n' "$wrapt_sha" "$wrapt" | sha256sum -c -
+  python -m pip install --no-index --ignore-installed --no-deps "$wheel" "./$wrapt"
 else
-  python -m pip install --ignore-installed --no-deps "$wheel" 'wrapt==1.17.2'
+  python -m pip install --ignore-installed --no-deps "$wheel" "wrapt==$wrapt_version"
 fi
 # Prefer the installed Wheel while keeping the image's CANN Python paths.
 site=$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')

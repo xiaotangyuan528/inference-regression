@@ -10,6 +10,7 @@ import matrix
 from host_paths import master_endpoint
 from engine_adapters import ENGINES
 import connector_adapters
+import toolchain
 
 FIXED_TOOLS = Path(__file__).with_name("fixed-tools.sh")
 
@@ -36,7 +37,7 @@ missing += [name for name in ("bash", "git", "timeout", "curl", "sha256sum", "fl
 if missing:
     sys.exit("Missing dependencies: " + ", ".join(missing))
 """
-    check = FIXED_TOOLS.read_text(encoding="utf-8") + '\nexec python "$@"'
+    check = f'daily_tool_pins="{toolchain.versions()}"\n' + FIXED_TOOLS.read_text(encoding="utf-8") + '\nexec python "$@"'
     subprocess.run(["docker", "run", "--rm", "--network", "none", "--entrypoint", "/bin/bash",
                     image, "-euc", check, "probe", "-c", probe, interface or "", *modules],
                    timeout=60, check=True, stdout=sys.stderr)
@@ -107,8 +108,9 @@ class Catalog:
             source = None
         metadata = self.once(("image", image, source), image_metadata, image, source)
         labels = metadata["Config"].get("Labels") or {}
-        if (not isinstance(labels, dict) or labels.get("kvclient.daily.node") != "v24.22.3"
-                or labels.get("kvclient.daily.dsh") != "0.2.2-rc.1"):
+        pins = toolchain.read()
+        if (not isinstance(labels, dict) or labels.get("kvclient.daily.node") != pins["node"]
+                or labels.get("kvclient.daily.dsh") != pins["dsh"]):
             raise ValueError("Expected a prepared daily image. Check the pinned Node and DSH labels.")
         spec = connector_adapters.artifact(case)
         if spec.image_label:

@@ -276,8 +276,25 @@ def settings(target, *args):
     print(f"已更新 {target} 的 " + "、".join(values) + "。下一次预检和服务启动时生效。")
 
 
+def requested_models(active, args):
+    """Keep --model for a single group. Explicit names cannot select a disabled case."""
+    if not args:
+        return {}
+    if len(args) == 1 and Path(args[0]).is_absolute():
+        if len(active) != 1:
+            raise ValueError("--model 仅适用于当前启用一组的站点，多组请用 --case-model 编号=/绝对路径")
+        return {active[0]: args[0]}
+    selected = {}
+    for item in args:
+        name, _, directory = item.partition("=")
+        if name not in active or name in selected or not Path(directory).is_absolute():
+            raise ValueError("--case-model 需要唯一、已启用的用例编号和绝对目录")
+        selected[name] = directory
+    return selected
+
+
 def check_upgrade(path, proposed, *args):
-    """Use the incoming suite to validate an existing site's model before switching commits."""
+    """Validate every changed binding against the incoming plan before writing anything."""
     site = plans.read(path)
     if site.get("version") != 2:
         if args:
@@ -285,24 +302,35 @@ def check_upgrade(path, proposed, *args):
         return
     cfg = plans.site_config(site)
     active = nightly.matrix.enabled_cases(cfg)
-    if args and len(active) != 1:
-        raise ValueError("--model 仅适用于当前启用一组的站点，多组请分别设置 models")
+    updates = requested_models(active, args)
     for name in active:
         if name in cfg["errors"]:
             raise ValueError(f"{name} 配置异常，{cfg['errors'][name]}")
+    if updates:
+        for name, target in updates.items():
+            checkpoints.bind(site, cfg["cases"][name]["profile"], target)
+        resolved = plans.site_config(site)
+        # One API model may be shared. Never rebind another group by accident.
+        for name, orig in cfg["cases"].items():
+            now = resolved["cases"].get(name)
+            if now is None:
+                raise ValueError(f"{name} 配置异常，{resolved['errors'].get(name)}")
+            if now["model"] != updates.get(name, orig["model"]):
+                raise ValueError(f"该更新还会影响 {name}。共享同一模型时请分别声明 checkpoint.id 或同时指定相同路径")
+        cfg = resolved
+    for name in active:
         row = cfg["cases"][name]
-        if not checkpoints.FORMATS[row["variant"]].inspect_headers and not args:
+        if not checkpoints.FORMATS[row["variant"]].inspect_headers and name not in updates:
             continue
-        profile = row["profile"]
-        if args:
-            row = dict(row, model=args[0])
-            checkpoints.bind(site, profile, args[0])
-        hint = f'请给升级命令加 --model 权重绝对目录，或修改 {path} 的 {checkpoints.hint(profile)}'
+        flag = "--model " if len(active) == 1 else f"--case-model {name}="
+        hint = f'请给升级命令加 {flag}权重绝对目录，或修改 {path} 的 {checkpoints.hint(row["profile"])}'
         case, size = preflight.check_model(row, name, hint)
         print(f"{name} 核对通过，{row['model']}，{case['model_variant']}，"
               f"TP={case['tensor_parallel_size']}，权重 {size / 2**30:.2f} GiB")
-    if args:
-        Path(proposed).write_text(json.dumps(site, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    if updates:
+        with Path(proposed).open("x", encoding="utf-8") as stream:
+            json.dump(site, stream, ensure_ascii=False, indent=2)
+            stream.write("\n")
 
 
 def init_tc02(target, image, model):

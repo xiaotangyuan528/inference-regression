@@ -15,11 +15,7 @@ from zipfile import ZipFile, BadZipFile
 
 ROOT = Path("/opt/inference-regression")
 SITE = Path("/etc/ucm-daily")
-BASES = {"bed332b77644f45ef4c22ad8f13b4181e0cdba06",  # .5
-         "2c080d326fd1281f77affcc3f320ea13f463f2f5",  # .6
-         "68e8d2bba8a3d98b3b9eceaf863f954c17811069",  # .7
-         "8367a68f33de04725dd403ebd71d1fc750fea6ee",  # .8
-         "394c6457458236bd5652c2976ac1de97b468cd2e"}  # 20261221.1
+# Only releases explicitly approved by the kit builder may be upgraded.
 PARSER = "a39839e08cdc76f859303c6eed20e83b44c83cf5b81e7b6cef71d91abf31a416"
 
 
@@ -33,7 +29,9 @@ def read_kit(path):
     with ZipFile(path) as archive:
         data = archive.read("framework.bundle")
         pins = json.loads(archive.read("pins.json"))
-    if (not re.fullmatch("[0-9a-f]{40}", pins["target"]) or sha256(data).hexdigest() != pins["bundle"]
+    if (not isinstance(pins.get("bases"), list) or not pins["bases"]
+            or any(not isinstance(base, str) or not re.fullmatch("[0-9a-f]{40}", base) for base in pins["bases"])
+            or not re.fullmatch("[0-9a-f]{40}", pins["target"]) or sha256(data).hexdigest() != pins["bundle"]
             or any(pins.get(key) is not None and not re.fullmatch("[0-9a-f]{64}", pins[key])
                    for key in ("wheel", "mooncake"))):
         raise ValueError("更新包校验失败")
@@ -51,17 +49,17 @@ def validate_binding(root, target, bundle, config, model):
     command = [sys.executable, "-B", str(checkout / "scripts/daily/tc02_site.py"),
                "check-upgrade", str(config), str(proposed)]
     if model:
-        command.append(model)
+        command.extend(model if isinstance(model, list) else [model])
     if subprocess.run(command, cwd=checkout, timeout=300).returncode:
         raise ValueError("新权重检查未通过，原代码和站点配置保持不变")
     return proposed.read_bytes() if model else None
 
 
-def upgrade(root, target, data, *, site=None, model=None):
+def upgrade(root, target, data, *, site=None, model=None, bases=()):
     if root.is_symlink() or (root / ".git").is_symlink() or not (root / ".git").is_dir():
         raise ValueError("缺少已有的普通 Git 站点目录，请使用首次安装包")
     current = git(root, "rev-parse", "HEAD")
-    if current not in BASES | {target} or git(root, "status", "--porcelain"):
+    if current not in set(bases) | {target} or git(root, "status", "--porcelain"):
         raise ValueError("当前版本不匹配或存在本地修改，已保留工作区")
     if current == target and site is None:
         return
@@ -109,12 +107,23 @@ def main(argv=None):
     parser.add_argument("--notify", choices=("off",), help="仅显式指定 off 时关闭站点通知")
     parser.add_argument("--import-https-proxy", action="store_true")
     parser.add_argument("--insecure-downloads", action="store_true", help="仅限公开下载，固定清单摘要")
-    parser.add_argument("--model", help="核对并切换已启用用例的宿主机权重目录，保留原镜像与其他站点字段")
+    weights = parser.add_mutually_exclusive_group()
+    weights.add_argument("--case-model", dest="by_case", action="append", metavar="ID=/path",
+                         help="逐组指定宿主机模型目录，可重复指定不同用例编号")
+    weights.add_argument("--model", help="核对并切换已启用用例的宿主机权重目录，保留原镜像与其他站点字段")
     parser.add_argument("--install-root", type=Path, help="首次安装时使用的框架绝对路径")
     args = parser.parse_args(argv)
     if args.model is not None and not Path(args.model).is_absolute():
         raise ValueError("--model 需要宿主机上的绝对目录")
-    if args.verify_only and (args.run or args.notify or args.model or args.import_https_proxy or args.insecure_downloads):
+    if args.by_case:
+        seen = set()
+        for item in args.by_case:
+            name, _, path = item.partition("=")
+            if not name or not Path(path).is_absolute() or name in seen:
+                raise ValueError("--case-model 需要唯一的用例编号和绝对目录，例如 TC-02=/data/models/example")
+            seen.add(name)
+    if args.verify_only and (args.run or args.notify or args.model or args.by_case
+                             or args.import_https_proxy or args.insecure_downloads):
         raise ValueError("--verify-only 仅校验更新包，请单独使用")
     pins, data = read_kit(Path(sys.argv[0]))
     print("更新目标", pins["target"], flush=True)
@@ -159,7 +168,7 @@ def main(argv=None):
         options += ["--insecure-downloads", "--wheel-manifest-sha256", pins["wheel"]]
         if pins.get("mooncake"):
             options += ["--mooncake-manifest-sha256", pins["mooncake"]]
-    upgrade(root, pins["target"], data, site=site, model=args.model)
+    upgrade(root, pins["target"], data, site=site, model=args.by_case or args.model, bases=pins["bases"])
     print("代码和站点已核对，沿用固定镜像及服务单元。", flush=True)
     cli = ["bash", str(root / "deploy/daily/tc02.sh")]
     if options:

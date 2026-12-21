@@ -23,14 +23,14 @@ import time
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
-TAG = "tc02-a2-20261221.2"
+TAG = ""
 # The release builder pins the standalone copy after it has the final Git bundle and tar digest.
-COMMIT = "b88939560dd67ac82763171cf78d7171daf58d1a"
+COMMIT = ""
 ARCHIVE = "tc02-a2.tar"
 URL = f"https://github.com/xiaotangyuan528/inference-regression/releases/download/{TAG}/{ARCHIVE}"
-SIZE = 236656640
-SHA256 = "64df2bcd5a72174d9d936c6f721cca8a763dd0014eacee8ecd503c63ee575eae"
-CANDIDATE_PINS = {"mooncake": "0b873f1be72f6880bf234b37ef7e2128d5a399ea998fc39ab396dd02064554c9", "wheel": "4d088948176ae8b88f21da8f0e91f86a27eb4ba67657ea1f4565240dbf066f2c"}
+SIZE = 0
+SHA256 = ""
+CANDIDATE_PINS = {}
 PARSER_SHA256 = "a39839e08cdc76f859303c6eed20e83b44c83cf5b81e7b6cef71d91abf31a416"
 CHUNK = 4 * 1024 * 1024
 ROOT = Path("/opt/inference-regression")
@@ -121,7 +121,7 @@ def local_archive(specified):
 def obtain(cache, source, ca, *, insecure=False):
     """Take a private copy before checking and executing, including for local transfers."""
     if not SIZE or not SHA256:
-        raise ValueError("请使用该版本下载页的独立安装器 " + URL.rsplit("/", 1)[0] + "/install.py")
+        raise ValueError("首次安装请下载对应 Release 的 install.py 和配套归档，见 https://github.com/xiaotangyuan528/inference-regression/releases")
     archive = cache / ARCHIVE
     if source is None:
         log(f"从 GitHub 下载 {TAG}，约 {SIZE // 1024 ** 2} MiB")

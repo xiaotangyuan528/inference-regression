@@ -5,7 +5,8 @@ umask 077
 : "${HARNESS_TOOLS_ROOT:?Set HARNESS_TOOLS_ROOT to a writable tools directory}"
 mkdir -p "$HARNESS_TOOLS_ROOT"
 tools=$(cd "$HARNESS_TOOLS_ROOT" && pwd)
-version=v24.22.3
+pins=$(python3 "$(dirname "$0")/daily/toolchain.py" node dsh node_sha)
+read -r version dsh_version trusted_node_sha <<<"$pins"
 case "$(uname -m)" in
   aarch64|arm64) arch=arm64 ;;
   x86_64) arch=x64 ;;
@@ -21,11 +22,11 @@ if [ "${HARNESS_ALLOW_INSECURE_TLS:-0}" = 1 ]; then
 fi
 node_sha=
 if [[ ${UCM_DAILY_INSECURE_DOWNLOADS:-0} == 1 ]]; then
-  [[ ${1:-} == --node-only && $arch == arm64 && $version == v24.22.3 ]] || {
+  [[ ${1:-} == --node-only && $arch == arm64 ]] || {
     echo 'Temporary TLS exception supports the pinned ARM64 Node-only bootstrap' >&2
     exit 2
   }
-  node_sha=261af2af250dfd7e9f25cf151d1b2713a0adf8f10a9ad116c4947f68627affe8
+  node_sha=$trusted_node_sha
   curl_args+=(-k --proto '=https' --proto-redir '=https')
 fi
 if [ ! -x "$node_home/bin/node" ]; then
@@ -46,7 +47,7 @@ if [[ ${1:-} != --node-only ]]; then
     npm_config_strict_ssl=$([ "${HARNESS_ALLOW_INSECURE_TLS:-0}" = 1 ] && echo false || echo true) \
     npm install --ignore-scripts --no-audit --no-fund --prefix "$tools/dsh" \
     --registry "${HARNESS_NPM_REGISTRY:-https://registry.npmjs.org}" \
-    @deepseek-ai/dsh@0.2.2-rc.1
+    "@deepseek-ai/dsh@$dsh_version"
   dsh --version
 fi
 printf 'export PATH=%q:%q:"$PATH"\nexport DSH_HOME=%q\n' "$node_home/bin" "$tools/dsh/node_modules/.bin" "$DSH_HOME" > "$tools/env.sh"

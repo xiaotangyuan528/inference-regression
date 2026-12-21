@@ -36,7 +36,7 @@ class FirstInstall(unittest.TestCase):
         self.units.mkdir()
         self.source = self.work / "example.tar"
         self.patch(patch.multiple(bootstrap, ROOT=self.checkout, SITE=self.config, UNITS=self.units,
-                                  __file__=str(self.entry), CHUNK=2500))
+                                  __file__=str(self.entry), CHUNK=2500, COMMIT="c"*40))
         self.output = io.StringIO()
         self.patch(redirect_stdout(self.output))
         self.network = self.patch(patch.object(bootstrap, "urlopen"))
@@ -318,6 +318,16 @@ class FirstInstall(unittest.TestCase):
         self.assertEqual(template, SOURCE.read_bytes())
         clean = pack.installer(template, "", 0, "", {})
         self.assertEqual(pack.framework_template(clean), clean)
+        self.assertEqual(template, clean)
+        for tag in ("tc02-a2-20261222.1", "tc02-a2-20261222.2"):
+            emitted = pack.installer(template, "a"*40, 123, "b"*64, pins, tag=tag)
+            self.assertIn(f'TAG = "{tag}"'.encode(), emitted)
+            for f in ("deploy/daily/download-tc02.sh", "docs/tc02-download.md"):
+                entry = pack.release_text((SOURCE.parent / f).read_bytes(), tag)
+                self.assertEqual(set(pack.RELEASE_TAG.findall(entry.decode())), {tag})
+        for tag in ("", "../outside", "latest", "tc02-a2-20261222.1;"):
+            with self.assertRaises(ValueError):
+                pack.release_text(b"tc02-a2-20261222.1", tag)
         with self.assertRaisesRegex(ValueError, "previous release"):
             pack.framework_template(prepared)
         with self.assertRaises(ValueError):

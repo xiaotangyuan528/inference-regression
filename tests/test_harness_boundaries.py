@@ -99,6 +99,72 @@ class SuiteCopy(unittest.TestCase):
         self.assertEqual(self.plan(cases=("TC-02",))[0], 0)
         self.assertEqual(plan["enabledCases"], ["TC-02", "TC-03"])
 
+    def test_one_tool_lock_drives_bundling_image_and_dependency_probe(self):
+        import images
+        import toolchain
+
+        data = plans.read(toolchain.LOCK)
+        pins = toolchain.read()
+        for name, item in data.items():
+            self.assertIn(item["version"], pins[name + "_file"])
+            self.assertEqual(toolchain.packages(pins)[pins[name + "_file"]], item["sha256"])
+        with patch.object(images.subprocess, "run") as run:
+            images.dependencies("test-image", plans.definition("TC-02"), None)
+        command = run.call_args.args[0]
+        self.assertIn(f'daily_tool_pins="{toolchain.versions()}"', command[command.index("-euc")+1])
+        self.assertNotIn("-v", command)
+        for bad in (dict(data, extra={}), dict(data, dsh=dict(data["dsh"], version="x;exit")),
+                    dict(data, node=dict(data["node"], sha256="0")),
+                    dict(data, wrapt=dict(data["wrapt"], download_path="../outside"))):
+            self.path.write_text(json.dumps(bad))
+            with self.assertRaises(ValueError):
+                toolchain.read(self.path)
+        self.path.write_text('{"node": {}, "node": {}}')
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            toolchain.read(self.path)
+
+    def test_multi_case_update_only_changes_the_requested_binding(self):
+        import tc02_site
+
+        self.change("suite.yaml", enabled_cases=["TC-02", "TC-03"])
+        self.cfg.update(images={"minimax":"sha256:" + "b"*64},
+                        models={"MiniMax-M2.7": "/old/mini", "GLM-5.3-Flash": "/old/flash"})
+        self.path.write_text(json.dumps(self.cfg))
+        before = self.path.read_bytes()
+        proposed = self.tmp / "new.json"
+        for wrong in (("/single",), ("TC-04=/inactive",), ("TC-02=rel",),
+                      ("TC-02=/one","TC-02=/two"), ("TC-02=/x/../outside",)):
+            with self.assertRaises(ValueError):
+                tc02_site.check_upgrade(self.path, str(proposed), *wrong)
+            self.assertFalse(proposed.exists())
+        with patch.object(tc02_site.preflight, "check_model", side_effect=ValueError("missing shard")):
+            with self.assertRaisesRegex(ValueError, "missing shard"):
+                tc02_site.check_upgrade(self.path, str(proposed), "TC-02=/mnt/new")
+        self.assertFalse(proposed.exists())
+        with patch.object(tc02_site.preflight, "check_model",
+                          return_value=({"model_variant":"w8a8","tensor_parallel_size":8}, 10)) as check:
+            tc02_site.check_upgrade(self.path, str(proposed), "TC-02=/mnt/new")
+            check.assert_called_once()
+            self.assertEqual(check.call_args.args[0]["model"], "/mnt/new")
+        self.assertEqual(self.path.read_bytes(), before)
+        expected = dict(self.cfg, models={**self.cfg["models"], "MiniMax-M2.7":"/mnt/new"})
+        self.assertEqual(plans.read(proposed), expected)
+
+    def test_shared_model_binding_cannot_move_an_unselected_peer(self):
+        import tc02_site
+
+        self.change("suite.yaml", enabled_cases=["TC-01","TC-04"])
+        self.path.write_text(json.dumps(self.cfg))
+        proposed = self.tmp / "out.json"
+        with self.assertRaisesRegex(ValueError, "TC-04"):
+            tc02_site.check_upgrade(self.path, str(proposed), "TC-01=/move")
+        self.assertFalse(proposed.exists())
+        self.change("TC-01/case.yaml", checkpoint={"id":"va","directory":"va"})
+        with patch.object(tc02_site.preflight, "check_model",
+                          return_value=({"model_variant":"default","tensor_parallel_size":8}, 10)):
+            tc02_site.check_upgrade(self.path, str(proposed), "TC-01=/move")
+        self.assertEqual(plans.read(proposed), {**self.cfg,"checkpoints":{"va":"/move"}})
+
     def test_different_checkpoint_ids_take_precedence_over_model_fallback(self):
         self.cfg["models"] = {"DeepSeek-V4.1-Flash": "/legacy"}
         for name, label in (("TC-01","va4"), ("TC-04","sg4")):

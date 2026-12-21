@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FILES = [
     "scripts/daily/a2_model_probe.py", "scripts/daily/a2_weights.py",
     "scripts/daily/a2_glm52_reference.py", "tasks/daily/cache_evidence.py", "tasks/daily/case_probe.py",
+    "scripts/daily/toolchain.py", "scripts/daily/toolchain.json", "scripts/daily/fixed-tools.sh",
     "scripts/daily/host_paths.py", "scripts/daily/site_layout.py", "scripts/daily/notification_channels.py", "scripts/daily/preflight.py", "scripts/daily/ascend_devices.py", "scripts/daily/images.py", "scripts/daily/matrix.py",
     "tasks/daily/artifact_specs.py", "tasks/daily/engine_adapters.py", "tasks/daily/connector_adapters.py", "tasks/daily/scenarios.py",
     "tasks/daily/ascend_checkpoint.py", "tasks/daily/checkpoints.py", "tasks/daily/runtime_limits.py",

@@ -74,7 +74,7 @@ printf 'WHEEL_VERIFY_RUN=%s\n' "$check"
 cd "$check"
 python -m venv --system-site-packages "$check/runtime-env"
 source "$check/runtime-env/bin/activate"
-python -m pip install --ignore-installed --no-deps "$wheel" 'wrapt==1.17.2'
+python -m pip install --ignore-installed --no-deps "$wheel" "wrapt==$(python "$repo/scripts/daily/toolchain.py" wrapt)"
 # Prefer the installed Wheel while keeping the image's CANN Python paths.
 site=$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')
 export PYTHONPATH="$site${PYTHONPATH:+:$PYTHONPATH}"

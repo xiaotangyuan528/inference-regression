@@ -23,28 +23,26 @@ elif [[ ! $ENGINE_IMAGE =~ ^[a-z0-9][a-z0-9./:_-]+@sha256:[0-9a-f]{64}$ ]]; then
   echo 'Pin ENGINE_IMAGE by registry digest or full local image ID' >&2
   exit 2
 fi
-build=(--build-arg ENGINE_IMAGE="$base" --label "kvclient.daily.base=$ENGINE_IMAGE" -t "$OUTPUT_IMAGE")
+pins=$(python3 scripts/daily/toolchain.py)
+read -r node_pin dsh_pin wrapt_pin <<<"$pins"
+build=(--build-arg NODE_VERSION="$node_pin" --build-arg DSH_VERSION="$dsh_pin"
+       --build-arg WRAPT_VERSION="$wrapt_pin" --build-arg ENGINE_IMAGE="$base" --label "kvclient.daily.base=$ENGINE_IMAGE" -t "$OUTPUT_IMAGE")
 if [[ -n ${UCM_DAILY_TOOLS_DIR:-} ]]; then
   inputs=$(realpath -e "$UCM_DAILY_TOOLS_DIR")
-  node=node-v24.22.3-linux-arm64.tar.gz
-  dsh=dsh-0.2.2-rc.1-linux-arm64.tar.gz
-  wrapt=wrapt-1.17.2-cp312-cp312-manylinux_2_17_aarch64.manylinux2014_aarch64.whl
+  pins=$(python3 scripts/daily/toolchain.py node_file node_sha dsh_file dsh_sha wrapt_file wrapt_sha)
+  read -r node node_sha dsh dsh_sha wrapt wrapt_sha <<<"$pins"
   (
     cd "$inputs"
     for file in "$node" "$dsh" "$wrapt" dsh.sha256; do
       [[ -s $file && -f $file && ! -L $file ]] || { echo "Missing regular file: $file" >&2; exit 2; }
     done
-    digest=$(cat dsh.sha256)
-    [[ $digest =~ ^[a-f0-9]{64}$ ]] || { echo 'Invalid offline DSH digest' >&2; exit 2; }
-    printf '%s  %s\n' \
-      261af2af250dfd7e9f25cf151d1b2713a0adf8f10a9ad116c4947f68627affe8 "$node" \
-      5bb1d0dbf99411f3d871deb6faa9aabb9d4e744d67dcaaa05399af89d847a91d "$wrapt" \
-      "$digest" "$dsh" | sha256sum -c -
+    [[ $(cat dsh.sha256) == "$dsh_sha" ]] || { echo 'FAILED: unexpected DSH toolchain digest' >&2; exit 2; }
+    printf '%s  %s\n' "$node_sha" "$node" "$wrapt_sha" "$wrapt" "$dsh_sha" "$dsh" | sha256sum -c -
   )
-  tar -cf - docker/daily/Dockerfile.offline scripts/daily/fixed-tools.sh -C "$inputs" "$node" "$dsh" "$wrapt" |
+  tar -cf - docker/daily/Dockerfile.offline scripts/daily/{toolchain.py,toolchain.json,fixed-tools.sh} -C "$inputs" "$node" "$dsh" "$wrapt" |
     docker build -f docker/daily/Dockerfile.offline --network=none "${build[@]}" -
 else
-  tar -cf - docker/daily/Dockerfile scripts/restore-daily-tools.sh |
+  tar -cf - docker/daily/Dockerfile scripts/restore-daily-tools.sh scripts/daily/{toolchain.py,toolchain.json} |
     docker build -f docker/daily/Dockerfile "${build[@]}" -
 fi
 image=$(docker image inspect "$OUTPUT_IMAGE" --format '{{.Id}}')

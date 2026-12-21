@@ -155,7 +155,7 @@ cleanup_host_container() {
     source scripts/daily/fixed-tools.sh "$1"
   elif [[ -n ${UCM_PREPARED_TOOLS:-} ]]; then
     source "$UCM_PREPARED_TOOLS/env.sh"
-    test "$(node --version)" = v24.22.3
+    test "$(node --version)" = "$(python scripts/daily/toolchain.py node)"
   elif [[ -r "$HARNESS_TOOLS_ROOT/env.sh" ]]; then
     source "$HARNESS_TOOLS_ROOT/env.sh"
   fi
