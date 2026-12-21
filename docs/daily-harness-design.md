@@ -328,3 +328,5 @@ python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 **逐组隔离验证**　`nightly.py` 控制阶段，`candidate_inputs.py` 分仓暂存候选包，`batch_cases.py` 管理单组执行和汇总，`ascend_devices.py` 读取卡状态与退出后的资源证据，Docker 入口持有设备锁。独立分支在 Linux 上通过 307 项 Python 和 17 项 Node 校验，包括损坏的压缩包、无效参数、资源检查异常和双重失败。
 
 **动作、证据与制品**　[动作目录](../tasks/daily/scenarios.py)负责顺序、日志和报告槽位。[Connector](../tasks/daily/connector_adapters.py)按引擎、读写方式声明最低证据，探测与结果复核共用这份约定。[制品定义](../tasks/daily/artifact_specs.py)负责文件名、摘要、安装任务和配套版本。309 项 Python 与 17 项 Node 测试通过，覆盖两种包、五组配置和旧 `ucm` 标识。
+
+**归档复查与发布**　`daily.py report --batch batch.批次号 --verify` 只校对当轮执行快照、用例定义及可选的 `verify.py` 内容摘要。复查不会重跑脚本，也不授予发布权限。v2 站点按启用范围计算执行配置摘要。发布日期变更不会重写历史结论，现行规则与快照不符时拒绝放行。发布配置缺失时保留可执行用例结果，阻断发布并报告配置异常。通知渠道按端点协议选择代理，验收仍分别列出调度、服务回执与人工收件。

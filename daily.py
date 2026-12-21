@@ -25,6 +25,8 @@ def parser():
         cmd = sub.add_parser(name, allow_abbrev=False)
         cmd.add_argument("--batch", help="指定 batch. 开头的批次，默认最近一次实际运行")
         cmd.add_argument("--archive", type=Path, help="直接查看归档目录，不读取站点凭据")
+        if name == "report":
+            cmd.add_argument("--verify", action="store_true", help="离线核对归档执行结果、摘要和用例快照")
         if name == "logs":
             cmd.add_argument("--case", help="指定用例 ID")
             cmd.add_argument("-f", "--follow", action="store_true")

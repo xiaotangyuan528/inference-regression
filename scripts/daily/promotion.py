@@ -84,6 +84,17 @@ def publish(wheel, credential):
     return "published"
 
 
+def policy_snapshot(enabled):
+    """Keep a malformed release policy from cancelling independent case execution."""
+    try:
+        policy = plans.rules()
+        return dict(releasePolicy=policy, releasePolicySha256=plans.digest(policy),
+                    missingReleaseCases=sorted(set(policy["wheel_required"]) - set(enabled)))
+    except (KeyError, TypeError, ValueError, OSError) as exc:
+        return dict(releasePolicyError=f"请检查 {plans.POLICY} ({type(exc).__name__})",
+                    missingReleaseCases=None)
+
+
 def exclusion(report, policy):
     """Same non-negotiable scope checks for automatic and direct evaluation."""
     if report.get("exclusive", True) is not True:
@@ -102,6 +113,8 @@ def exclusion(report, policy):
 
 
 def decide(folder, report, env, policy):
+    if not policy or report.get("releasePolicyError"):
+        return dict(status="blocked", reason="invalid-policy")
     reason = exclusion(report, policy)
     if reason:
         return dict(status="not-applicable", reason=reason, required=policy["wheel_required"])
@@ -110,12 +123,22 @@ def decide(folder, report, env, policy):
 
 def evaluate(folder, report, env, policy=None):
     """A Mooncake failure still fails the batch but cannot reject verified UCM evidence."""
-    policy = policy or plans.rules()
+    try:
+        current = plans.rules()
+    except (KeyError, TypeError, ValueError, OSError):
+        return dict(status="blocked", reason="invalid-policy")
+    if report.get("releasePolicyError"):
+        return dict(status="blocked", reason="invalid-policy")
+    policy = policy or current
     weekday = datetime.fromtimestamp(report["started"]).isoweekday()
     due = weekday == policy["weekday"]
     gate = dict(status="blocked", required=policy["wheel_required"], due=due, friday=weekday == 5, verified={})
     try:
-        if (exclusion(report, policy) or execution_archive.verify(folder, report) == "incomplete"
+        if (policy != current or report.get("releasePolicySha256") != plans.digest(policy)
+                or report.get("releasePolicy") != policy):
+            return dict(gate, reason="policy-changed")
+        if (exclusion(report, policy) or execution_archive.verify(folder, report) != "verified"
+                or report.get("archiveVersion") != 2
                 or report["phase"] != "rc-gate" or folder.name != report["batch"]
                 or set(report["cases"]) != set(report["enabledCases"])
                 or not set(policy["wheel_required"]) <= set(report["configured"])):

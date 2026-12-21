@@ -850,6 +850,25 @@ class Nightly(unittest.TestCase):
         self.assertEqual(data["cases"]["TC-05"]["status"], "passed")
         self.assertEqual(self.release.call_count, 5)
 
+    def test_missing_publish_rules_preserve_case_execution_and_block_rc(self):
+        self.expected_mode = "script"
+        nightly.save(self.path, dict(version=2, mode="script", images={"minimax": "sha256:"+"a"*64},
+                                     models={"MiniMax-M2.7": str(self.root)}))
+        with (patch.object(nightly.plans, "POLICY", self.root / "missing.yml"),
+              patch.object(delivery, "resolve", return_value=self.plan),
+              patch.object(preflight, "inspect", return_value=self.resources),
+              patch.object(nightly.subprocess, "run", side_effect=self.fake) as run,
+              patch.object(promotion, "publish") as publish):
+            self.assertEqual(nightly.batch(self.path, self.folder, self.env), 2)
+            run.assert_called_once()
+            report = nightly.document(self.folder / "summary.json")
+            self.assertEqual(report["caseStatus"], "passed", report["cases"])
+            self.assertEqual(report["rc"]["reason"], "invalid-policy")
+            self.assertIn("missing.yml", report["releasePolicyError"])
+            self.assertEqual(nightly.execution_archive.verify(self.folder, report), "verified")
+            self.assertEqual(promotion.evaluate(self.folder, report, self.env)["status"], "blocked")
+            publish.assert_not_called()
+
     def test_dedicated_restart_must_use_same_memory_budget(self):
         self.expected_mode = "script"
         nightly.save(self.path, dict(version=2, mode="script", images={"minimax": "sha256:"+"a"*64},
@@ -933,9 +952,18 @@ class Nightly(unittest.TestCase):
             (batch / "exit-code").write_text(str(data["exitCode"]))
         return report, [self.folder.name, earlier.name]
 
-    def test_insecure_run_keeps_case_proof_but_is_not_formal_acceptance(self):
+    def test_download_mode_cannot_change_after_archiving(self):
         report, seen = self.acceptance_fixture()
         nightly.save(self.folder / "summary.json", dict(report, downloadTlsVerified=False))
+        with patch.object(acceptance, "journal_matches", return_value=True):
+            result = acceptance.check(self.root, self.path, seen)
+        self.assertEqual((result["status"], result["reason"]), ("incomplete", "execution-archive-incomplete"))
+
+    def test_insecure_run_keeps_case_proof_but_is_not_formal_acceptance(self):
+        report, seen = self.acceptance_fixture()
+        report["downloadTlsVerified"] = False
+        self.assertTrue(nightly.execution_archive.record(self.folder, report, nightly.save))
+        nightly.save(self.folder / "summary.json", report)
         with patch.object(acceptance, "journal_matches", return_value=True):
             result = acceptance.check(self.root, self.path, seen)
         self.assertTrue(result["evidenceVerified"])

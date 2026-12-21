@@ -59,9 +59,8 @@ def verify_case(folder, name, row, candidate, *, kind, mode):
         raise ValueError(f"Invalid {mode} session index")
     detail = document(session / "daily-result.json")
     profile = document(session / "case.json")
-    expected = document(folder / "plans" / name / "case.json")
-    if (expected["id"] != name or plans.digest(expected) != row.get("planSha256")
-            or plans.ARTIFACT[expected["connector"]] != kind):
+    expected = plans.verify_snapshot(folder, name, row.get("planSha256"))
+    if plans.ARTIFACT[expected["connector"]] != kind:
         raise ValueError("Untrusted case definition")
     image = row["resources"]["image"]
     if (detail["runId"] != identifier or detail["mode"] != mode or detail["exitCode"] != 0

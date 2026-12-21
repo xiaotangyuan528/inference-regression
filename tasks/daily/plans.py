@@ -355,23 +355,65 @@ def load(path=DEFAULT, raw=None, *, shared=False):
     return site_config(data)
 
 
-def configuration_digest(cfg, raw, policy=None):
+def identities(cfg, raw):
+    """Compare execution inputs separately from release rules, unused adapters and disabled drafts."""
     if cfg.get("version") != 2:
-        return hashlib.sha256(raw).hexdigest()
-    # Ignore unrelated disabled drafts, but include the exact selected scenario, data and rules.
-    selected = cfg["enabled_cases"]
-    return digest(dict(mode=execution_mode(cfg), environment=cfg["environment"], enabled_cases=selected,
-                       defaults=cfg["defaults"],
-                       cases={name: cfg["cases"].get(name) for name in selected},
-                       images={row["image"]: cfg["images"].get(row["image"])
-                               for name, row in cfg["cases"].items() if name in selected},
-                       mooncake_sha=cfg["mooncake_sha"], build_wait_seconds=cfg["build_wait_seconds"],
-                       build_poll_seconds=cfg["build_poll_seconds"], policy=policy or rules()))
+        # Old sites had no separate case catalog. Preserve their exact input identity.
+        return {"configurationSha256": hashlib.sha256(raw).hexdigest()}
+    selected = list(cfg["enabled_cases"])
+    case_hashes, placements = {}, {}
+    for name in selected:
+        row = cfg["cases"].get(name)
+        if row is None:
+            case_hashes[name] = None
+            continue
+        profile = row["profile"]
+        case_hashes[name] = digest({k: v for k, v in profile.items() if k not in ("npu_policy", "runtime")})
+        launch = {**cfg["defaults"], **row}
+        spec = connector_adapters.artifact(profile)
+        service = connector_adapters.for_case(profile).master
+        placement = {k: launch.get(k) for k in (
+            "model", "variant", "devices", "min_disk_gib", "min_free_hbm_mb", "shm_size",
+            "card_model", "launch_env", "exclusive", *sorted(TIMINGS))}
+        placement.update(image=cfg["images"].get(row["image"]), npuPolicy=profile.get("npu_policy"))
+        if service:
+            placement["service"] = row[service]
+        if spec.interface:
+            placement["interface"] = cfg.get("mooncake_sha")
+        placements[name] = placement
+    deployment = dict(environment=cfg["environment"], cases=placements,
+                      build_wait_seconds=cfg["build_wait_seconds"], build_poll_seconds=cfg["build_poll_seconds"])
+    keys = dict(caseDefinitionsSha256=digest(case_hashes), deploymentSha256=digest(deployment))
+    return dict(**keys, configurationSha256=digest(dict(mode=execution_mode(cfg), enabledCases=selected, **keys)))
+
+
+def configuration_digest(cfg, raw, policy=None):
+    # Older callers supplied a release policy. Only the execution inputs affect compatibility.
+    return identities(cfg, raw)["configurationSha256"]
 
 
 def fingerprint(path):
     raw = path.read_bytes()
     return configuration_digest(load(path, raw), raw)
+
+
+def verify_snapshot(folder, name, expected):
+    """Validate the plan and any verifier bytes without importing or running case code."""
+    if not isinstance(name, str) or not CASE_ID.fullmatch(name):
+        raise ValueError("Invalid archived case ID")
+    directory = beneath(beneath(folder, "plans"), name)
+    frozen = beneath(directory, "case.json")
+    if not frozen.is_file():
+        raise ValueError("Missing archived case plan")
+    profile = read(frozen)
+    if profile.get("id") != name or digest(profile) != expected:
+        raise ValueError("Case plan changed between selection and execution")
+    if "verifier" in profile or "verifier_sha256" in profile:
+        script = beneath(directory, "verify.py")
+        if (profile.get("verifier") != "verify.py" or not script.is_file()
+                or hashlib.sha256(script.read_bytes()).hexdigest() != profile.get("verifier_sha256")):
+            raise ValueError("Archived verifier changed after selection")
+    return profile
 
 
 def stage(directory, cfg, name, profile):

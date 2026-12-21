@@ -64,6 +64,14 @@ class SuiteCopy(unittest.TestCase):
         with self.assertRaises(ValueError):
             plans.site_config(dict(self.cfg, resources={"launch_env": {"PYTHONPATH": "bad"}}))
 
+    def test_offline_plan_marks_bad_rc_configuration_separately(self):
+        with patch.object(plans, "POLICY", self.tmp / "no-release.yaml"):
+            code, plan = self.plan()
+            self.assertEqual(code, 0)
+            self.assertIn("TC-02", plan["cases"])
+            self.assertIn("no-release.yaml", plan["releasePolicyError"])
+            self.assertIsNone(plan["missingReleaseCases"])
+
     def test_strategy_is_a_site_decision(self):
         self.change("suite.yaml", mode="dsh")
         with self.assertRaisesRegex(ValueError, "mode"):
@@ -306,3 +314,100 @@ class SuiteCopy(unittest.TestCase):
                     self.assertTrue({"connector_evidence", *counters} <= checks)
                 if phase == "readback":
                     self.assertIn("written_objects_read", checks)
+
+    def test_execution_and_deployment_are_independent_of_inactive_policy(self):
+        first = plans.site_config(self.cfg)
+        later = plans.site_config(dict(self.cfg, mooncake_sha="f"*40))
+        friday, monday = plans.rules(), dict(plans.rules(), weekday=1)
+        self.assertEqual(plans.configuration_digest(first, b"", friday),
+                         plans.configuration_digest(later, b"", monday))
+        original = plans.identities(first, b"")
+        other_path = plans.site_config(dict(self.cfg, models={"MiniMax-M2.7": "/other"}))
+        moved = plans.identities(other_path, b"")
+        self.assertNotEqual(moved["deploymentSha256"], original["deploymentSha256"])
+        self.assertEqual(moved["caseDefinitionsSha256"], original["caseDefinitionsSha256"])
+        for cfg in (first, later):
+            cfg["enabled_cases"] = ["TC-03"]
+        self.assertNotEqual(plans.configuration_digest(first, b""), plans.configuration_digest(later, b""))
+
+    def test_review_uses_archived_verdict_but_current_policy_is_required_to_promote(self):
+        import execution_archive as archive
+        import promotion
+        import time
+
+        cfg = plans.site_config(self.cfg)
+        policy = plans.rules()
+        report = dict(batch=self.tmp.name, started=time.time(), caseStatus="passed", mode="dsh",
+                      releasePolicy=policy, releasePolicySha256=plans.digest(policy),
+                      cases={}, enabledCases=policy["wheel_required"], phase="rc-gate",
+                      **plans.identities(cfg, b""))
+        self.assertTrue(archive.record(self.tmp, report, nightly.save))
+        with patch.object(plans, "rules", return_value=dict(policy, weekday=1)):
+            self.assertEqual(archive.verify(self.tmp, report), "verified")
+            with patch.object(promotion, "publish") as publish:
+                decision = promotion.evaluate(self.tmp, report, {"UCM_RC_PUBLISH": "1"})
+                self.assertEqual(decision.get("reason"), "policy-changed")
+                publish.assert_not_called()
+        for update in ({"releasePolicy": {**policy, "weekday": 1}}, {"exclusive": False},
+                       {"configurationSha256": "0"*64}):
+            self.assertEqual(archive.verify(self.tmp, {**report, **update}), "incomplete")
+
+    def test_report_verifies_snapshots_including_verifier_without_execution(self):
+        import hashlib
+        import execution_archive
+
+        folder = self.tmp / "batch.offline"
+        directory = folder / "plans/TC-02"
+        directory.mkdir(parents=True)
+        verifier = directory / "verify.py"
+        content = b'raise RuntimeError("do not execute during review")'
+        verifier.write_bytes(content)
+        profile = dict(id="TC-02", verifier="verify.py", verifier_sha256=hashlib.sha256(content).hexdigest())
+        nightly.save(directory / "case.json", profile)
+        args = [sys.executable, str(ROOT / "daily.py"), "report", "--archive", str(self.tmp),
+                "--batch", folder.name, "--verify"]
+
+        def check(exit_code, verdict):
+            run = subprocess.run(args, text=True, capture_output=True, cwd=self.tmp)
+            self.assertEqual(run.returncode, exit_code, run.stdout + run.stderr)
+            view = json.loads(run.stdout)
+            self.assertEqual(view["caseStatus"], verdict)
+            self.assertEqual(view["status"], "verified" if exit_code == 0 else "incomplete")
+            return view["plans"]
+
+        for verdict in ("failed", "passed"):
+            row = dict(status=verdict, planSha256=plans.digest(profile))
+            report = dict(batch=folder.name, caseStatus=verdict, enabledCases=["TC-02"], cases={"TC-02": row})
+            self.assertTrue(execution_archive.record(folder, report, nightly.save))
+            nightly.save(folder / "summary.json", report)
+            self.assertEqual(check(0, verdict), ["TC-02"])
+        verifier.write_bytes(b"changed")
+        self.assertEqual(check(2, "passed"), [])
+        verifier.unlink()
+        copy = self.tmp / "copy"
+        copy.write_bytes(content)
+        verifier.symlink_to(copy)
+        self.assertEqual(check(2, "passed"), [])
+        verifier.unlink()
+        verifier.write_bytes(content)
+        nightly.save(directory / "case.json", dict(profile, changed=True))
+        self.assertEqual(check(2, "passed"), [])
+        nightly.save(folder / "summary.json", dict(report, cases=None))
+        check(2, "passed")
+
+    def test_channel_scheme_selects_its_own_proxy_with_bypass(self):
+        import notification_channels as channels
+        from unittest.mock import Mock
+
+        env = {channels.SWITCH: "test-https"}
+        adapter = channels.Channel("test", (), endpoint="https://my.test/messages", label="test")
+        proxies = lambda: {"http": "http://plain.test:8080", "https": "https://secure.test:443"}
+        with patch.dict(channels.CHANNELS, {"test-https": adapter}):
+            for direct, expected in ((True, adapter.endpoint), (False, proxies()["https"])):
+                connect = Mock()
+                self.assertEqual(channels.probe(env, self.path, connect, proxies, lambda _: direct), [])
+                connect.assert_called_once_with(expected, None)
+            connect = Mock()
+            self.assertEqual(channels.probe(dict(env, UCM_NOTIFY_WHEN="off"), self.path,
+                                            connect, proxies, lambda _: False), [])
+            connect.assert_not_called()

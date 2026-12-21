@@ -56,15 +56,18 @@ def probe(env, file, connect, getproxies, proxy_bypass):
     adapter = channel(env)
     if not adapter.endpoint:
         return []
-    host = urlsplit(adapter.endpoint).hostname
-    proxy = getproxies().get("http")
+    target = urlsplit(adapter.endpoint)
+    host = target.hostname
+    if not host or target.scheme not in ("http", "https"):
+        return [f"{adapter.label} 通知端点无效"]
+    proxy = getproxies().get(target.scheme)
     via_proxy = proxy and not proxy_bypass(host)
     try:
         endpoint = proxy if via_proxy else adapter.endpoint
         connect(endpoint if "://" in endpoint else "http://" + endpoint, env.get("UCM_CA_BUNDLE"))
     except (OSError, ValueError, OverflowError):
         return [f"{adapter.label}{'代理' if via_proxy else '服务'}连接失败。检查宿主机到 "
-                f"{host} 的网络及 {file} 的 http_proxy 和 no_proxy"]
+                f"{host} 的网络及 {file} 的 {target.scheme}_proxy 和 no_proxy"]
     return []
 
 

@@ -127,8 +127,7 @@ def execute(name, row, cmd, env, folder, entry, check, catalog=None):
     if row.get("profile"):
         frozen = folder / "plans" / name / "case.json"
         entry["planSha256"] = plans.digest(row["profile"])
-        if plans.digest(plans.read(frozen)) != entry["planSha256"]:
-            raise ValueError("Case plan changed between selection and execution")
+        plans.verify_snapshot(folder, name, entry["planSha256"])
         env["UCM_CASE_PLAN"] = str(frozen)
     if not check or "resources" not in entry:
         # A remote build/download or an earlier case can take long enough for host resources to change.
@@ -292,13 +291,13 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
             if options.version and all(matrix.artifact(n, cfg["cases"][n]) == "wheel"
                                        for n in matrix.enabled_cases(cfg) if n in cfg["cases"]):
                 result["replayWheel"] = options.version
-        policy = plans.rules()
-        result["configurationSha256"] = plans.configuration_digest(cfg, raw, policy)
         enabled = matrix.enabled_cases(cfg)
+        result.update(plans.identities(cfg, raw), **promotion.policy_snapshot(enabled))
+        if result.get("releasePolicyError"):
+            print("RC 放行规则不可用，继续用例验证。" + result["releasePolicyError"], file=sys.stderr)
         result["enabledCases"] = list(enabled)
         result["scheduledCases"] = cfg.get("scheduled_cases", list(enabled))
         result["inactiveCases"] = sorted(set(matrix.catalog(cfg)) - set(enabled))
-        result["missingReleaseCases"] = sorted(set(policy["wheel_required"]) - set(enabled))
         result["artifacts"] = {}
         result["configured"] = sorted(set(enabled) & cfg["cases"].keys())
         rows = {}
@@ -389,7 +388,7 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
                 raise ValueError("无法写入或复核执行归档 execution.json")
             result["phase"] = "rc-gate"
             save(target, result)
-            result["rc"] = promotion.decide(folder, result, env, policy)
+            result["rc"] = promotion.decide(folder, result, env, result.get("releasePolicy"))
             if result["rc"]["status"] in {"error", "blocked"} and code == 0:
                 code, result["status"] = 2, "incomplete"
         result["phase"] = "finished"
@@ -483,8 +482,7 @@ def preview(config, *, shared=False, options=None):
     selected = matrix.enabled_cases(cfg)
     overview = dict(trial=options.trial, selection=options.describe(), mode=plans.execution_mode(cfg),
                     scheduledCases=cfg.get("scheduled_cases", list(selected)), enabledCases=list(selected), cases={},
-                    configurationSha256=plans.configuration_digest(cfg, raw),
-                    missingReleaseCases=sorted(set(plans.rules()["wheel_required"]) - set(selected)))
+                    **plans.identities(cfg, raw), **promotion.policy_snapshot(selected))
     errors = {}
     for name in matrix.catalog(cfg):
         try:

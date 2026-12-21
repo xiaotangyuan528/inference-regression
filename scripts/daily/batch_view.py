@@ -7,6 +7,7 @@ import time
 
 import plans
 import progress
+import execution_archive
 
 BATCH = re.compile(r"batch\.[a-zA-Z0-9_-]+")
 
@@ -98,9 +99,43 @@ def tail(path, positions, lines):
     return text
 
 
+def review(folder, report):
+    """Only use archived inputs. A successful consistency check never authorizes publication."""
+    status = execution_archive.verify(folder, report)
+    checked = []
+    cases = report.get("cases")
+    if not isinstance(cases, dict):
+        status, cases = "incomplete", {}
+    if report.get("caseStatus") == "passed":
+        enabled = report.get("enabledCases")
+        if (not isinstance(enabled, list) or not enabled or not all(isinstance(n, str) for n in enabled)
+                or len(enabled) != len(cases) or set(enabled) != set(cases)):
+            status = "incomplete"
+    for name, row in cases.items():
+        if not isinstance(row, dict) or not plans.CASE_ID.fullmatch(name):
+            status = "incomplete"
+            continue
+        if report.get("caseStatus") == "passed" and row.get("status") != "passed":
+            status = "incomplete"
+        if not row.get("planSha256"):
+            if row.get("status") == "passed":
+                status = "incomplete"
+            continue
+        try:
+            plans.verify_snapshot(folder, name, row["planSha256"])
+            checked.append(name)
+        except (OSError, ValueError, TypeError, RuntimeError):
+            status = "incomplete"
+    return dict(status=status, plans=checked, caseStatus=report.get("caseStatus", "unknown"))
+
+
 def show(args, root):
     folder, report = find(Path(root), args.batch)
     if args.action == "report":
+        if getattr(args, "verify", False):
+            verification = review(folder, report)
+            print(json.dumps({"batch": folder.name, **verification}, ensure_ascii=False, indent=2))
+            return 0 if verification["status"] == "verified" else 2
         print(json.dumps(report, ensure_ascii=False, indent=2))
         return 0
     status(folder, report)
