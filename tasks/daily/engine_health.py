@@ -11,6 +11,7 @@ import time
 
 MESSAGES = {
     "kv-cache-memory": "KV cache memory exhausted during engine startup. KV 缓存分配失败",
+    "kv-namespace": "UCM 的 kv_ns_ids 配置类型错误，请核对 ucm.yaml 的非空字符串或字符串映射",
     "device-oom": "设备显存分配失败",
     "ascend-triton-swiglu-bf16": "Triton 编译 SwiGLU 时 sigmoid 收到了 BF16，请核对 vLLM-Ascend 修复 #19519",
     "ascend-swiglu-limit": "CANN EZ0026，DequantSwigluQuantV2 的 clamp_limit 必须为正的有限值，请核对 W8A8、MC2 及专家并行配置",
@@ -33,12 +34,13 @@ FATAL = re.compile(
     r"Invalid_Argument\(EZ0026\):\s*Parameter clamp_limit\b)"
     r"|(?P<weightnz>RuntimeError:\s*call aclnnGroupedMatmulSwigluQuantWeightNZ failed"
     r"[^\r\n]{0,320}Config_Error\(EZ1013\))"
+    r"|(?P<namespace>RuntimeError:\s*-50000,\s*kv_ns_ids must be a string or a dictionary of strings)"
     r"|(?P<quant>Quantization method specified in the model config [^\r\n]{1,128}does not match)"
     r"|(?P<port>OSError:\s*\[Errno 98\]\s*Address already in use)"
     r"|(?P<worker>(?:WorkerProc|Worker process|Worker_TP\d+(?:_EP\d+)?)\b[^\r\n]{0,120}?"
     r"(?:died unexpectedly|terminated unexpectedly|failed to start|exited with (?:exit )?code [1-9-]))"
     r"|(?P<core>EngineCore failed to start\.|RuntimeError:\s*Engine core initialization failed\.)", re.I)
-CODES = dict(kv="kv-cache-memory", oom="device-oom", quant="quantization-mismatch",
+CODES = dict(namespace="kv-namespace", kv="kv-cache-memory", oom="device-oom", quant="quantization-mismatch",
              swiglu="ascend-swiglu-limit", weightnz="ascend-weightnz-config", port="address-in-use", worker="worker-died", core="engine-core")
 KV = re.compile(r"Available KV cache memory:\s*(-?\d{1,6}(?:\.\d{1,6})?)\s*GiB")
 SHARDS = re.compile(r"Loading (?:safetensors )?checkpoint shards[^\r\n]{0,256}?\b(\d{1,7})/(\d{1,7})\b", re.I)

@@ -52,35 +52,7 @@ if [[ $1 == cleanup ]]; then stop_engine; exit; fi
 prepare() {
 : "${UCM_TEST_NPU:?Set UCM_TEST_NPU to an allocated, idle device}"
 export ASCEND_RT_VISIBLE_DEVICES="$UCM_TEST_NPU"
-transfer=$(python - "$source_config" "$session/ucm.yaml" "$port" "${UCM_CASE_PROFILE:-}" <<'PY'
-import json, os, socket, sys
-from pathlib import Path
-import yaml
-source, target, port, profile = sys.argv[1:]
-with socket.socket() as sock:
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    sock.bind(("127.0.0.1", int(port)))
-if os.environ.get("UCM_ARTIFACT_KIND") == "mooncake":
-    print("{}")
-    sys.exit(0)
-cfg = yaml.safe_load(Path(source).read_text())
-connector, = cfg["ucm_connectors"]
-store = connector["ucm_connector_config"]
-if (store.get("store_pipeline"), store.get("asu_mode"), store.get("asu_trans_provider_backend")) != ("ASU", "client", "fake"):
-    raise SystemExit("Expected an ASU client with FAKE backend")
-if profile:
-    case = json.loads(Path(profile).read_text())
-    cfg["use_layerwise"] = case["layerwise"]
-    if case.get("transfer_mode") == "direct_batch_write_layer_load":
-        store["storage_backends"] = str(Path(target).parent / "direct-storage")
-store["asu_fake_backend_path"] = os.environ["UCM_FAKE_CACHE_DIR"]
-store["asu_fake_backend_complete_immediately"] = False
-Path(target).write_text(yaml.safe_dump(cfg))
-transfer = {"kv_connector": "UCMConnector", "kv_connector_module_path": "ucm.integration.vllm.ucm_connector",
-            "kv_role": "kv_both", "kv_connector_extra_config": {"UCM_CONFIG_FILE": target}}
-print(json.dumps(transfer))
-PY
-)
+transfer=$(python "$task_dir/fake_store.py" "$source_config" "$session/ucm.yaml" "$port" "${UCM_CASE_PROFILE:-}")
 if [[ -n ${UCM_VERIFIED_SOURCE_COMMIT:-} ]]; then
   grep -Eq '^[a-f0-9]{40}$' "$UCM_VERIFIED_SOURCE_COMMIT"
 else

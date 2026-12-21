@@ -2,7 +2,13 @@
 
 2026-12-21 · [总体设计](daily-harness-design.md) · [用例与断言](../testcases/kvclient/TC-02/README.md) · [A5 环境配置](../environments/a5.yaml)
 
-**A5 现场已通过八卡预检、rc10 下载和安装，首次启动时遇到 CANN 算子错误。** 权重已加载。缓存写入、重启回读与模型回答均尚未验证。
+**A5 已完成八卡预检、rc10 下载、安装、权重加载与 KV 缓存容量计算。** 最近一轮停止于 UCM 存储初始化，模型回答、逐层写入和重启回读仍需验证。
+
+## 2026-12-21 第四次联调
+
+脚本批次 `6e8c1aca-edb8-42b5-83d0-12cbb337ecb3` 已加载 54/54 个分片，报告可用 KV 缓存 76.39 GiB。首条具体异常在 `output/write-engine.log` 第 711 行。UCM 注册 KV 缓存时，AsuStore 拒绝了旧模板的整数列表 `kv_ns_ids: [100]`，返回 -50000。尚未发送推理请求。
+
+[rc10](https://github.com/ModelEngine-Group/unified-cache-management/blob/b186cf59affa2c137d5c932995b20eced439627b/ucm/store/asu/cc/asu_store.cc#L184-L213) 和 [rc11](https://github.com/ModelEngine-Group/unified-cache-management/blob/9ab97778d52d349bc8d257a4ab346fe7ebd91959/ucm/store/asu/cc/asu_store.cc#L184-L213) 接受非空命名空间字符串或字符串映射。FAKE 模板固定为 `kv_ns_ids: "100"`，保留数字列表 `asu_ids: [1]`。命名空间在一次写入和重启回读间保持不变，通过每轮独立的 FAKE 数据目录隔离运行。两阶段均在启动前校验。共享和脚本试跑不作为正式放行证据。
 
 ## 2026-12-21 第三次联调
 

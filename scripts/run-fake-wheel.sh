@@ -104,21 +104,7 @@ export PATH="$check/bin:$PATH"
 export UCM_SOURCE_DIR="$check" UCM_SOURCE_CONFIG="$check/fake.yaml"
 export UCM_BUILD_COMMIT_FILE="$job/ucm-commit.txt"
 export UCM_TEST_PORT=${UCM_TEST_PORT:-18081}
-cat > "$UCM_SOURCE_CONFIG" <<'YAML'
-ucm_connectors:
-  - ucm_connector_name: UcmPipelineStore
-    ucm_connector_config:
-      store_pipeline: ASU
-      asu_mode: client
-      asu_client_id: ucm-wheel-fake
-      asu_ids: [1]
-      kv_ns_ids: [100]
-      asu_trans_provider_backend: fake
-      asu_fake_backend_complete_immediately: false
-enable_event_sync: true
-use_layerwise: false
-persist_token_threshold: 0
-YAML
+cp "$repo/tasks/daily/fake.yaml" "$UCM_SOURCE_CONFIG"
 
 bash "$repo/tasks/legacy/run-managed.sh" 2>&1 | tee "$check/validation.log"
 printf 'WHEEL_VALIDATION_PASSED=%s\n' "$check"

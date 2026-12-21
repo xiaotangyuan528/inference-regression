@@ -5,7 +5,7 @@ ucm_connectors:
       asu_mode: client
       asu_client_id: ucm-wheel-fake
       asu_ids: [1]
-      kv_ns_ids: [100]
+      kv_ns_ids: "100"
       asu_trans_provider_backend: fake
       asu_fake_backend_complete_immediately: false
 enable_event_sync: true
