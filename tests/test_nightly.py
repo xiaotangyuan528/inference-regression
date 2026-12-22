@@ -1044,12 +1044,15 @@ class Nightly(unittest.TestCase):
         self.assertNotIn("secret-text", json.dumps(data))
         self.assertIn("downloadSeconds", data["repositories"]["wheel"])
 
-    def acceptance_fixture(self):
-        self.enable(["TC-02"])
+    def acceptance_fixture(self, *, site=None):
+        if site is None:
+            self.enable(["TC-02"])
+        else:
+            nightly.save(self.path, site)
         self.plan["repositories"]["wheel"]["version"] = self.wheel["version"]
         hardware = self.hardware
         self.resources.update(**hardware, tpSize=8, weightBytes=1024, engine="vllm_ascend",
-                              modelVariant="fp8", model="MiniMax-M2.7", connector="ucm")
+                              modelVariant="fp8" if site is None else "w8a8", model="MiniMax-M2.7", connector="ucm")
         self.env.update(INVOCATION_ID="a"*32, TRIGGER_UNIT=acceptance.TIMER,
                         TRIGGER_TIMER_REALTIME_USEC=str(int(time.time()*1_000_000)))
         after = dict(**hardware, containerRemoved=True, status="observed")
@@ -1091,6 +1094,55 @@ class Nightly(unittest.TestCase):
             result = acceptance.check(self.root, self.path, seen)
         self.assertTrue(result["evidenceVerified"])
         self.assertEqual((result["status"], result["reason"]), ("incomplete", "download-tls-exception"))
+
+    def check_nightly_acceptance(self, mode):
+        from importlib.metadata import Distribution
+        from test_nightly_wheel import Feed, contract, provider
+        feed = Feed()
+        day = contract.business_date(time.time())
+        feed.add(10, day)
+        self.fetcher.side_effect = feed.get
+        self.plan = provider.resolve(day, "a2")
+        self.wheel = self.plan["candidates"]["wheel"]
+        self.expected_mode = mode
+        self.env[provider.CHANNEL] = "nightly"
+        site = dict(version=2, environment="a2", mode=mode, resources={"exclusive": True},
+                    images={"minimax": self.resources["image"]}, models={"MiniMax-M2.7": str(self.root)})
+        fake = self.fake
+
+        def simulate_install(cmd, env):
+            result = fake(cmd, env)
+            run = nightly.progress.identify(Path(env["UCM_SESSION_INDEX"]), mode)
+            output = run / "output"
+            runtime = output / "runtime"
+            runtime.mkdir(exist_ok=True)
+            data = json.loads((output / "wheel-result.json").read_bytes())
+            with ZipFile(output / "dist" / data["filename"]) as archive:
+                archive.extractall(runtime)
+            with patch("importlib.metadata.distribution", return_value=Distribution.at(next(runtime.glob("*.dist-info")))):
+                contract.install_evidence(output, data, runtime / "ucm/__init__.py")
+            return result
+
+        with patch.object(self, "fake", side_effect=simulate_install), \
+                patch.object(acceptance, "journal_matches", return_value=True), \
+                patch.dict(os.environ, {provider.CHANNEL: "nightly"}, clear=True):
+            report, seen = self.acceptance_fixture(site=site)
+            self.assertEqual(report["artifactProvider"], "nightly")
+            self.assertEqual(report["rc"]["status"], "not-applicable")
+            result = acceptance.check(self.root, self.path, seen)
+            self.assertEqual(result["status"], "passed", result)
+            self.assertEqual(result["version"], self.wheel["version"])
+            with patch.dict(os.environ, {provider.CHANNEL: "candidate"}):
+                self.assertEqual(acceptance.check(self.root, self.path, seen)["status"], "incomplete")
+            entry = report["cases"]["TC-02"]
+            (Path(entry["session"]) / result["runId"] / "output/runtime/nightly-install.json").write_bytes(b"{}")
+            self.assertEqual(acceptance.check(self.root, self.path, seen)["status"], "incomplete")
+
+    def test_script_nightly_acceptance_checks_the_installed_wheel(self):
+        self.check_nightly_acceptance("script")
+
+    def test_dsh_nightly_acceptance_checks_the_installed_wheel(self):
+        self.check_nightly_acceptance("dsh")
 
     def test_tc02_acceptance_requires_timer_receipts_and_next_real_run(self):
         report, seen = self.acceptance_fixture()

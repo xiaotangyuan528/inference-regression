@@ -112,7 +112,9 @@ class Rollout(unittest.TestCase):
             if name == "TC-04":
                 raise ValueError("Missing SGLang Store")
             return dict(image=row["image"], model=row["profile"]["model"], tpSize=8)
-        def choose(options, kinds, *args):
+        def choose(options, kinds, *args, started, timed):
+            self.assertGreater(started, 0)
+            self.assertFalse(timed)
             self.assertEqual(kinds, {"wheel", "mooncake"})
             return dict(source="a"*40, candidates={k: dict(base="https://example.org", lock="b"*64)
                                                  for k in kinds}, repositories={k: {} for k in kinds})

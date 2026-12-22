@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 
 import matrix
+import nightly_wheel
 import plans
 
 
@@ -43,6 +44,8 @@ class Selection:
 
     def site_selection(self, env):
         version = env.get("UCM_DAILY_REPLAY_WHEEL", "")
+        if nightly_wheel.enabled(env) and version and not (self.version or self.local):
+            raise ValueError("Nightly 与站点固定 Wheel 冲突，请执行 tc02.sh settings --nightly")
         if not version or self.version or self.local:
             return self
         if self.manifest:

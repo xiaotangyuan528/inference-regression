@@ -109,6 +109,52 @@ class FirstInstall(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "--site"):
                 bootstrap.main(["--site", str(site), "--image", "not-used"])
 
+    def test_nightly_preflight_failure_never_runs_a_service_or_falls_back_to_pins(self):
+        args = ["--nightly", "--environment", "a2", "--mode", "script", "--notify", "off",
+                "--archive", str(self.source), "--run"]
+        with patch.object(bootstrap, "check_host"), patch.object(bootstrap, "prepare", return_value=2) as prep, \
+                patch.object(bootstrap.subprocess, "run") as service:
+            self.assertEqual(bootstrap.main(args), 2)
+            service.assert_not_called()
+            self.assertEqual(prep.call_args.kwargs["UCM_INSTALL_NIGHTLY"], "1")
+            self.assertNotIn("UCM_INSTALL_PIN_WHEEL", prep.call_args.kwargs)
+            self.assertNotIn("UCM_INSTALL_PUBLIC_PINS", prep.call_args.kwargs)
+            prep.return_value = service.return_value.returncode = 0
+            self.assertEqual(bootstrap.main(args), 0)
+            service.assert_called_once_with(["bash", self.checkout / "deploy/daily/tc02.sh", "manual"])
+        self.network.assert_not_called()
+
+    def test_nightly_will_not_override_existing_site_or_trust_arbitrary_downloads(self):
+        with patch.object(bootstrap, "check_host") as host:
+            with self.assertRaises(ValueError):
+                bootstrap.main(["--nightly", "--site-insecure-downloads"])
+            with self.assertRaises(ValueError):
+                bootstrap.main(["--verify-nightly", "--pin-tested-wheel"])
+            self.config.mkdir()
+            (self.config / "nightly.json").write_text("{}")
+            with self.assertRaisesRegex(ValueError, "settings --nightly"):
+                bootstrap.main(["--nightly", "--run"])
+            (self.config / "nightly.json").unlink()
+            (self.config / "daily.env").write_bytes(b"UCM_DAILY_REPLAY_WHEEL=0.1.0rc13\n")
+            with self.assertRaisesRegex(ValueError, "settings --nightly"):
+                bootstrap.main(["--nightly", "--run"])
+        host.assert_not_called()
+        self.network.assert_not_called()
+
+    def test_source_tree_verification_uses_no_installation_credentials(self):
+        env = {"UCM_BUILD_TOKEN_FILE": "/no", "UCM_DSH_API_KEY": "secret", "UCM_AUTO_BUILD": "1",
+               "UCM_DAILY_INSECURE_DOWNLOADS": "1", "GITHUB_TOKEN": "none", "GIT_SSL_NO_VERIFY": "1",
+               "UCM_RC_PUBLISH": "1", "PYTHONPATH": "no", "https_proxy": "http://proxy.invalid"}
+        with patch.object(bootstrap, "COMMIT", ""), patch.dict(os.environ, env, clear=True), \
+                patch.object(bootstrap, "check_host") as host, patch.object(bootstrap.subprocess, "run") as run:
+            run.return_value.returncode = 2
+            self.assertEqual(bootstrap.main(["--verify-nightly"]), 2)
+        host.assert_not_called()
+        run.assert_called_once()
+        self.assertEqual(Path(run.call_args.args[0][-1]).name, "nightly_wheel.py")
+        self.assertEqual(run.call_args.kwargs["env"], {"https_proxy": env["https_proxy"]})
+        self.network.assert_not_called()
+
     def test_a5_one_shot_requires_success_then_starts_only_manual_service(self):
         self.network.side_effect = self.serve
         args = ["--environment", "a5", "--notify", "off", "--mode", "script", "--pin-tested-wheel",

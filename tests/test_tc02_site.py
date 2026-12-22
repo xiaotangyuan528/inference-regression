@@ -13,6 +13,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/daily"))
 import tc02_site as site
+import site_layout
 
 
 class Site(unittest.TestCase):
@@ -23,6 +24,55 @@ class Site(unittest.TestCase):
         self.env = dict(UCM_NOTIFY_WHEN="always", UCM_DSH_API_KEY="example-key",
                         UCM_DSH_MODEL="example", UCM_DSH_UPSTREAM="https://example.invalid/v1/messages",
                         UCM_XIAOLUBAN_RECEIVER="user", UCM_XIAOLUBAN_TOKEN="example-token")
+
+    @unittest.skipUnless(os.name == "posix", "Linux file owner and modes")
+    def test_nightly_config_and_switches_preserve_other_site_options(self):
+        (self.folder / "nightly.json").write_bytes((ROOT / "config/a2-site.json").read_bytes())
+        env_file = self.folder / "daily.env"
+        env_file.write_bytes(site.TEMPLATE.read_bytes())
+        env_file.chmod(0o600)
+        with patch.dict(os.environ, {"UCM_INSTALL_NIGHTLY": "1", "UCM_INSTALL_UNATTENDED": "1",
+                                     "UCM_INSTALL_NOTIFY": "off"}, clear=True):
+            site.configure(env_file)
+            self.assertIn("UCM_DAILY_WHEEL_CHANNEL='nightly'", env_file.read_text())
+        site.settings(env_file, "--pin-wheel", "0.1.0rc13")
+        self.assertIn("UCM_DAILY_WHEEL_CHANNEL='candidate'", env_file.read_text())
+        self.assertIn("UCM_DAILY_REPLAY_WHEEL='0.1.0rc13'", env_file.read_text())
+        with env_file.open("a") as stream:
+            stream.write("UCM_CANDIDATE_MIRROR='https://example.org/cache'\n")
+            stream.write("https_proxy='http://proxy.invalid'\n")
+        site.settings(env_file, "--nightly")
+        text = env_file.read_text()
+        for key in ("UCM_DAILY_REPLAY_WHEEL", "UCM_CANDIDATE_MIRROR", "UCM_DAILY_WHEEL_MANIFEST_SHA256"):
+            self.assertFalse(any(line.startswith(key+"=") for line in text.splitlines()))
+        for key in ("UCM_RC_PUBLISH", "UCM_AUTO_BUILD", "UCM_DAILY_INSECURE_DOWNLOADS"):
+            self.assertIn(key + "='0'", text)
+        self.assertIn("https_proxy='http://proxy.invalid'", text)
+        self.assertIn("UCM_DAILY_WHEEL_CHANNEL='nightly'", text)
+        self.assertIn("UCM_NOTIFY_WHEN='off'", text)
+        site.settings(env_file, "--follow-latest")
+        self.assertIn("UCM_DAILY_WHEEL_CHANNEL='candidate'", env_file.read_text())
+        self.assertEqual(env_file.stat().st_mode & 0o777, 0o600)
+
+    @unittest.skipUnless(os.name == "posix", "Linux site layout")
+    def test_first_install_schedule_cannot_be_changed_by_environment_after_binding(self):
+        for nightly in (True, False):
+            checkout = self.folder / f"root-{nightly}"
+            dest = checkout / "deploy/daily"
+            dest.mkdir(parents=True)
+            for name in ("kvclient-daily.timer", "kvclient-nightly.timer", "kvclient-daily.service"):
+                (dest / name).write_bytes((ROOT / "deploy/daily" / name).read_bytes())
+            config = self.folder / f"site-{nightly}"
+            with patch.dict(os.environ, UCM_INSTALL_NIGHTLY=str(int(nightly))):
+                site_layout.bind(checkout, config)
+            with patch.dict(os.environ, UCM_INSTALL_NIGHTLY=str(int(not nightly))):
+                site_layout.bind(checkout, config)
+                timer = site_layout.render(checkout, config, "kvclient-daily.timer")
+                self.assertIn("03:00:00 Asia/Shanghai" if nightly else "01:00:00", timer)
+                self.assertIn("Unit=kvclient-daily.service", timer)
+                service = site_layout.render(checkout, config, "kvclient-daily.service")
+                self.assertIn(str(config / "daily.env"), service)
+                self.assertIn("scripts/daily/nightly.py", service)
 
     @unittest.skipUnless(os.name == "posix", "Linux file owner and modes")
     def test_script_installer_only_prompts_for_notification_and_ca(self):

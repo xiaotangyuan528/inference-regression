@@ -1,0 +1,251 @@
+"""Read-only GitHub Nightly selection. Never build, promote or follow a moving branch."""
+import hashlib
+import os
+from pathlib import Path
+import re
+import sys
+import tempfile
+import time
+from datetime import datetime
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tasks/daily"))
+import download
+import nightly_contract as contract
+from nightly_contract import require
+
+CHANNEL = "UCM_DAILY_WHEEL_CHANNEL"
+PAGE_SIZE = 100
+
+
+class NotReady(ValueError):
+    """Only absence and an in-progress producer can be retried."""
+
+
+def enabled(env):
+    channel = env.get(CHANNEL, "candidate")
+    require(channel in ("candidate", "nightly"), f"{CHANNEL} 仅支持 nightly 或 candidate")
+    return channel == "nightly"
+
+
+def check_policy(env, environment):
+    contract.target(environment)
+    if (env.get("UCM_DAILY_REPLAY_WHEEL") or env.get("UCM_CANDIDATE_MIRROR")
+            or env.get(contract.WHEEL.pin) or env.get("GIT_SSL_NO_VERIFY")
+            or any(env.get(k, "0") != "0" for k in (
+                "UCM_DAILY_INSECURE_DOWNLOADS", "UCM_AUTO_BUILD", "UCM_RC_PUBLISH",
+                "HARNESS_ALLOW_INSECURE_TLS"))):
+        raise ValueError("Nightly 只读取包需要可信 HTTPS。请取消固定版本、旧摘要、镜像源、"
+                         "证书例外和写入选项，或使用 tc02.sh settings --nightly")
+
+
+def api(path, get):
+    root = "https://api.github.com/repos/" + contract.repository()
+    return contract.decode(get(root + path, limit=8 * 1024**2))
+
+
+def latest(day, get):
+    """Check every page. Release order is unrelated to the integer build sequence."""
+    start = contract.prefix(day)
+    matches = {}
+    for page in range(1, 26):
+        releases = api(f"/releases?per_page={PAGE_SIZE}&page={page}", get)
+        require(isinstance(releases, list), "公开 Release 列表无效")
+        for row in releases:
+            require(isinstance(row, dict), "Release 条目无效")
+            if row.get("draft") is True:
+                continue
+            tag = row.get("tag_name")
+            require(isinstance(tag, str), "Release 标签无效")
+            if not tag.startswith(start):
+                continue
+            match = re.fullmatch(re.escape(start) + r"(?:-([1-9][0-9]{0,2}))?", tag)
+            require(match is not None, "当日标签格式错误")
+            number = int(match[1] or 1)
+            require(number not in matches and tag == contract.identity(day, number)[0],
+                    "当日编号重复或标签不规范")
+            matches[number] = row
+        if len(releases) < PAGE_SIZE:
+            break
+    else:
+        raise ValueError("Nightly 列表过长，尚未核对全部 Release")
+    if not matches:
+        raise NotReady(f"北京时间 {day} 暂无公开的 KV Client Nightly，未改用旧版或 RC")
+    n = max(matches)
+    row = matches[n]
+    require(row.get("draft") is False and row.get("prerelease") is True, "最新 Nightly 发布类型不匹配")
+    return n, row
+
+
+def check_asset_index(assets, tag, filename):
+    names = {contract.WHEEL.manifest, contract.SUMS, filename}
+    require(isinstance(assets, dict) and assets.keys() == names,
+            "需要同一 Release 的 Wheel、wheel-result.json 和 SHA256SUMS")
+    seen = set()
+    for name, item in assets.items():
+        limit = 128 * 1024**2 if name == filename else 65536
+        require(isinstance(item, dict) and type(item.get("id")) is int and item["id"] > 0
+                and item["id"] not in seen and type(item.get("size")) is int and 0 < item["size"] <= limit
+                and isinstance(item.get("sha256"), str) and re.fullmatch(contract.HEX, item["sha256"]),
+                "附件 ID、大小或摘要异常")
+        seen.add(item["id"])
+        contract.asset_url(item.get("url"), tag, name)
+
+
+def assets_for(row, filename):
+    tag = row["tag_name"]
+    assets = {}
+    require(type(row.get("id")) is int and row["id"] > 0, "Release ID 无效")
+    require(isinstance(row.get("assets"), list), "Release 附件格式无效")
+    for entry in row["assets"]:
+        require(isinstance(entry, dict) and isinstance(entry.get("name"), str), "Release 附件无效")
+        name = entry["name"]
+        require(name not in assets and entry.get("state") == "uploaded",
+                "Release 附件集合不完整、重复或状态无效")
+        require(isinstance(entry.get("digest"), str) and entry["digest"].startswith("sha256:"),
+                "附件缺少 SHA-256")
+        assets[name] = dict(id=entry.get("id"), url=entry.get("browser_download_url"),
+                            size=entry.get("size"), sha256=entry["digest"][7:])
+    check_asset_index(assets, tag, filename)
+    return assets
+
+
+def verify_assets(assets, data):
+    filename = data["filename"]
+    check_asset_index(assets, data["tag"], filename)
+    require(assets[filename]["sha256"] == data["sha256"] and
+            assets[contract.SUMS]["sha256"] == hashlib.sha256(contract.sums(data)).hexdigest(),
+            "Wheel 摘要、清单与 SHA256SUMS 不一致")
+
+
+def verify_run(row, data, get):
+    """Publishing can be retried against the original successful build artifact."""
+    sha = data["workflow_sha"]
+    require(row["target_commitish"] == sha, "Release 提交不符")
+    ref = api("/git/ref/tags/" + data["tag"], get)
+    require(ref["ref"] == "refs/tags/" + data["tag"] and ref["object"]["type"] == "commit"
+            and ref["object"]["sha"] == sha, "标签与出包提交不一致")
+    run = api(f"/actions/runs/{data['run_id']}", get)
+    require(type(run["id"]) is int and run["id"] == data["run_id"] and run["head_sha"] == sha
+            and run["path"] == data["workflow_file"]
+            and run["head_branch"] == contract.policy()["workflow_branch"]
+            and run["head_repository"]["full_name"] == run["repository"]["full_name"] == contract.repository()
+            and run["event"] in ("schedule", "workflow_dispatch")
+            and type(run["run_attempt"]) is int and run["run_attempt"] >= data["run_attempt"],
+            "出包工作流、来源仓库、触发事件或构建轮次不匹配")
+    require(isinstance(run.get("created_at"), str), "出包任务缺少创建时间")
+    when = datetime.fromisoformat(run["created_at"].replace("Z", "+00:00"))
+    require(when.tzinfo and contract.business_date(when.timestamp()) == data["business_date"],
+            "出包任务创建日与标签不一致")
+    if run["status"] in ("queued", "in_progress", "waiting", "pending", "requested"):
+        raise NotReady("Nightly 出包工作流尚未结束")
+    require(run["status"] == "completed" and run["conclusion"] == "success", "Nightly 出包工作流未通过")
+    return dict(event=run["event"], published_attempt=run["run_attempt"])
+
+
+def resolve(day, environment, *, get=None):
+    get = get or download.fetch
+    contract.target(environment)
+    n, row = latest(day, get)
+    tag, version = contract.identity(day, n)
+    directory = contract.base(tag)
+    assets = assets_for(row, contract.WHEEL.filename.format(version=version))
+
+    def small(name):
+        asset = assets[name]
+        raw = get(asset["url"], limit=asset["size"])
+        require(len(raw) == asset["size"] and hashlib.sha256(raw).hexdigest() == asset["sha256"],
+                name + " 内容与 Release 不匹配")
+        return raw
+
+    raw = small(contract.WHEEL.manifest)
+    data = contract.validate(contract.decode(raw), directory, environment)
+    verify_assets(assets, data)
+    require(small(contract.SUMS) == contract.sums(data), "校验文件内容不匹配")
+    proof = verify_run(row, data, get)
+    candidate = {k: data[k] for k in ("source_sha", "version", "filename", "sha256")}
+    candidate.update(base=directory, lock=assets[contract.WHEEL.manifest]["sha256"],
+                     nightly=dict(release_id=row["id"], environment=environment, assets=assets,
+                                  tag=tag, business_date=day, sequence=n, run_id=data["run_id"],
+                                  run_attempt=data["run_attempt"], workflow_sha=data["workflow_sha"], **proof))
+    print(f"NIGHTLY={tag} VERSION={version} SOURCE={data['source_sha']} "
+          f"RELEASE_ID={row['id']} BUILD_RUN={data['run_id']} SHA256={data['sha256']}", flush=True)
+    return dict(source=data["source_sha"], candidates={"wheel": candidate},
+                repositories={"wheel": dict(status="ready", phase="nightly", version=version)})
+
+
+def select(started, environment, *, wait=0, interval=300):
+    day = contract.business_date(started)
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            return resolve(day, environment)
+        except NotReady as exc:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise
+            print(str(exc) + "，等待下一轮检查。", flush=True)
+            time.sleep(min(interval, remaining))
+
+
+def verify_candidate(item, data):
+    proof = item["nightly"]
+    contract.validate(data, item["base"], proof["environment"])
+    verify_assets(proof["assets"], data)
+    require(all(type(proof.get(k)) is int and proof[k] > 0 for k in (
+                "release_id", "sequence", "run_id", "run_attempt", "published_attempt"))
+            and all(proof[k] == data[k] for k in ("tag", "business_date", "sequence", "run_id",
+                                              "run_attempt", "workflow_sha"))
+            and all(item[k] == data[k] for k in ("source_sha", "filename", "sha256", "version"))
+            and proof["assets"][contract.WHEEL.manifest]["sha256"] == item["lock"]
+            and proof["event"] in ("schedule", "workflow_dispatch")
+            and proof["published_attempt"] >= data["run_attempt"],
+            "归档记录与锁定的 Nightly 不匹配")
+
+
+def stage(item, output, source):
+    """Recheck the frozen URLs and digests. Never re-select after a batch starts."""
+    proof = item["nightly"]
+    tag, version = contract.identity(proof["business_date"], proof["sequence"])
+    filename = contract.WHEEL.filename.format(version=version)
+    require(item["base"] == contract.base(tag) and proof["tag"] == tag
+            and item["version"] == version and item["filename"] == filename and item["source_sha"] == source,
+            "锁定的包名、源码或标签异常")
+    assets = proof["assets"]
+    check_asset_index(assets, tag, filename)
+    output.mkdir()
+    with tempfile.TemporaryDirectory(dir=output) as tmp:
+        staged = Path(tmp)
+        for name in (contract.WHEEL.manifest, contract.SUMS):
+            entry = assets[name]
+            raw = download.fetch(entry["url"], limit=entry["size"])
+            require(len(raw) == entry["size"] and hashlib.sha256(raw).hexdigest() == entry["sha256"],
+                    "选包后附件发生变化")
+            (staged / name).write_bytes(raw)
+        data = contract.decode((staged / contract.WHEEL.manifest).read_bytes())
+        verify_candidate(item, data)
+        entry = assets[filename]
+        wheel = staged / filename
+        digest = download.fetch(entry["url"], target=wheel, max_bytes=entry["size"])
+        require(wheel.stat().st_size == entry["size"] and digest == item["sha256"], "Wheel 摘要或大小不符")
+        download.download(item["base"], output, expected_source=source, lock=item["lock"],
+                          staged=staged, allow_flat=True)
+
+
+def verify_public(environment="a2"):
+    """No systemd, GPU, Docker, installation or posting. Exercise the production downloader."""
+    import releases
+    if os.getenv("UCM_CA_BUNDLE"):
+        os.environ["SSL_CERT_FILE"] = os.environ["UCM_CA_BUNDLE"]
+    result = select(time.time(), environment)
+    with tempfile.TemporaryDirectory() as tmp:
+        releases.stage("wheel", result["candidates"]["wheel"], Path(tmp) / "wheel", result["source"], "")
+    print("NIGHTLY_DOWNLOAD=verified 仅完成取包和静态核对，未启动推理。")
+
+
+if __name__ == "__main__":
+    try:
+        verify_public()
+    except (ValueError, KeyError, OSError, TypeError, RuntimeError) as exc:
+        print(f"NIGHTLY_DOWNLOAD=incomplete {exc}", file=sys.stderr)
+        sys.exit(2)

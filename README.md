@@ -1,14 +1,16 @@
 # 推理回归测试框架原型
 
+**A2 读取 KV Client Nightly**　[出包审查与运行说明](docs/nightly-wheel.md) · [下载本版 install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261222.3/install.py)。先执行 `python3 install.py --verify-nightly` 只读验包。当天有合格制品后，新站点执行 `python3 install.py --nightly --environment a2 --image 660ce23a8357 --mode script --notify off --import-https-proxy-if-set --run`。暂时没有公开包时返回未完成。此渠道仅支持 A2 的 FAKE Wheel。
+
 **A5 首次安装**　[安装说明与下载](docs/tc02-download.md)。已在 A5 手动验证 rc13 写入 4/4、回读 6/6。核对本版 `install.py` 后，在已有镜像和 W8A8 权重的宿主机执行 `/usr/bin/python3 install.py --environment a5 --mode script --notify off --pin-tested-wheel --import-https-proxy-if-set --run`。安装成功后手动触发一次，保留固定版本。参见[问题复盘与证据](docs/tc02-a5-trial.md)。
 
 **已安装站点**　[升级说明](docs/tc02-download.md#更新已有站点)。在本版安装目录执行 `python3 daily.py replay 0.1.0rc16 --case TC-02` 可单独验证新包，不改变每天的版本策略。`python3 daily.py report --verify` 核对归档。正式服务运行后可附加 `--service` 区分服务完成、定时触发和故障恢复。
 
 **A2 已部署站点**　[升级 .5、.6、.7](docs/tc02-download.md#更新已有站点) · [配置代理、通知和下载证书](docs/tc02-download.md#已有站点的通知代理和证书)。新装默认关闭通知，原站点保留原设置。
 
-**A2 首次部署**　[下载 install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261222.2/install.py)，在 A2 宿主机以 root 运行 `python3 install.py --mode script`。新安装默认用脚本编排，不需要 DSH 网关。预检通过后执行 `python3 /opt/inference-regression/daily.py run`。只需转移文件时，用 `python3 install.py --download-only` 生成目录，到 A2 后运行同一安装命令。首次部署默认检查 `/data/models/MiniMax-M2.7-w8a8-QuaRot`，权重直接存放在 `/data/models` 也支持。先检查可运行 `python3 install.py --check --image 本机基础镜像`，已有站点使用 `python3 install.py --check`。不会自动启用定时器。
+**A2 首次部署**　[下载 install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261222.3/install.py)，在 A2 宿主机以 root 运行 `python3 install.py --mode script`。新安装默认用脚本编排，不需要 DSH 网关。预检通过后执行 `python3 /opt/inference-regression/daily.py run`。只需转移文件时，用 `python3 install.py --download-only` 生成目录，到 A2 后运行同一安装命令。首次部署默认检查 `/data/models/MiniMax-M2.7-w8a8-QuaRot`，权重直接存放在 `/data/models` 也支持。先检查可运行 `python3 install.py --check --image 本机基础镜像`，已有站点使用 `python3 install.py --check`。不会自动启用定时器。
 
-[A5 / A2 手动试跑](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261222.2/manual-tc02.sh) · [TC-02 安装包和 SHA-256](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261222.2) · [下载、安装与定时验收](docs/tc02-download.md)。宿主机无需 GitHub 写权限。
+[A5 / A2 手动试跑](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261222.3/manual-tc02.sh) · [TC-02 安装包和 SHA-256](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261222.3) · [下载、安装与定时验收](docs/tc02-download.md)。宿主机无需 GitHub 写权限。
 
 控制层按 Workflow 协调环境和任务，支持确定性编排与受约束的 Agent 决策。
 每日看护使用固定 Docker 镜像，支持脚本和 DSH。首次部署只启用 TC-02，普通每日任务按上游 develop 提交选包，显式固定版本时按清单复验。其余四组独立验证后逐组加入。部分用例通过不会触发周级 RC。GitHub 写入默认关闭，A2 定时全流程待验收。

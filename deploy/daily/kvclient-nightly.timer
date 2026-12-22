@@ -1,0 +1,10 @@
+[Unit]
+Description=KV Client daily regression after the 02:00 Asia/Shanghai Nightly build
+
+[Timer]
+OnCalendar=*-*-* 03:00:00 Asia/Shanghai
+Persistent=false
+Unit=kvclient-daily.service
+
+[Install]
+WantedBy=timers.target

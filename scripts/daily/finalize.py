@@ -33,6 +33,7 @@ output = run / "output"
 artifacts = {}
 for key, relative in {
     "commit": "ucm-commit.txt", "wheelChecksum": "wheel.sha256",
+    "nightlyChecksums": "SHA256SUMS", "nightlyInstall": "runtime/nightly-install.json",
     "pluginManifest": "mooncake-result.json", "pluginChecksum": "mooncake.sha256",
     "pluginFiles": "runtime/plugin-files.json", "pluginIdentity": "plugin.sha256",
     ("pluginDirectory" if (output / "mooncake-result.json").exists() else "wheelDirectory"): "dist", "wheelManifest": "wheel-result.json", "buildOptions": "build-options.txt",

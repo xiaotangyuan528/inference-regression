@@ -269,15 +269,28 @@ def layout_paths(root, site):
     return root, site
 
 
+def verify_nightly(root, ca=None):
+    """Use the consumer from this exact revision, with no host provisioning or GPU use."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("UCM_", "GIT_"))
+           and k not in ("GH_TOKEN", "GITHUB_TOKEN", "PYTHONPATH", "PYTHONHOME")}
+    if ca:
+        env["UCM_CA_BUNDLE"] = str(Path(ca).resolve(strict=True))
+    command = [sys.executable, "-I", "-B", "-X", "utf8", str(root / "scripts/daily/nightly_wheel.py")]
+    return subprocess.run(command, env=env, cwd=root).returncode
+
+
 def main(argv=None):
     global ROOT, SITE
     parser = argparse.ArgumentParser(description="首次部署固定 Docker 环境并预检站点配置")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--download-only", action="store_true", help="仅取包和校验，生成可转移目录")
     mode.add_argument("--verify-only", action="store_true", help="仅校验本地部署包，不联网")
+    mode.add_argument("--verify-nightly", action="store_true",
+                      help="只读下载并校验北京时间当天最新 A2 Nightly，无需 Docker、NPU 或安装服务")
     mode.add_argument("--check", action="store_true", help="仅检查首次安装输入或已有站点，不安装或启用服务")
     mode.add_argument("--run", action="store_true", help="安装和预检成功后手动启动一次服务，保持定时器原状")
     wheel = parser.add_mutually_exclusive_group()
+    wheel.add_argument("--nightly", action="store_true", help="新站点每日只读获取当天最新成功的 KV Client Nightly")
     wheel.add_argument("--pin-wheel", metavar="VERSION", help="新装时固定到随包收录的指定候选版本，仅供联调")
     wheel.add_argument("--pin-tested-wheel", action="store_true",
                         help="新装单组站点固定使用部署包中已验证的 Wheel，禁用自动选新及发布")
@@ -322,12 +335,20 @@ def main(argv=None):
 
 
 def run(args):
-    deploying = not (args.download_only or args.verify_only)
+    deploying = not (args.download_only or args.verify_only or args.verify_nightly)
     custom = any(value is not None for value in (args.case, args.mode, args.model, args.image, args.work_root, args.notify, args.notify_channel, args.site,
                                                       args.environment))
     if args.pin_wheel is not None and not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+rc[0-9]+", args.pin_wheel):
         raise ValueError("--pin-wheel 需要完整候选版本号")
     pinned = args.pin_tested_wheel or args.pin_wheel is not None
+    if args.nightly and (not deploying or (SITE / "nightly.json").exists() or (SITE / "daily.env").exists()
+                         or args.site_insecure_downloads):
+        raise ValueError("--nightly 用于可信 HTTPS 新站点。已有站点请用 deploy/daily/tc02.sh settings --nightly")
+    if args.verify_nightly and (custom or pinned or args.install_root or args.site_dir or args.import_https_proxy
+                                or args.import_https_proxy_if_set or args.site_insecure_downloads):
+        raise ValueError("--verify-nightly 不安装站点，不接受固定版本或站点设置")
+    if args.verify_nightly and not COMMIT:
+        return verify_nightly(Path(__file__).resolve().parent, args.ca_bundle or os.getenv("UCM_CA_BUNDLE"))
     if args.case is not None and not re.fullmatch("TC-[0-9]{2,6}", args.case):
         raise ValueError("--case 需要用例编号，如 TC-02")
     if pinned and (not deploying or args.check or (args.site and not args.site.is_file())
@@ -358,7 +379,7 @@ def run(args):
     if (args.notify or args.notify_channel) and args.check:
         raise ValueError(f"通知选项只用于首次安装。已有站点请修改 {SITE}/daily.env 的 UCM_NOTIFY_WHEN 和 UCM_NOTIFY_CHANNEL")
     if deploying:
-        unattended = (pinned or args.run) and args.mode != "dsh" and (
+        unattended = (pinned or args.nightly or args.run) and args.mode != "dsh" and (
             args.notify in (None, "off") or (bool(args.notify_channel) and not sys.stdin.isatty()))
         if unattended:
             check_host(check_only=args.check, unattended=True)
@@ -390,6 +411,14 @@ def run(args):
             raise ValueError("UCM_DAILY_INSECURE_DOWNLOADS 只接受 0 或 1")
         archive = obtain(Path(name), source, ca, insecure=args.insecure_downloads or flag == "1")
         kit = unpack(archive)
+        if args.verify_nightly:
+            root = Path(name) / "consumer"
+            subprocess.run(["git", "clone", "--quiet", "--no-local", "--single-branch", "--branch",
+                            (kit / "framework-branch.txt").read_text().strip(),
+                            str(kit / "framework.bundle"), str(root)], check=True)
+            if subprocess.check_output(["git", "-C", root, "rev-parse", "HEAD"], text=True).strip() != COMMIT:
+                raise ValueError("用于验包的框架与部署包提交不符")
+            return verify_nightly(root, ca)
         if args.download_only:
             dest = Path(tempfile.mkdtemp(prefix="tc02-a2.", dir=Path.cwd()))
             shutil.copyfile(Path(__file__).resolve(), dest / "install.py")
@@ -408,6 +437,8 @@ def run(args):
                        if v is not None}
             if pinned:
                 options["UCM_INSTALL_PIN_WHEEL"] = args.pin_wheel or "1"
+            if args.nightly:
+                options["UCM_INSTALL_NIGHTLY"] = "1"
             if unattended:
                 options["UCM_INSTALL_UNATTENDED"] = "1"
                 if ca:

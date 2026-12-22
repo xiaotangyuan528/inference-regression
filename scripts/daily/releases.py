@@ -15,6 +15,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tasks/daily"))
 from download import download, fetch, file_sha256, validate
 import artifact_mirror
 import artifact_sources
+import nightly_wheel
+import nightly_contract
 
 ROOT = builder.OWNER
 
@@ -93,19 +95,38 @@ def select(names, mc_sha, rows=None):
     return result
 
 
-def verify_local(kind, item, output):
+def verify_local(kind, item, output, *, installed=False):
     """Re-check the exact bytes admitted to a case, including partial daily batches."""
     raw = (output / f"{kind}-result.json").read_bytes()
     data = validate(raw, item["base"], kind == "mooncake", item["source_sha"], item.get("mooncake_sha"))
+    if "nightly" in item or data.get("build_type") == "nightly":
+        if kind != "wheel" or "nightly" not in item:
+            raise ValueError("Missing Nightly release identity")
+        nightly_wheel.verify_candidate(item, data)
+        for name, asset in item["nightly"]["assets"].items():
+            path = output / ("dist" if name == data["filename"] else ".") / name
+            if path.is_symlink() or not path.is_file() or path.stat().st_size != asset["size"]:
+                raise ValueError("Archived Nightly asset missing or size mismatch: " + name)
+        sums = output / nightly_contract.SUMS
+        if sums.read_bytes() != nightly_contract.sums(data):
+            raise ValueError("Archived Nightly SHA256SUMS mismatch")
     if (hashlib.sha256(raw).hexdigest() != item["lock"]
             or any(data[k] != item[k] for k in ("version", "sha256", "filename"))
             or (output / "ucm-commit.txt").read_text().strip() != item["source_sha"]
             or file_sha256(output / "dist" / data["filename"]) != data["sha256"]):
         raise ValueError("Candidate archive, version or source mismatch")
+    if installed and "nightly" in item:
+        nightly_contract.install_evidence(output, data)
 
 
 def stage(kind, item, output, source, interface, *, manifest_sha=None, staged=None, mirror=""):
     """Download once on the host before any case is assigned a container."""
+    if "nightly" in item:
+        if kind != "wheel" or mirror or manifest_sha or staged:
+            raise ValueError("Nightly requires a trusted public Wheel")
+        nightly_wheel.stage(item, output, source)
+        verify_local(kind, item, output)
+        return
     expected = release_base(kind, item["version"])
     if mirror:
         if manifest_sha or staged or mirror != artifact_mirror.configured({artifact_mirror.KEY: mirror}):
@@ -127,6 +148,9 @@ def verify_packages(selection):
     for kind, item in selection.items():
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp)
+            if "nightly" in item:
+                stage(kind, item, output / "wheel", item["source_sha"], "")
+                continue
             download(item["base"], output, plugin=kind == "mooncake", lock=item["lock"],
                      expected_source=item["source_sha"], expected_mc=item.get("mooncake_sha"))
             verify_local(kind, item, output)

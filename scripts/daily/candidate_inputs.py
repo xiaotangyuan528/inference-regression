@@ -10,6 +10,7 @@ import delivery
 from batch_record import ERRORS
 import public_downloads
 import releases
+import nightly_wheel
 import artifact_mirror
 from download import validate
 
@@ -37,8 +38,22 @@ def local_item(kind, folder, pin, interface):
     return releases.selection(data, base, pin)
 
 
-def select(options, kinds, env, folder, cfg, check, pins):
+def select(options, kinds, env, folder, cfg, check, pins, *, started=None, timed=False):
     interface = cfg.get("mooncake_sha", "")
+    if nightly_wheel.enabled(env) and not (options.local or options.version):
+        environment = cfg.get("environment")
+        nightly_wheel.check_policy(env, environment)
+        if "wheel" not in kinds or pins:
+            raise ValueError("Nightly 需要启用 Wheel 用例及可信 HTTPS")
+        wait = cfg.get("build_wait_seconds", 3000) if timed and not check else 0
+        # Polling public Releases also reads tag and build metadata. Keep anonymous requests bounded.
+        interval = max(300, cfg.get("build_poll_seconds", 300))
+        result = nightly_wheel.select(time.time() if started is None else started, environment,
+                                      wait=wait, interval=interval)
+        for kind in kinds - {"wheel"}:
+            result["repositories"][kind] = dict(status="incomplete", phase="selection",
+                                                error="当前 Nightly 仅提供 KV Client Wheel")
+        return result
     mirror = "" if options.local else artifact_mirror.configured(env)
     if mirror:
         return artifact_mirror.resolve(mirror, kinds, interface, releases.selection, options.version)

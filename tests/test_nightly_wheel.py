@@ -1,0 +1,435 @@
+"""Offline producer/consumer boundary tests. No publish, Docker, token or device."""
+import base64
+from contextlib import redirect_stderr, redirect_stdout
+from copy import deepcopy
+from importlib.metadata import Distribution
+import hashlib
+import io
+import json
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+import time
+import unittest
+from unittest.mock import patch
+from urllib.parse import quote
+from zipfile import ZipFile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts/daily"))
+
+import nightly
+import nightly_wheel as provider
+import nightly_contract as contract
+import download
+import releases
+from run_options import Selection
+
+DAY = "20261222"
+OWNER = "xiaotangyuan528/unified-cache-management"
+API = "https://api.github.com/repos/" + OWNER
+BUILD = "a" * 40
+SOURCE = "b" * 40
+IMAGE = "sha256:7f4a0c0454393a99b696b7b941ae855a97928a470a659b4c0159c25bc54aa00f"
+ENV = {"UCM_DAILY_WHEEL_CHANNEL": "nightly", "UCM_NOTIFY_WHEN": "off"}
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def pack(version, edit=None):
+    # Only the container format is represented. Test data is never installed or imported.
+    root = f"uc_manager_kvclient_fake-{version}.dist-info/"
+    elf = b"\x7fELF\x02\x01" + bytes(10) + b"\x03\x00\xb7\x00"
+    files = {"ucm/store/asu/" + name: elf for name in contract.LIBRARIES}
+    files.update({
+        root + "METADATA": f"Name: uc-manager-kvclient-fake\nVersion: {version}\n\n".encode(),
+        root + "WHEEL": b"Root-Is-Purelib: false\nTag: cp312-cp312-linux_aarch64\n",
+        "ucm/__init__.py": b"",
+        "ucm/shared/trans/ucmtrans.cpython-312-aarch64-linux-gnu.so": elf,
+        "ucm/shared/metrics/libmetrics.so": elf,
+    })
+    index = []
+    for name, content in files.items():
+        value = base64.urlsafe_b64encode(hashlib.sha256(content).digest()).decode().rstrip("=")
+        index.append(f"{name},sha256={value},{len(content)}\n")
+    files[root + "RECORD"] = ("".join(index) + root + "RECORD,,\n").encode()
+    if edit:
+        edit(files, root)
+    buffer = io.BytesIO()
+    with ZipFile(buffer, "w") as archive:
+        for name, content in files.items():
+            archive.writestr(name, content)
+    return buffer.getvalue()
+
+
+class Feed:
+    def __init__(self):
+        self.rows, self.replies, self.calls = [], {}, []
+
+    def add(self, n=1, day=DAY, *, change=None, edit=None, bundle=None):
+        if bundle is None:
+            tag = "kvclient-nightly/develop-" + day + (f"-{n}" if n > 1 else "")
+            version = f"0.1.0.dev{day}{n:03d}+develop"
+            filename = f"uc_manager_kvclient_fake-{version}-cp312-cp312-linux_aarch64.whl"
+            raw = pack(version, edit)
+            data = dict(schema_version=2, distribution="uc-manager-kvclient-fake", version=version,
+                        filename=filename, sha256=digest(raw), build_type="nightly", tag=tag,
+                        business_date=day, sequence=n, runtime="ascend", backend="FAKE",
+                        platform="linux_aarch64", python_abi="cp312", chip="A2", cann="9.1.0",
+                        ucm_version="0.11.0", providers=dict(compiled=["FAKE"], validated=[]),
+                        source_repository="ModelEngine-Group/unified-cache-management", source_branch="develop",
+                        source_sha=SOURCE, workflow_sha=BUILD, workflow_repository=OWNER,
+                        workflow_file=".github/workflows/kvclient-wheel.yml", run_id=3100+n, run_attempt=1,
+                        builder_digest=IMAGE, runtime_digest=IMAGE)
+            if change:
+                change(data)
+            blobs = {"wheel-result.json": json.dumps(data).encode(), filename: raw,
+                     "SHA256SUMS": f"{digest(raw)}  {filename}\n".encode()}
+        else:
+            blobs = {f.name: f.read_bytes() for f in bundle.iterdir() if f.is_file()}
+            data = json.loads(blobs["wheel-result.json"])
+            day, tag = data["business_date"], data["tag"]
+        row = dict(id=33+n, draft=False, prerelease=True, tag_name=tag, assets=[],
+                   target_commitish=data["workflow_sha"])
+        for i, (name, content) in enumerate(blobs.items()):
+            url = f"https://github.com/{OWNER}/releases/download/{quote(tag, safe='')}/{quote(name)}"
+            row["assets"].append(dict(browser_download_url=url, state="uploaded", name=name, id=5*n+i,
+                                      size=len(content), digest="sha256:" + digest(content)))
+            self.replies[url] = content
+        self.rows.append(row)
+        self.ref = dict(ref="refs/tags/" + tag, object=dict(sha=data["workflow_sha"], type="commit"))
+        self.run = dict(id=data["run_id"], head_sha=data["workflow_sha"], head_branch="develop",
+                        path=".github/workflows/kvclient-wheel.yml", event="schedule", status="completed",
+                        run_attempt=data["run_attempt"], conclusion="success", repository=dict(full_name=OWNER),
+                        head_repository=dict(full_name=OWNER), created_at=f"{day[:4]}-{day[4:6]}-{day[6:]}T01:00:00Z")
+        self.replies[API + "/git/ref/tags/" + tag] = self.ref
+        self.replies[API + "/actions/runs/" + str(data["run_id"])] = self.run
+        return row
+
+    def get(self, url, *, target=None, max_bytes=None, limit=65536):
+        self.calls.append(url)
+        if url.startswith(API + "/releases?per_page=100&page="):
+            offset = 100 * (int(url.rsplit("=", 1)[-1])-1)
+            return json.dumps(self.rows[offset:offset+100]).encode()
+        value = self.replies[url]
+        if not isinstance(value, bytes):
+            value = json.dumps(value).encode()
+        if target is None:
+            if len(value) > limit:
+                raise ValueError("size")
+            return value
+        if len(value) > max_bytes:
+            raise ValueError("size")
+        target.write_bytes(value)
+        return digest(value)
+
+
+class NightlyTests(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.feed = Feed()
+        for manager in (redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()),
+                        patch.object(download, "fetch", side_effect=self.feed.get)):
+            manager.__enter__()
+            self.addCleanup(manager.__exit__, None, None, None)
+
+    def choose(self):
+        return provider.resolve(DAY, "a2")["candidates"]["wheel"]
+
+    def test_local_midnight_and_version_boundaries(self):
+        self.assertEqual(contract.business_date(1797868799), "20261221")
+        self.assertEqual(contract.business_date(1797868800), DAY)
+        for n in [1, 2, 10, 999]:
+            tag, version = contract.identity(DAY, n)
+            self.assertEqual(version, f"0.1.0.dev20261222{n:03d}+develop")
+            self.assertEqual(tag, "kvclient-nightly/develop-20261222" + ("" if n == 1 else f"-{n}"))
+        for n in [0, True, -1, "1", 1000]:
+            with self.assertRaises(ValueError):
+                contract.identity(DAY, n)
+
+    def test_selects_latest_by_number_not_order_and_rechecks_staged_bytes(self):
+        self.feed.add(10)
+        self.feed.rows[:0] = [dict(tag_name=f"other-{n}") for n in range(110)]
+        self.feed.add(2)
+        self.feed.add(11)["draft"] = True
+        self.feed.add(1)
+        item = self.choose()
+        self.assertEqual(item["nightly"]["sequence"], 10)
+        self.assertFalse(any(url.endswith(".whl") for url in self.feed.calls))
+        self.feed.add(15)
+        host, docker = self.root / "host", self.root / "container"
+        docker.mkdir()
+        releases.stage("wheel", item, host, SOURCE, "")
+        self.assertEqual(len([u for u in self.feed.calls if u.endswith(".whl")]), 1)
+        download.download(item["base"], docker, staged=host, lock=item["lock"], expected_source=SOURCE)
+        releases.verify_local("wheel", item, docker)
+        self.assertEqual((docker / "dist" / item["filename"]).read_bytes(),
+                         (host / "dist" / item["filename"]).read_bytes())
+        self.assertEqual(len([u for u in self.feed.calls if u.endswith(".whl")]), 1)
+        (docker / "SHA256SUMS").write_bytes(b"invalid")
+        with self.assertRaises(ValueError):
+            releases.verify_local("wheel", item, docker)
+        (host / "dist" / item["filename"]).write_bytes(b"changed")
+        with self.assertRaises(ValueError):
+            download.download(item["base"], docker, staged=host, lock=item["lock"], expected_source=SOURCE)
+
+    def test_drafts_can_lack_tags_but_invalid_public_data_stops_selection(self):
+        self.feed.add()
+        self.feed.rows.append(dict(draft=True, tag_name=None))
+        self.assertEqual(self.choose()["nightly"]["sequence"], 1)
+        for bad in (None, ["tag"], {}, dict(draft=False, tag_name=None), self.feed.rows[0]):
+            self.feed.rows.append(bad)
+            with self.subTest(bad=type(bad)), self.assertRaises(ValueError):
+                self.choose()
+            self.feed.rows.pop()
+
+    def test_reject_modified_asset_and_publication_evidence(self):
+        self.feed.add()
+        item = self.choose()
+        host = self.root / "host"
+        releases.stage("wheel", item, host, SOURCE, "")
+        for key in ("release_id", "sequence", "run_id", "run_attempt", "published_attempt"):
+            changed = deepcopy(item)
+            changed["nightly"][key] = True
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                releases.verify_local("wheel", changed, host)
+        for name in item["nightly"]["assets"]:
+            for key, value in (("id", 0), ("size", 1), ("sha256", "f" * 64), ("url", None)):
+                changed = deepcopy(item)
+                changed["nightly"]["assets"][name][key] = value
+                with self.subTest(name=name, key=key), self.assertRaises(ValueError):
+                    releases.verify_local("wheel", changed, host)
+        changed = deepcopy(item)
+        changed["nightly"]["assets"]["SHA256SUMS"]["id"] = item["nightly"]["assets"][item["filename"]]["id"]
+        with self.assertRaises(ValueError):
+            releases.verify_local("wheel", changed, host)
+
+    def test_absence_never_falls_back_to_yesterday_or_rc(self):
+        self.feed.add(day="20261221")
+        self.feed.rows.append(dict(tag_name="kvclient-ascend-0.1.0rc16"))
+        with self.assertRaises(provider.NotReady):
+            self.choose()
+
+    def test_post_installation_requires_matching_module_libraries_and_archived_evidence(self):
+        self.feed.add()
+        item = self.choose()
+        output = self.root / "out"
+        releases.stage("wheel", item, output, SOURCE, "")
+        target = output / "runtime"
+        target.mkdir()
+        data = json.loads((output / "wheel-result.json").read_bytes())
+        with ZipFile(output / "dist" / item["filename"]) as package:
+            package.extractall(target)
+        dist = Distribution.at(next(target.glob("*.dist-info")))
+        module = target / "ucm/__init__.py"
+        other = self.root / "other.py"
+        other.write_bytes(b"")
+        lib = target / "ucm/store/asu/libasustore.so"
+        original = lib.read_bytes()
+        with patch("importlib.metadata.distribution", return_value=dist):
+            with self.assertRaises(ValueError):
+                contract.install_evidence(output, data, other)
+            lib.write_bytes(b"old")
+            with self.assertRaises(ValueError):
+                contract.install_evidence(output, data, module)
+            lib.write_bytes(original)
+            with self.assertRaises(ValueError):
+                releases.verify_local("wheel", item, output, installed=True)
+            contract.install_evidence(output, data, module)
+        releases.verify_local("wheel", item, output, installed=True)
+        (target / "nightly-install.json").write_bytes(b"{}")
+        with self.assertRaises(ValueError):
+            releases.verify_local("wheel", item, output, installed=True)
+
+    def test_unfinished_publication_is_only_retryable_state(self):
+        self.feed.add()
+        self.feed.run.update(status="in_progress", conclusion=None)
+        with self.assertRaises(provider.NotReady):
+            self.choose()
+        self.feed.run.update(run_attempt=2, status="completed", conclusion="success", event="workflow_dispatch",
+                             created_at="2026-12-21T18:00:00Z")
+        self.assertEqual(self.choose()["nightly"]["published_attempt"], 2)
+        self.feed.run.update(conclusion="failure")
+        with self.assertRaisesRegex(ValueError, "未通过"):
+            self.choose()
+
+    def test_retry_is_bounded_and_pins_the_original_business_date(self):
+        with patch.object(provider, "resolve", side_effect=[provider.NotReady(), {"ready": 1}]) as lookup, \
+             patch.object(provider.time, "sleep") as sleep:
+            self.assertEqual(provider.select(1797868800, "a2", wait=520), {"ready": 1})
+            sleep.assert_called_once_with(300)
+            self.assertEqual([call.args for call in lookup.call_args_list], [(DAY, "a2")]*2)
+        with patch.object(provider.time, "monotonic", side_effect=[0, 0, 20]), \
+                patch.object(provider.time, "sleep") as sleep, self.assertRaises(provider.NotReady):
+            provider.select(1797868800, "a2", wait=20)
+        sleep.assert_called_once_with(20)
+
+    def test_invalid_newest_never_selects_earlier_package(self):
+        self.feed.add()
+        for edit in [lambda r: r["assets"].pop(),
+                     lambda r: r.update(prerelease=False),
+                     lambda r: r.update(target_commitish="develop"),
+                     lambda r: r["assets"][0].update(browser_download_url="https://example.org/other"),
+                     lambda r: r["assets"][1].update(digest="sha256:" + "0"*64),
+                     lambda r: r["assets"][2].update(state="new"),
+                     lambda r: r["assets"][0].update(id=r["assets"][1]["id"]),
+                     lambda r: r["assets"][1].update(size=2**32),
+                     lambda r: r["assets"][0].update(browser_download_url=None),
+                     lambda r: r["assets"][0].update(digest=12),
+                     lambda r: r.update(assets=[None]),
+                     lambda r: r.update(assets=None),
+                     lambda r: r.update(tag_name=r["tag_name"] + "-0"),
+                     lambda r: self.feed.ref["object"].update(sha=SOURCE),
+                     lambda r: self.feed.run.update(path=".github/workflows/release-nightly.yml"),
+                     lambda r: self.feed.run.update(head_branch="feature"),
+                     lambda r: self.feed.run.update(created_at="2026-12-21T12:00:00Z"),
+                     lambda r: self.feed.run.update(created_at=None),
+                     lambda r: self.feed.run.update(event="pull_request"),
+                     lambda r: self.feed.run["head_repository"].update(full_name="other/repo")]:
+            with self.subTest(edit=edit):
+                edit(self.feed.add(2))
+                with self.assertRaises(ValueError):
+                    self.choose()
+                self.feed.rows.pop()
+
+    def test_manifest_rejects_wrong_source_target_and_unvalidated_claims(self):
+        for k, v in dict(run_attempt=True, schema_version=2.0, distribution="uc-manager", build_type="pr",
+                         source_branch="feature", source_repository=OWNER, python_abi="cp311", chip="A5",
+                         backend="ASU", providers=dict(compiled=["FAKE"], validated=["FAKE"]),
+                         version="0.1.0rc13", source_sha="abcd", workflow_repository="other/repo",
+                         builder_digest="sha256:" + "a"*64, runtime_digest="", cann="9.0.0").items():
+            with self.subTest(field=k):
+                self.feed.add(change=lambda d: d.update({k: v}))
+                with self.assertRaises(ValueError):
+                    self.choose()
+                self.feed.rows.clear()
+        with self.assertRaises(ValueError):
+            contract.decode(b'{"a": 1, "a": 2}')
+
+    def test_rejects_malformed_wheel_before_installation(self):
+        for edit in [lambda files, root: files.pop("ucm/store/asu/libkv_client.so"),
+                     lambda files, root: files.update({"ucm/store/asu/libasustore.so": b"x"}),
+                     lambda files, root: files.update({"ucm/../other": b""}),
+                     lambda files, root: files.update({"ucm/libhccp_kv_over_roce.so": b""}),
+                     lambda files, root: files.update({root + "METADATA": b"Name: uc-manager\n"}),
+                     lambda files, root: files.update({root + "WHEEL": b"Tag: cp311\n"}),
+                     lambda files, root: files.update({root + "RECORD": b"bad"}),
+                     lambda files, root: files.update({"ucm/__init__.py": b"changed"})]:
+            with self.subTest(edit=edit), TemporaryDirectory() as temp:
+                self.feed.add(edit=edit)
+                item = self.choose()
+                with self.assertRaises(ValueError):
+                    releases.stage("wheel", item, Path(temp) / "out", SOURCE, "")
+                self.feed.rows.clear()
+
+    def test_staged_candidate_fails_on_manifest_drift_or_wrong_source(self):
+        row = self.feed.add()
+        item = self.choose()
+        for changed in (dict(workflow_sha=SOURCE), dict(run_attempt=2), dict(environment="a5")):
+            wrong = deepcopy(item)
+            wrong["nightly"].update(changed)
+            with TemporaryDirectory() as temp, self.assertRaises(ValueError):
+                releases.stage("wheel", wrong, Path(temp) / "out", SOURCE, "")
+        self.feed.replies[row["assets"][0]["browser_download_url"]] += b" "
+        with self.assertRaises(ValueError):
+            releases.stage("wheel", item, self.root / "out", SOURCE, "")
+        with self.assertRaises(ValueError):
+            releases.stage("wheel", item, self.root / "moved", BUILD, "")
+
+    def test_no_credentials_build_publish_or_unsafe_tls(self):
+        provider.check_policy(ENV, "a2")
+        for key in ["UCM_DAILY_REPLAY_WHEEL", "UCM_CANDIDATE_MIRROR", "UCM_DAILY_WHEEL_MANIFEST_SHA256",
+                    "UCM_RC_PUBLISH", "UCM_AUTO_BUILD", "UCM_DAILY_INSECURE_DOWNLOADS", "GIT_SSL_NO_VERIFY",
+                    "HARNESS_ALLOW_INSECURE_TLS"]:
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                provider.check_policy(dict(ENV, **{key: "1"}), "a2")
+        with self.assertRaises(ValueError):
+            provider.check_policy(ENV, "a5")
+        with self.assertRaises(ValueError):
+            Selection().site_selection(dict(ENV, UCM_DAILY_REPLAY_WHEEL="0.1.0rc13"))
+        self.assertEqual(self.feed.calls, [])
+
+    def site(self, mode="script"):
+        path = self.root / "nightly.json"
+        cfg = json.loads((ROOT / "config/a2-site.json").read_bytes())
+        cfg.update(images={"minimax": "sha256:" + "1"*64}, mode=mode, resources={"exclusive": True})
+        path.write_text(json.dumps(cfg))
+        return path
+
+    def test_plan_does_not_contact_github(self):
+        for mode in ("script", "dsh"):
+            out = io.StringIO()
+            with redirect_stdout(out):
+                self.assertEqual(nightly.preview(self.site(mode), env=ENV), 0)
+            report = json.loads(out.getvalue())
+            self.assertEqual(report["selection"]["source"], "nightly")
+            self.assertEqual(report["enabledCases"], ["TC-02"])
+            self.assertEqual(report["mode"], mode)
+        self.assertEqual(self.feed.calls, [])
+
+    def test_batch_passes_frozen_input_to_tc02_without_dispatch_or_promotion(self):
+        self.feed.add(day=contract.business_date(time.time()))
+        observed = []
+
+        def execute(name, row, cmd, env, folder, entry, check, catalog):
+            output = folder / "case-files"
+            output.mkdir()
+            item = row["candidate"]
+            download.download(env[contract.WHEEL.base], output, lock=row["manifest_lock"],
+                              expected_source=env["UCM_DAILY_SDK_SHA"], staged=env["UCM_STAGED_CANDIDATE"])
+            releases.verify_local("wheel", item, output)
+            observed.append((name, check, provider.CHANNEL in env))
+            entry["status"] = "passed"
+            return 0
+
+        with patch.object(nightly.preflight, "inspect", return_value={"model": "MiniMax-M2.7"}), \
+                patch.object(nightly.delivery, "resolve") as legacy, \
+                patch.object(nightly, "execute", side_effect=execute), \
+                patch.object(nightly.batch_cases, "complete", return_value=0):
+            code = nightly.batch(self.site(), self.root, dict(ENV))
+        report = json.loads((self.root / "summary.json").read_bytes())
+        self.assertEqual(code, 0, (report.get("error"), report.get("cases"), report.get("repositories")))
+        self.assertEqual(observed, [("TC-02", False, False)])
+        legacy.assert_not_called()
+        self.assertEqual(report["artifactProvider"], "nightly")
+        self.assertEqual(report["rc"]["status"], "not-applicable")
+        self.assertTrue(report["downloadTlsVerified"])
+        self.assertEqual(report["candidates"]["wheel"]["nightly"]["run_id"], 3101)
+        self.assertEqual(nightly.execution_archive.verify(self.root, report), "verified")
+        self.assertFalse(list(self.root.glob("inputs.*")))
+
+    def test_missing_release_stops_before_docker_and_build(self):
+        with patch.object(nightly.preflight, "inspect", return_value={}), \
+                patch.object(nightly.delivery, "resolve") as legacy, patch.object(nightly, "execute") as execute:
+            rc = nightly.batch(self.site(), self.root, dict(ENV))
+        data = json.loads((self.root / "summary.json").read_bytes())
+        self.assertEqual(rc, 2)
+        self.assertEqual(data["status"], "incomplete")
+        self.assertEqual(data["phase"], "release-selection")
+        self.assertIn("暂无公开", data["error"])
+        legacy.assert_not_called()
+        execute.assert_not_called()
+
+    def test_verify_only_executes_real_staging_but_never_starts_docker(self):
+        self.feed.add(day=contract.business_date(time.time()))
+        with patch.object(nightly.subprocess, "run") as subprocess:
+            provider.verify_public()
+        subprocess.assert_not_called()
+        self.assertEqual(len([u for u in self.feed.calls if u.endswith(".whl")]), 1)
+
+    def test_only_timer_waits_for_publication(self):
+        for timed, check, wait in ((True, False, 700), (False, False, 0), (True, True, 0)):
+            with patch.object(provider, "select", return_value={"repositories": {}}) as query:
+                nightly.candidate_inputs.select(Selection(), {"wheel"}, ENV, self.root,
+                                                dict(environment="a2", build_wait_seconds=700), check, {},
+                                                started=1797868800, timed=timed)
+            query.assert_called_once_with(1797868800, "a2", wait=wait, interval=300)
+        with patch.object(provider, "select", return_value={"repositories": {}}) as query:
+            nightly.candidate_inputs.select(Selection(), {"wheel"}, ENV, self.root,
+                                            dict(environment="a2", build_poll_seconds=600), False, {},
+                                            started=1797868800, timed=True)
+            query.assert_called_once_with(1797868800, "a2", wait=3000, interval=600)

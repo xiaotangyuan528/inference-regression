@@ -60,18 +60,25 @@ def layout(root, env):
 
 
 def bind(root, site):
-    if saved(root) == site or (root, site) == (DEFAULT_ROOT, DEFAULT_SITE):
+    nightly = os.getenv("UCM_INSTALL_NIGHTLY") == "1"
+    if saved(root) == site or (not nightly and (root, site) == (DEFAULT_ROOT, DEFAULT_SITE)):
         return
     dest = marker(root)
     dest.parent.mkdir(mode=0o700, exist_ok=True)
     with dest.open("x", encoding="utf-8") as stream:
-        json.dump(dict(root=str(root), site=str(site)), stream)
+        data = dict(root=str(root), site=str(site))
+        if nightly:
+            data["schedule"] = "nightly"
+        json.dump(data, stream)
         stream.write("\n")
 
 
 def render(root, site, unit):
     if unit not in UNITS:
         raise ValueError("Unknown unit")
+    if unit == "kvclient-daily.timer" and saved(root) == site:
+        if json.loads(marker(root).read_bytes()).get("schedule") == "nightly":
+            unit = "kvclient-nightly.timer"
     template = (root / "deploy" / "daily" / unit).read_text(encoding="utf-8")
     paths = {str(DEFAULT_ROOT): str(root), str(DEFAULT_SITE): str(site)}
     return re.sub("|".join(map(re.escape, paths)), lambda match: paths[match.group()], template)

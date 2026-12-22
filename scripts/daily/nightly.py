@@ -15,6 +15,8 @@ import delivery
 from batch_record import ERRORS, blocked, describe, save
 import batch_cases
 import candidate_inputs
+import nightly_wheel
+import nightly_contract
 import artifact_mirror
 import artifact_sources
 import artifact_specs
@@ -127,7 +129,8 @@ def execute(name, row, cmd, env, folder, entry, check, catalog=None):
     evidence = collect(session, name, actual, row["manifest_lock"], row.get("profile"), mode=mode)
     if not actual:
         entry["frameworkCommit"] = verify_runtime(session, name, row, entry.get("resources"))
-        releases.verify_local(matrix.artifact(name, row), row["candidate"], session / evidence["runId"] / "output")
+        releases.verify_local(matrix.artifact(name, row), row["candidate"],
+                              session / evidence["runId"] / "output", installed=True)
     entry.update(evidence)
     if actual:
         if actual == 124:
@@ -248,6 +251,11 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
         if options.group:
             result["trialGroup"] = options.group
         cfg = options.configure(config, raw)
+        use_nightly = nightly_wheel.enabled(env) and not (options.local or options.version)
+        if use_nightly:
+            result["selection"] = dict(source="nightly", businessDate=nightly_contract.business_date(result["started"]))
+            result["artifactProvider"] = "nightly"
+            nightly_wheel.check_policy(env, cfg.get("environment"))
         mode = plans.execution_mode(cfg)
         if check:
             result["executionMode"] = mode
@@ -295,7 +303,8 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
                 result["cases"][name] = blocked("configuration", f"{config} · {name} · {describe(exc)}")
         result["budget"] = batch_limits(rows, cfg)
         mirror = "" if options.local else artifact_mirror.configured(env)
-        result["artifactProvider"] = "local" if options.local else "mirror" if mirror else "github"
+        if not use_nightly:
+            result["artifactProvider"] = "local" if options.local else "mirror" if mirror else "github"
         if options.local:
             pins, pin_errors = {}, {}
         else:
@@ -345,7 +354,9 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
         save(target, result)
         kinds = {result["artifacts"][name] for name in available}
         if kinds:
-            result.update(candidate_inputs.select(options, kinds, env, folder, cfg, check, pins))
+            result.update(candidate_inputs.select(options, kinds, env, folder, cfg, check, pins,
+                                                 started=result["started"],
+                                                 timed=bool(result.get("host", {}).get("triggerUnit"))))
             public_downloads.filter_selection(result, pins)
             if options.version and options.manifest:
                 # Pin a specific replay even under normal HTTPS. Never weaken site policy.
@@ -463,6 +474,9 @@ def preview(config, *, shared=False, options=None, env=None):
     overview = dict(environment=cfg.get("environment", "legacy"), trial=options.trial, selection=options.describe(), mode=plans.execution_mode(cfg),
                     scheduledCases=cfg.get("scheduled_cases", list(selected)), enabledCases=list(selected), cases={},
                     **plans.identities(cfg, raw), **promotion.policy_snapshot(selected))
+    if nightly_wheel.enabled(env) and not (options.version or options.local):
+        nightly_wheel.check_policy(env, cfg.get("environment"))
+        overview["selection"] = dict(source="nightly", businessDate=nightly_contract.business_date(time.time()))
     if "assignment" in cfg:
         overview["assignment"] = cfg["assignment"]
     if options.group:
