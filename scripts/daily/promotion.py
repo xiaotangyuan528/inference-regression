@@ -98,7 +98,7 @@ def policy_snapshot(enabled):
 
 def exclusion(report, policy):
     """Same non-negotiable scope checks for automatic and direct evaluation."""
-    if report.get("exclusive", True) is not True:
+    if report.get("exclusive", True) is not True or "sharedHbm" in report:
         return "shared-npu"
     if report.get("trial") or report.get("replayWheel") is not None:
         return "trial"

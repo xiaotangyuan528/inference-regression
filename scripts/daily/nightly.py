@@ -323,9 +323,7 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
                 row = expand_case(cfg, name, diagnose=check)
                 row["site"] = str(config)
                 artifact_sources.spec(matrix.artifact(name, row))
-                observed = trial_budget.apply(row, env)
-                if observed:
-                    result.setdefault("sharedHbm", {})[name] = observed
+                row = trial_budget.allocate(row, env, observations=result)
                 plans.stage(folder / "plans" / name, cfg, name, row["profile"])
                 result["artifacts"][name] = matrix.artifact(name, row)
                 rows[name] = row

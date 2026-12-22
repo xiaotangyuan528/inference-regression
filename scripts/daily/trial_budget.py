@@ -27,10 +27,21 @@ def choose(info, row, reserve_gib):
     totals = set(observed["totalHBMmb"].values())
     if len(totals) != 1:
         raise ValueError("同一 TP 组每卡 HBM 总量不同，无法使用统一预算")
-    total = totals.pop()
-    free = observed["freeHBMmb"]
-    limiting = min(free, key=free.get)
-    reserve = reserve_gib * 1024
+    return calculate(row, totals.pop(), observed["freeHBMmb"], reserve_gib * 1024)
+
+
+def calculate(row, total, free, reserve):
+    """Use assigned device order to break ties, including after JSON key sorting."""
+    policy = row["profile"]["npu_policy"]
+    ids = row["devices"].split(",")
+    if (row.get("exclusive") is not False or policy.get("exclusive") is not False
+            or row["profile"]["engine"] != "vllm_ascend"
+            or type(total) is not int or total <= 0 or type(reserve) is not int
+            or reserve <= 0 or reserve % 1024 or not isinstance(free, dict)
+            or set(ids) != set(free) or len(ids) != len(free)
+            or any(type(m) is not int or not 0 < m <= total for m in free.values())):
+        raise ValueError("Invalid shared HBM allocation inputs")
+    limiting = min(ids, key=free.get)
     target = (free[limiting] - reserve) // 1024 * 1024
     cap = policy["gpu_memory_utilization"]
     # Round down before converting to the engine flag. Never round up into the reserve.
@@ -53,6 +64,22 @@ def reserve_gib(row, env):
     return int(reserve)
 
 
+def bind(row, result):
+    policy = dict(row["profile"]["npu_policy"], gpu_memory_utilization=result["utilization"])
+    return dict(row, profile=dict(row["profile"], npu_policy=policy), shared_hbm=result,
+                min_free_hbm_mb=result["minFreeMiB"], gpu_memory_utilization=result["utilization"])
+
+
+def replay(row, observed):
+    """Rebuild the effective plan from the original site ceiling and archived sample only."""
+    if not isinstance(observed, dict):
+        raise ValueError("Missing shared HBM observation")
+    expected = calculate(row, observed.get("totalMiB"), observed.get("freeMiB"), observed.get("reserveMiB"))
+    if json.dumps(observed, sort_keys=True) != json.dumps(expected, sort_keys=True):
+        raise ValueError("Shared HBM observation conflicts with the resource policy")
+    return bind(row, expected)
+
+
 def apply(row, env):
     """Bind the measured budget before staging a plan, and retain the floor for the launch recheck."""
     reserve = reserve_gib(row, env)
@@ -63,13 +90,20 @@ def apply(row, env):
     except (OSError, subprocess.SubprocessError) as exc:
         raise ValueError("共享预算无法读取 npu-smi info，请检查驱动") from exc
     result = choose(info, row, reserve)
-    policy = dict(row["profile"]["npu_policy"], gpu_memory_utilization=result["utilization"])
-    row.update(profile=dict(row["profile"], npu_policy=policy),
-               min_free_hbm_mb=result["minFreeMiB"], gpu_memory_utilization=result["utilization"])
+    row.update(bind(row, result))
     print(f"共享预算依据 NPU {result['limitingDevice']}，每卡预算 {result['budgetMiB']} MiB，"
           f"预留 {result['reserveMiB']} MiB，启动前至少空闲 {result['minFreeMiB']} MiB",
           file=sys.stderr, flush=True)
     return result
+
+
+def allocate(row, env, *, observations=None):
+    """Freeze one case's runtime limits. Physical ownership stays with the Docker host lock."""
+    selected = dict(row)
+    budget = apply(selected, env)
+    if budget and observations is not None:
+        observations.setdefault("sharedHbm", {})[row["profile"]["id"]] = budget
+    return selected
 
 
 def prepare(destination, reserve):

@@ -138,7 +138,7 @@ def valid_observations(before, after, devices, policy, minimum=0):
     return True
 
 
-def verified_session_resources(entry, profile, exclusive):
+def verified_session_resources(entry, profile, exclusive, budget=None):
     """Only inspect a session after verifying its index and real run identity with verify_case."""
     policy = profile.get("npu_policy", {})
     if policy.get("exclusive", True) is not exclusive:
@@ -147,8 +147,22 @@ def verified_session_resources(entry, profile, exclusive):
     if path.is_symlink() or not path.is_file() or path.stat().st_size > 4096:
         return False
     devices = path.read_text().strip().split(",")
+    minimum = 0
+    if budget is not None:
+        import trial_budget
+        if (exclusive is not False or not isinstance(budget, dict)
+                or set(entry["resources"]["totalHBMmb"].values()) != {budget["totalMiB"]}):
+            return False
+        ceiling = dict(policy, gpu_memory_utilization=budget["cap"])
+        npu_policy.validate(ceiling)
+        row = dict(devices=",".join(devices), exclusive=False, min_free_hbm_mb=1,
+                   profile=dict(profile, npu_policy=ceiling))
+        effective = trial_budget.replay(row, budget)
+        if effective["profile"] != profile:
+            return False
+        minimum = effective["min_free_hbm_mb"]
     return (len(devices) == profile.get("npu_count", len(devices))
-            and valid_observations(entry.get("resources"), entry.get("release"), devices, policy))
+            and valid_observations(entry.get("resources"), entry.get("release"), devices, policy, minimum))
 
 
 def release_state(run, row, before=None):

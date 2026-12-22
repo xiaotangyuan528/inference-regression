@@ -19,8 +19,8 @@ import nightly
 import plans
 import images
 import preflight
-import checkpoints
 import trial_budget
+import checkpoints
 
 TEMPLATE = Path(__file__).resolve().parents[2] / "deploy/daily/daily.env.example"
 
@@ -158,6 +158,7 @@ def site_inputs(path):
                 raise ValueError(cfg["errors"][name])
             row = nightly.expand_case(cfg, name, diagnose=True)
             row["site"] = str(path)
+            row = trial_budget.allocate(row, os.environ)
             preflight.inspect(row, name, {"UCM_DAILY_MC_SHA": cfg["mooncake_sha"]},
                               Path(defaults["UCM_DAILY_ARCHIVE"]), catalog)
             print(f"{name} 模型 {row['model']}，镜像 {row['image']}，设备 {row['devices']}", file=sys.stderr)
@@ -195,7 +196,7 @@ def inputs(path, trial=None, fraction=None, minimum=None):
         issues.append("首次部署可用 --work-root 指定工作目录，报告将写入该目录下的 reports/ucm-daily")
     try:
         if trial is None:
-            trial_budget.apply(row, os.environ)
+            row = trial_budget.allocate(row, os.environ)
         info = preflight.inspect(row, name, {"UCM_DAILY_MC_SHA": cfg["mooncake_sha"]},
                                  Path(defaults["UCM_DAILY_ARCHIVE"]), catalog)
     except Problems as exc:

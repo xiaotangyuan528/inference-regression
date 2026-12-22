@@ -133,6 +133,8 @@ def hardware(row, archive):
     try:
         info = subprocess.check_output(["npu-smi", "info"], text=True, timeout=30, stderr=subprocess.DEVNULL)
         data = device_snapshot(info, row)
+        if "shared_hbm" in row and set(data["totalHBMmb"].values()) != {row["shared_hbm"]["totalMiB"]}:
+            raise ValueError("NPU HBM 总量与已分配预算不一致")
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
         reason = str(exc) if isinstance(exc, ValueError) else "无法执行 npu-smi info"
         issues.append(f"{reason}。检查驱动及 {site} 的 {keys}.devices、{keys}.exclusive、"
