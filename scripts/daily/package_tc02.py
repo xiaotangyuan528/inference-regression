@@ -17,11 +17,11 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "scripts/daily"), str(ROOT / "tasks/daily")]
 import toolchain
 import wheel_catalog
-import sync_sources
+import sync_deployment
 import plans
 import connector_adapters
 
-RELEASE_TAG = re.compile(r"tc02-a2-[0-9]{8}\.[1-9][0-9]*")
+RELEASE_TAG = sync_deployment.RELEASE_TAG
 PARSER_SHA = "a39839e08cdc76f859303c6eed20e83b44c83cf5b81e7b6cef71d91abf31a416"
 
 
@@ -211,7 +211,7 @@ def build(offline, output, manifest=None, *, tag, revision, branch=None, mooncak
     if commit != revision or git("rev-parse", "--is-shallow-repository").strip() != b"false":
         raise ValueError("Kit creation requires a complete checkout at the requested commit")
     required = kit_dependencies(include_cases) | set(manifests)
-    sync_sources.synchronize(store="mooncake" in required)
+    sync_deployment.synchronize()
     version, manifests = trial_candidates(git("show", commit + ":config/trial-candidates.json"), manifests,
                                          required=required)
     if wheel_catalog.pin(version) != manifests["wheel"]:

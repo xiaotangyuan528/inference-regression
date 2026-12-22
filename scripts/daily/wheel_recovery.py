@@ -1,6 +1,5 @@
 """Recover a missing candidate on the blue producer. No recovery API exists on read-only sites."""
 import base64
-from urllib.parse import quote
 from pathlib import Path
 import re
 
@@ -9,7 +8,6 @@ import candidates
 import releases
 
 JOB = "kvclient-wheel-recovery.yml"
-BRANCH = candidates.SOURCES["harness"]["branch"]
 WORKFLOW = ".github/workflows/" + JOB
 GRACE = 90
 
@@ -91,17 +89,17 @@ class Recovery:
                     "Original candidate workflow failed. Inspect the recorded run before retrying")
             return  # Never bypass a failed, cancelled or still-publishing primary build.
         endpoint = "/actions/workflows/" + JOB
-        runs = self.api(HARNESS, endpoint + f"/runs?branch={quote(BRANCH, safe='')}&event=workflow_dispatch&per_page=100")
+        runs = self.api(HARNESS, endpoint + "/runs?branch=main&event=workflow_dispatch&per_page=100")
         matching = [r for r in runs["workflow_runs"] if r["display_title"] == self.title
-                    and r["event"] == "workflow_dispatch" and r["head_branch"] == BRANCH
+                    and r["event"] == "workflow_dispatch" and r["head_branch"] == "main"
                     and r["path"] == WORKFLOW and r["head_repository"]["full_name"] == HARNESS]
         if not matching:
             if self.dispatched or self.request_primary(record):
                 return
-            revision = self.api(HARNESS, "/git/ref/heads/" + BRANCH)["object"]["sha"]
-            self.verify_workflow(revision)
+            main = self.api(HARNESS, "/git/ref/heads/main")["object"]["sha"]
+            self.verify_workflow(main)
             self.api(HARNESS, endpoint + "/dispatches", "POST", dict(
-                ref=BRANCH, inputs=dict(version=self.version, build_sha=self.build, sdk_sha=self.source)))
+                ref="main", inputs=dict(version=self.version, build_sha=self.build, sdk_sha=self.source)))
             self.dispatched = True
             print(f"{self.tag}: independent ARM64 build requested.", flush=True)
             record["recovery"] = "requested"
@@ -115,7 +113,7 @@ class Recovery:
         require(run["conclusion"] == "success", "Recovery build did not succeed")
         self.verify_workflow(run["head_sha"])
         archive = self.api(HARNESS, "/actions/runs/" + str(int(run["id"])) + "/artifacts")
-        artifacts = [a for a in archive["artifacts"] if a["name"] == candidates.target("wheel")[2]]
+        artifacts = [a for a in archive["artifacts"] if a["name"] == "kvclient-ascend-candidate"]
         require(len(artifacts) == 1, "Missing or ambiguous Wheel build output")
         artifact = artifacts[0]
         require(not artifact["expired"] and artifact["workflow_run"]["id"] == run["id"]

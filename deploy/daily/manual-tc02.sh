@@ -8,7 +8,7 @@ for setting in "${!UCM_@}"; do
 done
 unset GITHUB_TOKEN GH_TOKEN GIT_SSL_NO_VERIFY HARNESS_ALLOW_INSECURE_TLS
 repo=https://github.com/xiaotangyuan528/inference-regression
-release_tag=tc02-a2-20261222.1
+release_tag=tc02-a2-20261222.2
 rev=
 archive_sha=
 trial_version=

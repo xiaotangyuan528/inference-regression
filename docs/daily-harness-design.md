@@ -12,7 +12,7 @@
 
 ### 2026-12-22　按站点组装用例
 
-**制品与通知（2026-12-22）**　[打包工具](../scripts/daily/package_tc02.py)按用例携带所需可信摘要。只跑 TC-02 时不依赖插件清单。首次部署由[通知渠道](../scripts/daily/notification_channels.py)决定凭据输入，本地归档不能替代送达回执。GitHub 的构建、取包与补构建入口从[仓库配置](../config/sources.json)读取并交叉核对，迁仓时先[校验静态入口](nightly.md#指派制品与通知)。原有 A5 实测仍是旧版结果。
+**制品与通知（2026-12-22）**　[打包工具](../scripts/daily/package_tc02.py)按用例携带所需可信摘要。只跑 TC-02 时不依赖插件清单。首次部署由[通知渠道](../scripts/daily/notification_channels.py)决定凭据输入，本地归档不能替代送达回执。[框架部署工具](../config/deployment.json)统一安装、手动运行和升级的下载版本，详见[部署入口核对](nightly.md#指派制品与通知)。本阶段保留既有候选包选择和校验方式，Fork 出包、补构建与发布流程另行维护。原有 A5 实测仍是旧版结果。
 
 **重复动作与题库（2026-12-22）**　[场景](../tasks/daily/scenarios.py)为重复步骤分配独立 ID、引擎日志和交接材料。题库按题隔离请求和判定，宿主机复核原始回答及写入来源。Linux 离线验证中，临时 TC-06 通过 Script 顺序执行和 DSH 本地网关回环，覆盖两次重启回读及独立校验。TC-02 仍为默认单题、单次重启。见[接入示例](../testcases/README.md#重复步骤和多题用例)和[反例测试](../tests/test_composed_actions.py)。本轮未在 NPU 上运行。
 
@@ -29,6 +29,8 @@
 - **改造前基线**。Linux 上执行 `bash scripts/check-daily-offline.sh --dsh`，384 项 Python、17 项 Node 测试通过，含[服务日志与调用身份核对](../tests/test_nightly.py)。DSH 本地回环按 TC-02 和扩展示例分别执行 7 次和 10 次决策。未访问现场模型网关。操作指南和服务验证区分脚本与 DSH 证据。
 
 ### 部署包交付与复验
+
+当前独立分支的部署工具版本以[下载说明](tc02-download.md)为准。以下记录仅对应已验证的历史版本。
 
 [部署包 20261222.1](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261222.1) 对应框架 [10c654b](https://github.com/xiaotangyuan528/inference-regression/commit/10c654ba010931f49367d4d2a3ed650e210425ce)。它与候选 Wheel 各自版本化。安装器、手动脚本和升级器引用同一份框架代码。已从发布页匿名下载，8 个文件的摘要均一致，独立安装器 `--download-only` 拉取的归档和更新包内 Git bundle 也已核对。
 
@@ -257,13 +259,13 @@ python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 
 - A2、A3、A5 分别用 Script、DSH 离线预览 TC-02，得到同一份业务定义和三份部署摘要。共享显存按原始设备观测重算，仍禁止正式放行。独立手动脚本选择 TC-02，站点指派和套件清单保持不变。
 - [报告校验](../scripts/daily/report_checks.py)由单组收尾、批次验收和 RC 复核共用。两次重启回读的第二份证据能独立归档。缺题、缺步骤、替换写入对象或删除新版报告的步骤标识均无法通过。旧单题摘要仍可按原协议读取。
-- Linux x86_64 使用 Python 3.12.16、Node.js 24.24.0，415 项 Python、17 项 Node 和 16 项真实 Docker CPU 回归通过，覆盖超时、互斥和恢复。DSH 使用本地模拟网关，TC-02 有 7 次决策，临时扩展组 TC-06 有 12 次决策。安装、升级及手动入口演练使用替身检查到 Docker 启动边界。各项均未加载模型，也未触发正式发布或外部通知。
+- Linux x86_64 使用 Python 3.12.16、Node.js 24.24.0，416 项 Python、17 项 Node 和 16 项真实 Docker CPU 回归通过，覆盖超时、互斥和恢复。DSH 使用本地模拟网关，TC-02 有 7 次决策，临时扩展组 TC-06 有 12 次决策。安装、升级及手动入口演练使用替身检查到 Docker 启动边界。各项均未加载模型，也未触发正式发布或外部通知。
 
 | 离线编排证据 | 运行 ID | 验证范围 |
 |---|---|---|
-| TC-02 · DSH | `d4e62079-d83c-45db-8085-89452f3c9f63` | 候选下载至回读的六个动作及结束决策 |
-| 临时 TC-06 · Script | `5f876eea-dea4-4644-8811-329be52ae3df` | 无模型网关，11 个动作顺序执行 |
-| 临时 TC-06 · DSH | `c5254aee-90d7-4862-9310-99339374fe68` | 两次重启与回读、附加验收、结束决策 |
+| TC-02 · DSH | `1fd34ebc-dd56-4155-b0eb-40ec7f37be3d` | 候选下载至回读的六个动作及结束决策 |
+| 临时 TC-06 · Script | `f9cef59b-ae53-44a2-a0d9-d41d801ca012` | 无模型网关，11 个动作顺序执行 |
+| 临时 TC-06 · DSH | `c9219ffc-4e57-4ce5-a290-b19ba42866e4` | 两次重启与回读、附加验收、结束决策 |
 
 复现入口见[五项复核](daily-decoupling-review.md#本轮五项复核)。临时用例由测试脚本在临时目录生成，未加入每日清单。
 

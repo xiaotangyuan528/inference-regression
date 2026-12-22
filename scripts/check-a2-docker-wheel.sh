@@ -3,9 +3,8 @@ set -euo pipefail
 umask 077
 
 root="${UCM_DOCKER_WORK_ROOT:-/data/zsx}"
-sources="$(dirname "$0")/../tasks/daily/artifact_sources.py"
-url=${UCM_GIT_URL:-$(python3 "$sources")}
-ref=${UCM_BUILD_REF:-$(python3 "$sources" --ref)}
+url="${UCM_GIT_URL:-https://github.com/ModelEngine-Group/unified-cache-management.git}"
+ref="${UCM_BUILD_REF:-refs/heads/develop}"
 image=$(docker image inspect "${UCM_DAILY_IMAGE:-quay.io/ascend/vllm-ascend:v0.23.0}" --format '{{.Id}}')
 mkdir -p "$root/reports"
 root=$(cd "$root" && pwd)

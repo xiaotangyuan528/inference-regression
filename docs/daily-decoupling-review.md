@@ -14,9 +14,9 @@
 | 2. 指派和部署 | 同时启用 TC-01、TC-02 时，单组手动入口仍可选 TC-02。六组环境与策略组合可离线预览。只改镜像别名不影响用例定义，更换真实镜像改变部署摘要 | [指派与预览](../tests/test_site_assignment.py)、[入口与资源](../tests/test_tc02_site.py) |
 | 3. 用例和验收 | 临时增加同规格 TC-06 只改测试目录。替换 UCM 计数器只动适配器，旧指标和零增量不能让用例通过 | [用例目录](../tests/test_case_suites.py)、[适配器替换](../tests/test_site_assignment.py) |
 | 4. 动作和数据 | 重启与回读可重复，按动作和题号保存请求、回答及缓存证据。收尾与复核按同一张任务图检查，缺样本、写入来源错误、伪造汇总均不通过 | [重复动作与题库](../tests/test_composed_actions.py)、[Script 与 DSH](../tests/dsh_loopback.py) |
-| 5. 交付与隔离 | 只有 TC-02 时允许缺少 Mooncake 清单，加入插件组才要求对应摘要。安装按渠道读取凭据，本地留档不算已送达。静态仓库配置漂移时阻断构建检查 | [工具包](../tests/test_release_kit.py)、[通知](../tests/test_daily_notifications.py)、[仓库配置](../tests/test_source_bindings.py) |
+| 5. 交付与隔离 | 只有 TC-02 时允许缺少 Mooncake 清单，加入插件组才要求对应摘要。安装按渠道读取凭据，本地留档不算已送达。部署工具下载链接不一致时提示修正。部署工具更新不依赖 Fork 的出包配置，也不修改候选流水线 | [工具包](../tests/test_release_kit.py)、[通知](../tests/test_daily_notifications.py)、[下载入口隔离](../tests/test_deployment_links.py) |
 
-在 Linux 仓库根目录执行 `bash scripts/check-daily-offline.sh --dsh` 可运行脚本语法、仓库配置、计划、Python、Node 和本地 DSH 回环检查。准备好 CPU 验证镜像后追加 `--docker`。实际硬件、定时来源、真实模型网关与通知收件沿用[正式验收说明](nightly.md)。
+在 Linux 仓库根目录执行 `bash scripts/check-daily-offline.sh --dsh` 可运行脚本语法、部署入口、计划、Python、Node 和本地 DSH 回环检查。准备好 CPU 验证镜像后追加 `--docker`。实际硬件、定时来源、真实模型网关与通知收件沿用[正式验收说明](nightly.md)。
 
 **接入成本**　复用已有引擎、Connector、规格和动作时，新增 `testcases/kvclient/TC-xx/case.yaml` 和说明即可独立试跑。可选本地 `data.json`、新场景及 `verify.py`。是否每日启用由套件或站点指派决定。新硬件需安装对应镜像和权重。新引擎、首个新动作或全新证据来源仍需实现适配器。
 

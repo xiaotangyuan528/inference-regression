@@ -30,7 +30,7 @@ else
   printf 'WHEEL_RUN=%s\n' "$job"
   src="$job/source"
   ref=${UCM_BUILD_REF:-4f912dd8cfd197fe43834daea16f509b4707dd86}
-  url=${UCM_GIT_URL:-$(python "$repo/tasks/daily/artifact_sources.py")}
+  url=${UCM_GIT_URL:-https://github.com/ModelEngine-Group/unified-cache-management.git}
   git init -q "$src"
   git -C "$src" fetch --depth 1 "$url" "$ref"
   git -C "$src" checkout --detach FETCH_HEAD

@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 job=${RUN_OUTPUT:?}
-sources="$(dirname "$0")/artifact_sources.py"
-url=${UCM_GIT_URL:-$(python3 "$sources")}
-ref=${UCM_DAILY_SOURCE_REF:-$(python3 "$sources" --ref)}
+url=${UCM_GIT_URL:-https://github.com/ModelEngine-Group/unified-cache-management.git}
+ref=${UCM_DAILY_SOURCE_REF:-refs/heads/develop}
 export GIT_TERMINAL_PROMPT=0
 resolved=$(timeout 60 git ls-remote --exit-code "$url" "$ref")
 read -r sha actual_ref <<< "$resolved"

@@ -3,13 +3,6 @@
     "repository": "ModelEngine-Group/unified-cache-management",
     "branch": "develop"
   },
-  "harness": {
-    "repository": "xiaotangyuan528/inference-regression",
-    "branch": "main"
-  },
-  "store": {
-    "repository": "nrj868/Mooncake"
-  },
   "owner": "xiaotangyuan528",
   "initial_version": "0.1.0rc1",
   "wheel": {
