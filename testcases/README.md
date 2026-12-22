@@ -1,6 +1,6 @@
 # 每日核心看护用例
 
-每天跑哪些用例，看 [kvclient/suite.yaml](kvclient/suite.yaml) 的 `enabled_cases`。当前只启用 TC-02。目录下其他用例保留供单独验证。首批五组都要求走 KV Client 和 FAKE 存储后端。
+未指定站点指派时，每天按 [kvclient/suite.yaml](kvclient/suite.yaml) 的 `enabled_cases` 运行。仓库默认只启用 TC-02。目录下其他用例保留供单独验证。首批五组都要求走 KV Client 和 FAKE 存储后端。
 
 | 编号 | 推理引擎 | Connector | 模型 | 缓存方式 | 运行与验证 |
 |---|---|---|---|---|---|
@@ -27,7 +27,16 @@
 
 ## 按环境指定用例资源
 
-在 `case.yaml` 中声明 `resource_profiles: {a2: profile.minimax-w8a8-tp8.yaml}`。`profile.` 开头的文件从环境层加载，可复用 [A2 调优配置](../environments/profiles/a2/profile.minimax-w8a8-tp8.yaml)。兼容同目录内的旧版专用配置。vLLM 使用 `gpu_memory_utilization`，SGLang 使用 `mem_fraction_static`。站点显式覆盖的比例优先。用例只能提高空闲显存下限，设备编号和独占策略由站点控制。`launch_env` 仅允许[配置白名单](../tasks/daily/npu_policy.py)中的昇腾初始化、通信和内存分配参数。首次启动与重启必须使用相同预算。
+[引擎与环境绑定](../environments/bindings.yaml) 按引擎、模型、权重类型和并行度选择镜像别名与调优配置。[A2 环境](../environments/a2.yaml) 和 [A5 环境](../environments/a5.yaml) 各自选择参数，同规格用例自动复用。原有的 `image` 与 `resource_profiles` 写法保留兼容。vLLM 使用 `gpu_memory_utilization`，SGLang 使用 `mem_fraction_static`。站点显式覆盖的比例优先。用例只能提高空闲显存下限，设备编号和独占策略由站点控制。`launch_env` 仅允许[配置白名单](../tasks/daily/npu_policy.py)中的昇腾初始化、通信和内存分配参数。首次启动与重启必须使用相同预算。
+
+## 一份清单指派到不同站点
+
+站点 JSON 可写 `{"version":2,"environment":"a2","assignments_file":"examples/assignments.yaml"}`。文件路径相对仓库的 `config/`，也可填写本机受信文件的绝对路径。示例见 [指派表](../config/examples/assignments.yaml)。也可在站点配置中内嵌 `assignments`。每个站点只执行匹配本机的一行，镜像 ID、权重挂载、可用设备和凭据单独设置。
+
+- 同型号有多台机器时，在每行和站点配置中都写唯一的 `station` 名。环境也必须匹配。没有匹配、重复指派、策略与显式 `mode` 冲突都会停止。
+- 只有一台机器时可直接在站点指定 `enabled_cases` 和 `mode`。不要同时配置指派表。两者都未指定用例时才使用套件清单。
+- 首次部署可用 `install.py --case TC-02` 为单镜像站点固定单组，或用 `--site` 指定多组。共享同一 Wheel 的多组可固定同一候选版本。临时 `daily.py run --case` 只改本轮选择，不改每日指派。
+- 查看预览中的 `assignment`、`scheduledCases` 与 `enabledCases` 核对策略、每日和本次数量。每批的 `instances` 记录用例、策略、运行环境、设备、显存下限与计划摘要。
 
 ## 先看计划，再跑服务
 

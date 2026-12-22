@@ -1,0 +1,11 @@
+# Example only. Set environment on the local site; supply pinned images and model paths there.
+assignments:
+  - environment: a2
+    strategy: script
+    cases: [TC-02]
+  - environment: a3
+    strategy: dsh
+    cases: [TC-01, TC-02, TC-05]
+  - environment: a5
+    strategy: script
+    cases: [TC-02]

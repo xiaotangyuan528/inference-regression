@@ -1,7 +1,7 @@
 """Evidence contract shared by the Docker probe, host finalizer and release gate."""
 import re
 
-from connector_adapters import EXTERNAL, PREFETCH, evidence_floor, native_layerwise
+from connector_adapters import EXTERNAL, PREFETCH, contract, evidence_floor, native_layerwise
 from scenarios import report_phases
 
 COMMON = {"write": {"answer_correct", "no_cache_errors"},
@@ -21,7 +21,14 @@ def required_checks(case_id, phase, profile=None):
         raise ValueError("Case does not match the report contract")
     if phase == "verify" and profile.get("verifier_sha256"):
         return {"custom_assertion"}
-    required = adapter_checks(profile)[phase] | set(profile["acceptance"][phase])
+    required = adapter_checks(profile)[phase]
+    configured = set(profile["acceptance"][phase])
+    # A pre-migration frozen report may use raw names. Accept only a complete, known mapping.
+    proof = contract(profile)
+    metrics = proof.metrics(phase)
+    if proof.collector != "native_layers" and metrics and set(metrics.values()) <= configured:
+        required = (required - set(metrics)) | set(metrics.values())
+    required |= configured
     return required | {"minimum:" + k for k in profile.get("minimum_deltas", {}).get(phase, {})}
 
 

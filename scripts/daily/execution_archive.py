@@ -11,7 +11,7 @@ def snapshot(report):
     if report.get("archiveVersion") == 2:
         fields += ("archiveVersion", "started", "environment", "caseDefinitionsSha256", "deploymentSha256", "releasePolicy",
                    "releasePolicySha256", "releasePolicyError", "configured", "artifacts", "exclusive", "downloadTlsVerified",
-                   "selection", "scheduledCases", "budget", "replayWheel", "trialGroup", "sharedHbm")
+                   "selection", "scheduledCases", "budget", "replayWheel", "trialGroup", "sharedHbm", "assignment", "instances")
     return {key: report[key] for key in fields if key in report}
 
 

@@ -7,7 +7,6 @@ checkpoint:
   text_model_type: deepseek_v41_text
   num_hidden_layers: 40
   hidden_size: 5120
-image: vllm
 layerwise: false
 
 # 两阶段的附加证据。公共要求和执行步骤继承 suite.yaml 指定的场景。
@@ -15,8 +14,8 @@ acceptance:
   write:
     - connector_evidence
     - new_fake_objects
-    - ucm:save_bytes_total
+    - kvclient_write_observed
   readback:
     - connector_evidence
-    - ucm:ucm_hit_tokens_total
-    - ucm:load_bytes_total
+    - external_hit
+    - kvclient_load_observed

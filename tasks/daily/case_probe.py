@@ -65,12 +65,13 @@ def difference(before, after):
     return deltas
 
 
-def evaluate_minimums(minimums, deltas, checks, missing):
+def evaluate_minimums(minimums, deltas, checks, missing, mapping=None):
     for name, minimum in minimums.items():
-        if name not in deltas:
+        counter = (mapping or {}).get(name, name)
+        if counter not in deltas:
             missing.append(name)
         else:
-            checks["minimum:" + name] = deltas[name] >= minimum
+            checks["minimum:" + name] = deltas[counter] >= minimum
 
 
 def cache_files(cache):
@@ -91,6 +92,8 @@ def run(profile, out, cache, session, url):
     if phase not in {"write", "readback"} or phase not in report_phases(profile):
         raise Incomplete(f"Unknown case phase: {phase}")
     minimums = profile.get("minimum_deltas", {}).get(phase, {})
+    mapping = evidence.contract(profile).metrics(phase)
+    tracked = set(mapping.values()) | {mapping.get(k, k) for k in minimums}
     opener = build_opener(ProxyHandler({}))
 
     def request(path, payload=None):
@@ -104,7 +107,7 @@ def run(profile, out, cache, session, url):
         (out / f"metrics-{label}.txt").write_text(raw, encoding="utf-8")
         files = cache_files(cache)
         write_json(out / f"files-{label}.json", files)
-        return counters(raw, minimums), files
+        return counters(raw, tracked), files
 
     request("/health")
     payload = make_payload(profile)
@@ -156,7 +159,7 @@ def run(profile, out, cache, session, url):
                 callbacks = stream.read().decode("ascii").splitlines()
         checks, unavailable = evidence.assess(profile, phase, deltas, logs, callbacks, objects, cache)
         checks["answer_correct"] = answer_matches(answer, profile["prompt"]["accepted_answers"])
-        evaluate_minimums(minimums, deltas, checks, unavailable)
+        evaluate_minimums(minimums, deltas, checks, unavailable, mapping)
         write_json(out / "io.json", {"objects": objects, "callbacks": callbacks})
         if (not checks["answer_correct"] or not checks["no_cache_errors"]
                 or (all(checks.values()) and not unavailable) or time.monotonic() >= deadline):

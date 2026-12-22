@@ -6,18 +6,13 @@ model_type: minimax_m2
 checkpoint:
   directory: MiniMax-M2.7-w8a8-QuaRot
   num_hidden_layers: 62
-image: minimax
 layerwise: true
 npu_count: 8
 tensor_parallel_size: 8
-expert_parallel: true
 reasoning_parser: minimax_m2_append_think
 # 昇腾 ModelSlim 量化。首次启动与重启使用同一份 W8A8 主模型。
 quantization: ascend
 variant: w8a8
-resource_profiles:
-  a2: profile.minimax-w8a8-tp8.yaml
-  a5: profile.minimax-w8a8-tp8.yaml
 supported_variants:
   - w8a8
   - fp8  # 仅供显式选择 FP8 的旧版清单使用，当前套件不回退。

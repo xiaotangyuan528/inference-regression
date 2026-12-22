@@ -8,6 +8,8 @@ import sys
 from criteria import adapter_checks, COMMON
 from connector_adapters import ARTIFACTS as ARTIFACT, validate as validate_connector
 from engine_adapters import ENGINES, validate_launch
+import assignment
+from assignment import CASE_ID, NAME
 import checkpoints
 import connector_adapters
 import runtime_limits
@@ -18,8 +20,6 @@ ROOT = Path(__file__).resolve().parents[2]
 DEFAULT = ROOT / "config/nightly.yaml"
 POLICY = ROOT / "config/release.yaml"
 CASES = ROOT / "testcases"
-CASE_ID = re.compile(r"TC-[0-9]{2,6}")
-NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,95}")
 PHASES = tuple(COMMON)  # Compatibility for legacy tooling. Active phases come from the scenario.
 PARAMS = {"max_model_len", "max_answer_tokens", "quantization", "expert_parallel", "backend",
           "scenario", "dataset", "variant", "npu_count", "tensor_parallel_size", "reasoning_parser"}
@@ -130,7 +130,33 @@ def dataset(path):
     return prompt
 
 
-def compile_case(root, suite, name, defaults=None, *, environment=None):
+def launch_binding(case, bindings, env):
+    """A new case inherits the launch profile of the same engine, weights and TP layout."""
+    engine = bindings.get(case["engine"], {})
+    keys(engine, {"image", "variants"}, "engine bindings")
+    variants = engine.get("variants", [])
+    if not isinstance(variants, list):
+        raise ValueError("Invalid engine variants")
+    selected = None
+    fields = {"model", "variant", "tensor_parallel_size"}
+    for entry in variants:
+        keys(entry, fields | {"image", "expert_parallel", "profile"}, "environment binding")
+        if not fields <= set(entry):
+            raise ValueError("Incomplete environment binding")
+        if all(case.get(field) == entry[field] for field in fields):
+            if selected is not None:
+                raise ValueError("Ambiguous environment binding")
+            selected = entry
+    selected = selected or {}
+    case.setdefault("image", selected.get("image", engine.get("image")))
+    if "expert_parallel" in selected:
+        case["expert_parallel"] = selected["expert_parallel"]
+    if "profile" not in selected:
+        return None
+    return env.get("profiles", {}).get(selected["profile"])
+
+
+def compile_case(root, suite, name, defaults=None, *, environment=None, bindings=None, env=None):
     """Resolve shared defaults, scenario and data, without reading sibling cases."""
     folder = beneath(root, suite, name)
     spec = read(beneath(folder, "case.yaml"))
@@ -148,9 +174,16 @@ def compile_case(root, suite, name, defaults=None, *, environment=None):
             for k, v in files.items())):
         raise ValueError("resource_profiles 仅允许环境名和本用例目录内的 YAML 文件名")
     case = {**defaults, **spec}
-    if environment in files:
-        tuning = files[environment]
-        if tuning.startswith("profile."):
+    if bindings is None:
+        bindings = read(ROOT / "environments/bindings.yaml")
+    if env is None:
+        env = read(beneath(ROOT / "environments", environment + ".yaml")) if environment else {}
+    binding = launch_binding(case, bindings, env)
+    tuning = files.get(environment, binding)
+    if tuning is not None:
+        if not isinstance(tuning, str) or not NAME.fullmatch(tuning) or not tuning.endswith(".yaml"):
+            raise ValueError("Invalid environment profile name")
+        if tuning.startswith("profile.") or environment not in files:
             case["resource_profile"] = read(beneath(ROOT / "environments", "profiles", environment, tuning))
         else:  # Older suites may keep an intentionally case-specific override.
             case["resource_profile"] = read(beneath(folder, tuning))
@@ -261,26 +294,39 @@ def discover(root, suites, defaults=None):
 
 def execution_mode(config):
     """Use one strategy for the entire batch. Never infer it from a missing credential."""
-    mode = config.get("mode", "dsh")
-    if mode not in ("dsh", "script"):
-        raise ValueError("请检查每日配置的 mode，只允许 script 或 dsh")
-    return mode
+    return assignment.strategy(config.get("mode", "dsh"))
 
 
 def site_config(overrides):
     """Bind machine resources separately from the suite. Never accept an action or command here."""
     keys(overrides, {"version", "mode", "test_root", "suites", "environment", "build_wait_seconds",
                      "mooncake_sha", "build_poll_seconds", "defaults", "resources", "model_root", "models", "images",
-                     "mooncake", "checkpoints"}, "nightly or site configuration")
+                     "mooncake", "checkpoints", "assignments", "assignments_file", "station",
+                     "enabled_cases"}, "nightly or site configuration")
     base = read(DEFAULT)
     cfg = {**base, **overrides}
     if type(cfg["version"]) is not int or cfg["version"] != 2 or not NAME.fullmatch(cfg["environment"]):
         raise ValueError("Expected daily version 2 and a named environment")
+    if "assignments_file" in cfg:
+        location = cfg["assignments_file"]
+        if "assignments" in cfg or not isinstance(location, str) or not location:
+            raise ValueError("Use assignments or assignments_file, not both")
+        path = Path(location)
+        if not path.is_absolute():
+            path = beneath(ROOT / "config", location)
+        if path.is_symlink() or not path.is_file() or path.suffix not in (".yaml", ".yml", ".json"):
+            raise ValueError("Missing or unsupported assignments_file")
+        values = read(path)
+        if set(values) != {"assignments"}:
+            raise ValueError("Expected only assignments in the dispatch file")
+        cfg.update(values)
     env_path = beneath(ROOT, "environments", cfg["environment"] + ".yaml")
     if not env_path.is_file():
         raise ValueError(f"缺少 {env_path}。请核对 environment 字段")
     env = read(env_path)
-    keys(env, {"model_root", "models", "checkpoints", "mooncake", "resources", "images"}, "environment")
+    keys(env, {"model_root", "models", "checkpoints", "mooncake", "resources", "images", "profiles"}, "environment")
+    if not isinstance(env.get("profiles", {}), dict):
+        raise ValueError("Invalid environment profiles")
     resources = {**env["resources"], **cfg.get("resources", {})}
     if "launch_env" in env["resources"] and "launch_env" in cfg.get("resources", {}):
         npu_policy.validate_launch(env["resources"]["launch_env"])
@@ -312,20 +358,23 @@ def site_config(overrides):
     images = {**read(ROOT / "environments/images.yaml"), **env.get("images", {}), **cfg.get("images", {})}
     suite_defaults = {}
     catalog, active = discover(root, cfg["suites"], suite_defaults)
-    result = dict(version=2, mode=execution_mode(cfg), environment=cfg["environment"],
+    assigned = assignment.dispatch(cfg, catalog, active, explicit_mode=overrides.get("mode"))
+    bindings = read(ROOT / "environments/bindings.yaml")
+    result = dict(version=2, mode=assigned.mode, environment=assigned.environment, assignment=assigned.describe(),
                   test_root=str(root), suites=cfg["suites"],
                   defaults={**resources, **timings}, images=images, mooncake_sha=cfg["mooncake_sha"],
                   build_wait_seconds=cfg["build_wait_seconds"], build_poll_seconds=cfg["build_poll_seconds"],
-                  enabled_cases=active,
+                  enabled_cases=list(assigned.cases),
                   cases={}, catalog=catalog, errors={})
     for name, suite in catalog.items():
         try:
-            profile = compile_case(root, suite, name, suite_defaults[suite], environment=cfg["environment"])
+            profile = compile_case(root, suite, name, suite_defaults[suite], environment=cfg["environment"],
+                                   bindings=bindings, env=env)
             tuning = profile.pop("resource_profile", {})
             local = npu_policy.settings(profile["engine"], tuning, resources, cfg.get("resources", {}))
             profile = npu_policy.bind(profile, {**resources, **local})
             model_path, source = checkpoints.locate(profile, model_root, cfg, env)
-            row = dict(image=profile["image"], model=model_path, model_source=source, **local,
+            row = dict(image=profile.pop("image"), model=model_path, model_source=source, **local,
                        variant=profile.get("variant", "default"), profile=profile, **profile.get("runtime", {}))
             count = profile.get("npu_count", profile.get("tensor_parallel_size"))
             if count:
@@ -386,7 +435,8 @@ def identities(cfg, raw):
             case_hashes[name] = None
             continue
         profile = row["profile"]
-        case_hashes[name] = digest({k: v for k, v in profile.items() if k not in ("npu_policy", "runtime", "image_recipe")})
+        deployment_fields = {"npu_policy", "runtime", "image_recipe", "image", "expert_parallel", "engine_options"}
+        case_hashes[name] = digest({k: v for k, v in profile.items() if k not in deployment_fields})
         launch = {**cfg["defaults"], **row}
         spec = connector_adapters.artifact(profile)
         service = connector_adapters.for_case(profile).master
@@ -395,7 +445,8 @@ def identities(cfg, raw):
             "card_model", "launch_env", "exclusive", *sorted(TIMINGS))}
         if "card_family" in launch:
             placement["card_family"] = launch["card_family"]
-        placement.update(image=cfg["images"].get(row["image"]), npuPolicy=profile.get("npu_policy"))
+        placement.update(image=cfg["images"].get(row["image"]), npuPolicy=profile.get("npu_policy"),
+                         expertParallel=profile["expert_parallel"], engineOptions=profile.get("engine_options"))
         if profile.get("image_recipe"):
             placement["imageRecipe"] = profile["image_recipe"]
         if service:
@@ -405,6 +456,8 @@ def identities(cfg, raw):
         placements[name] = placement
     deployment = dict(environment=cfg["environment"], cases=placements,
                       build_wait_seconds=cfg["build_wait_seconds"], build_poll_seconds=cfg["build_poll_seconds"])
+    if cfg.get("assignment", {}).get("station"):
+        deployment["station"] = cfg["assignment"]["station"]
     keys = dict(caseDefinitionsSha256=digest(case_hashes), deploymentSha256=digest(deployment))
     return dict(**keys, configurationSha256=digest(dict(mode=execution_mode(cfg), enabledCases=selected, **keys)))
 

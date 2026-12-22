@@ -6,7 +6,6 @@ model_type: glm_moe_dsa
 checkpoint:
   num_hidden_layers: 78
   hidden_size: 6144
-image: sglang
 layerwise: true
 transfer_mode: direct_batch_write_layer_load
 

@@ -39,7 +39,7 @@ echo "TC02_WORK=$work"
 echo "TC-02 | $target | script | TP8 | W8A8 | ${TC02_WHEEL_VERSION-$trial_version} | 不通知、不发布"
 unset UCM_DSH_API_KEY UCM_DSH_MODEL UCM_DSH_UPSTREAM UCM_XIAOLUBAN_TOKEN UCM_XIAOLUBAN_RECEIVER GITHUB_TOKEN GH_TOKEN GIT_SSL_NO_VERIFY HARNESS_ALLOW_INSECURE_TLS UCM_DAILY_IMAGE UCM_KEEP_DAYS UCM_DAILY_DRILL UCM_INSTALL_SITE UCM_INSTALL_PUBLIC_PINS UCM_INSTALL_IMPORT_PROXY UCM_DAILY_INSECURE_DOWNLOADS
 unset UCM_INSTALL_PIN_WHEEL UCM_SHARED_HBM_RESERVE_GIB UCM_DAILY_REPLAY_WHEEL UCM_CANDIDATE_MIRROR UCM_BUILD_TOKEN_FILE UCM_DAILY_WHEEL_MANIFEST_SHA256 UCM_DAILY_MOONCAKE_MANIFEST_SHA256 UCM_ARTIFACT_MIRROR UCM_DAILY_SOURCE_REF UCM_DAILY_WHEEL_BASE UCM_DAILY_FIXED_IMAGE
-export UCM_INSTALL_MODE=script UCM_INSTALL_ENVIRONMENT=$target ENGINE_IMAGE=$base
+export UCM_INSTALL_CASE=TC-02 UCM_INSTALL_MODE=script UCM_INSTALL_ENVIRONMENT=$target ENGINE_IMAGE=$base
 export UCM_INSTALL_WORK_ROOT=$work UCM_DOCKER_WORK_ROOT=$work UCM_DAILY_ARCHIVE="$work/reports/ucm-daily"
 export UCM_NOTIFY_WHEN=off UCM_RC_PUBLISH=0 UCM_AUTO_BUILD=0 GIT_TERMINAL_PROMPT=0 PYTHONDONTWRITEBYTECODE=1
 exec > >(tee -a "$work/launch.log") 2>&1
@@ -96,12 +96,11 @@ cp "$work/tc02-a2/pyyaml.zip" .daily-deps/
 export UCM_DAILY_TOOLS_DIR="$work/tc02-a2/tools"
 site="$work/nightly.json"
 if [[ $fraction == auto ]]; then
-  python3 scripts/daily/trial_budget.py "$work/hbm.json" "${TC02_HBM_RESERVE_GIB:-8}" > "$work/budget-inputs"
-  mapfile -t budget < "$work/budget-inputs"
-  [[ ${#budget[@]} == 2 ]] || exit 2
-  fraction=${budget[0]}
-  minimum=${budget[1]}
-  setup+=("$fraction" "$minimum")
+  python3 scripts/daily/tc02_site.py defaults "$site" > "$work/defaults"
+  mapfile -t defaults < "$work/defaults"
+  export UCM_SHARED_HBM_RESERVE_GIB="${TC02_HBM_RESERVE_GIB:-${defaults[2]}}"
+  [[ $UCM_SHARED_HBM_RESERVE_GIB =~ ^[1-9][0-9]{0,4}$ ]] || exit 2
+  fraction=
 elif [[ -n $fraction ]]; then
   echo "本轮每卡固定显存预算比例为 $fraction"
   setup+=("$fraction")

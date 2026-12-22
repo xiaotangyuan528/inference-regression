@@ -33,6 +33,9 @@ def site_template(trial=None, fraction=None, minimum=None):
         site["environment"] = os.environ["UCM_INSTALL_ENVIRONMENT"]
     if "UCM_INSTALL_MODE" in os.environ:
         site["mode"] = os.environ["UCM_INSTALL_MODE"]
+    if "UCM_INSTALL_CASE" in os.environ:
+        # Apply before resolving any image, model or resource. Dedicated launchers pass it explicitly.
+        site["enabled_cases"] = [os.environ["UCM_INSTALL_CASE"]]
     if ENV_FILE.parent != Path("/etc/ucm-daily"):
         site["mooncake"] = str(ENV_FILE.parent / "mooncake.json")
     if trial is not None:
@@ -54,7 +57,8 @@ def site_template(trial=None, fraction=None, minimum=None):
 
 def install_defaults(_target):
     """Print three data lines for install-tc02.sh. Never evaluate user input as shell."""
-    profile = site_template()["environment"]
+    path = os.getenv("UCM_INSTALL_SITE")
+    profile = plans.site_config(new_site(Path(path)))["environment"] if path else site_template()["environment"]
     values = plans.read(plans.ROOT / "config/install-defaults.json").get(profile, {})
     for key in ("base_image", "work_root", "shared_hbm_reserve_gib"):
         value = str(values.get(key, ""))
@@ -121,8 +125,8 @@ def output_defaults():
 def new_site(path):
     """Apply installation defaults only to a new site. Never rewrite an existing deployment."""
     site = plans.read(path)
-    if site.get("version") != 2 or "mode" not in site:
-        raise ValueError("--site 需提供 version=2 和 mode，参考 config/a2-site.json")
+    if site.get("version") != 2 or not ({"mode", "assignments", "assignments_file"} & set(site)):
+        raise ValueError("--site 需提供 version=2 及 mode 或任务指派，参考 config/a2-site.json")
     resources = site.setdefault("resources", {})
     if not isinstance(resources, dict):
         raise ValueError("--site 的 resources 需为对象")
@@ -145,6 +149,8 @@ def site_inputs(path):
     site = new_site(path)
     cfg = plans.site_config(site)
     selected = nightly.matrix.enabled_cases(cfg)
+    if os.getenv("UCM_INSTALL_PIN_WHEEL"):
+        validate_wheel_scope(cfg)
     catalog = images.Catalog()
     issues = []
     defaults = output_defaults()
@@ -156,9 +162,7 @@ def site_inputs(path):
         try:
             if name in cfg["errors"]:
                 raise ValueError(cfg["errors"][name])
-            row = nightly.expand_case(cfg, name, diagnose=True)
-            row["site"] = str(path)
-            row = trial_budget.allocate(row, os.environ)
+            row = nightly.ExecutionInstance.assemble(cfg, name, path, os.environ, diagnose=True).row
             preflight.inspect(row, name, {"UCM_DAILY_MC_SHA": cfg["mooncake_sha"]},
                               Path(defaults["UCM_DAILY_ARCHIVE"]), catalog)
             print(f"{name} 模型 {row['model']}，镜像 {row['image']}，设备 {row['devices']}", file=sys.stderr)
@@ -195,8 +199,7 @@ def inputs(path, trial=None, fraction=None, minimum=None):
         issues.extend(exc.issues)
         issues.append("首次部署可用 --work-root 指定工作目录，报告将写入该目录下的 reports/ucm-daily")
     try:
-        if trial is None:
-            row = trial_budget.allocate(row, os.environ)
+        row = trial_budget.allocate(row, os.environ)
         info = preflight.inspect(row, name, {"UCM_DAILY_MC_SHA": cfg["mooncake_sha"]},
                                  Path(defaults["UCM_DAILY_ARCHIVE"]), catalog)
     except Problems as exc:
@@ -252,10 +255,17 @@ def first_network_settings():
     return values
 
 
+def validate_wheel_scope(cfg):
+    enabled = nightly.matrix.enabled_cases(cfg)
+    if not enabled or any(n not in cfg["cases"] or nightly.matrix.artifact(n, cfg["cases"][n]) != "wheel"
+                          for n in enabled):
+        raise ValueError("固定 Wheel 仅支持全部启用用例都使用 Wheel 的站点")
+
+
 def configure(target):
     current = private_settings(target)
     mode = plans.execution_mode(plans.load(target.with_name("nightly.json")))
-    print(f"本站编排模式 {mode}。切换请修改 {target.with_name('nightly.json')} 的 mode。")
+    print(f"本站编排模式 {mode}。切换请修改站点 mode 或指派的 strategy。")
     raw = TEMPLATE.read_bytes()
     if current != raw:
         print("保留已有 daily.env。仅检查配置，不输出凭据。")
@@ -280,9 +290,7 @@ def configure(target):
         print("小鲁班通知已关闭。启用时请在 daily.env 配置通知策略、接收人和 Token。")
     if os.getenv("UCM_INSTALL_PIN_WHEEL"):
         cfg = plans.load(target.with_name("nightly.json"))
-        enabled = nightly.matrix.enabled_cases(cfg)
-        if len(enabled) != 1 or nightly.matrix.artifact(enabled[0], cfg["cases"][enabled[0]]) != "wheel":
-            raise ValueError("固定 Wheel 仅支持已启用一个 Wheel 用例的站点")
+        validate_wheel_scope(cfg)
         candidate = plans.read(plans.ROOT / "config/trial-candidates.json")["wheel"]
         version = os.environ["UCM_INSTALL_PIN_WHEEL"]
         if version != "1":
@@ -468,7 +476,8 @@ def verify(path, action="manual"):
         raise ValueError(f"请检查 {path}，{exc}") from None
     selected = nightly.matrix.enabled_cases(cfg)
     mode = plans.execution_mode(cfg)
-    print(f"已启用 {', '.join(selected)}，编排模式 {mode}，配置来自 {path} 的 mode。")
+    source = "指派 strategy" if cfg.get("assignment", {}).get("source") == "assignments" else "mode"
+    print(f"已启用 {', '.join(selected)}，编排模式 {mode}，配置来自 {path} 的 {source}。")
     policy = os.getenv("UCM_NOTIFY_WHEN", "failure")
     if action == "drill" and policy != "always":
         raise ValueError(f"收件演练需要在 {ENV_FILE} 设置 UCM_NOTIFY_WHEN=always 并配置通知凭据")

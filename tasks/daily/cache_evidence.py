@@ -105,19 +105,17 @@ def fake_configured(logs, cache):
             and f"AsuStore::FakeBackendPath to {cache}." in logs)
 
 
-def native(phase, deltas, logs, objects, cache):
-    names = WRITE if phase == "write" else READ
+def native(phase, deltas, logs, objects, cache, proof=None):
+    proof = proof or contract(dict(engine="vllm_ascend", connector="ucm", layerwise=True))
+    mapping = proof.metrics(phase)
+    names = mapping.values()
     checks = {"no_cache_errors": clean(deltas, logs)}
     missing = [name for name in names if name not in deltas]
     if not LAYERWISE_CONNECTOR.search(logs) or not fake_configured(logs, cache):
         missing.append("layerwise connector and native ASU FAKE backend logs")
+    checks.update({signal: deltas.get(name, 0) > 0 for signal, name in mapping.items()})
     if phase == "write":
-        checks.update(kvclient_write_observed=deltas.get(WRITE[0], 0) > 0 and bool(objects),
-                      layerwise_write_observed=deltas.get(WRITE[1], 0) > 0)
-    else:
-        checks.update(external_hit=deltas.get(READ[0], 0) > 0,
-                      kvclient_load_observed=deltas.get(READ[1], 0) > 0,
-                      layerwise_wait_completed=deltas.get(READ[2], 0) > 0)
+        checks["kvclient_write_observed"] &= bool(objects)
     return checks, missing
 
 
@@ -128,7 +126,7 @@ def assess(case, phase, deltas, logs, events, objects, cache):
     except (ValueError, KeyError) as exc:
         return {"no_cache_errors": clean(deltas, logs), "connector_evidence": False}, [str(exc)]
     if proof.collector == "native_layers":
-        checks, missing = native(phase, deltas, logs, objects, cache)
+        checks, missing = native(phase, deltas, logs, objects, cache, proof)
         if not write:
             checks["written_objects_read"] = bool(objects)
         return checks, missing
@@ -141,7 +139,7 @@ def assess(case, phase, deltas, logs, events, objects, cache):
             missing.append("KV Client Mooncake plugin initialization")
     elif not fake_configured(logs, cache):
         missing.append("ASU Store FAKE path")
-    required = proof.write_metrics if write else proof.read_metrics
+    required = proof.metrics(phase)
     if proof.collector in ("layer", "block"):
         event = proof.collector + ("-save" if write else "-load")
         if event not in events:
@@ -156,10 +154,10 @@ def assess(case, phase, deltas, logs, events, objects, cache):
             missing.append("HiCache page_first runtime layout")
     else:
         missing.append("Unsupported evidence collector")
-    for name in required:
+    for signal, name in required.items():
         if name not in deltas:
             missing.append(name)
         else:
-            checks[name] = deltas[name] > 0
+            checks[signal] = deltas[name] > 0
     checks["connector_evidence"] = not missing
     return checks, missing
