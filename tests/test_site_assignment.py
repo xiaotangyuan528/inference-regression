@@ -1,5 +1,7 @@
 """Independent case, environment, assignment and observation inputs."""
+from contextlib import redirect_stdout
 from dataclasses import replace
+import io
 import json
 import os
 from pathlib import Path
@@ -45,6 +47,29 @@ class Assignments(unittest.TestCase):
             self.assertEqual(scoped["scheduled_cases"], cases)
             self.assertEqual(self.path.read_bytes(), before)
             self.assertEqual(set(plans.rules()["wheel_required"]), {"TC-01", "TC-02", "TC-05"})
+
+    def test_all_environment_strategy_pairs_plan_without_hardware_or_network(self):
+        identities = set()
+        placements = set()
+        for environment in ("a2", "a3", "a5"):
+            for strategy in ("script", "dsh"):
+                assignment = dict(self.local, environment=environment, strategy=strategy)
+                cfg = dict(version=2, environment=environment, assignments=[assignment])
+                self.path.write_text(json.dumps(cfg))
+                stream = io.StringIO()
+                with redirect_stdout(stream), patch("subprocess.run", side_effect=AssertionError), \
+                        patch("socket.create_connection", side_effect=AssertionError):
+                    self.assertEqual(nightly.preview(self.path), 0)
+                doc = json.loads(stream.getvalue())
+                self.assertEqual((doc["environment"], doc["mode"]), (environment, strategy))
+                self.assertEqual(doc["enabledCases"], ["TC-02"])
+                self.assertEqual(doc["assignment"]["strategy"], strategy)
+                self.assertFalse(doc["errors"])
+                self.assertEqual(doc["cases"]["TC-02"]["steps"],
+                                 ["download", "install", "start", "write", "restart", "readback"])
+                identities.add(doc["caseDefinitionsSha256"])
+                placements.add(doc["deploymentSha256"])
+        self.assertEqual((len(identities), len(placements)), (1, 3))
 
     def test_two_stations_same_hardware_and_fail_closed(self):
         entries = [dict(self.local, station="one"), dict(self.local, station="two", cases=["TC-05"], strategy="dsh")]

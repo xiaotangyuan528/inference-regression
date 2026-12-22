@@ -81,7 +81,11 @@ def payload(profile, prompt, scope="write"):
 
 
 def score(reply, question):
-    choice = reply["choices"][0]
+    choices = reply.get("choices") if isinstance(reply, dict) else None
+    if (not isinstance(choices, list) or len(choices) != 1 or not isinstance(choices[0], dict)
+            or not isinstance(choices[0].get("message"), dict)):
+        raise ValueError("Expected exactly one model response")
+    choice = choices[0]
     if choice.get("finish_reason") == "length":
         raise ValueError("Model reached the response token limit")
     answer = choice["message"].get("content")

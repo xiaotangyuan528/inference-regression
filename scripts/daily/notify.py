@@ -20,7 +20,7 @@ receipt = session / "notification.json"
 def record(state):
     tmp = receipt.with_suffix(".tmp")
     data = {"state": state}
-    if key != "xiaoluban":
+    if key != channels.DEFAULT:
         data["channel"] = key
     tmp.write_text(json.dumps(data) + "\n")
     tmp.replace(receipt)
@@ -30,7 +30,7 @@ with (session / "notification.lock").open("a") as lock:
     fcntl.flock(lock, fcntl.LOCK_EX)
     if receipt.exists():
         saved = json.loads(receipt.read_text())
-        if saved.get("channel", "xiaoluban") != key:
+        if saved.get("channel", channels.DEFAULT) != key:
             raise SystemExit("通知渠道已变更，请先核对原有回执")
         state = saved["state"]
         if state == adapter.delivered:

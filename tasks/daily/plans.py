@@ -225,6 +225,7 @@ def compile_case(root, suite, name, defaults=None, *, environment=None, bindings
                        or type(v) not in (int, float) or v <= 0 for k, v in metrics.items())):
             raise ValueError("Invalid minimum metric delta for " + phase)
     case["workflow"] = workflow(steps)
+    case["report_version"] = 2
     shared = checks(scenario["required"], "scenario checks", phases)
     specific = checks(case["acceptance"], "case checks", phases)
     supported = adapter_checks(case)

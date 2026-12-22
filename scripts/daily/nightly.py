@@ -406,7 +406,7 @@ def notify(folder, code, env):
     receipt = folder / "notification.json"
     if sent.returncode == 0 and receipt.is_file():
         saved = document(receipt)
-        if (saved.get("channel", "xiaoluban") == channels.name(env)
+        if (saved.get("channel", channels.DEFAULT) == channels.name(env)
                 and saved.get("state") == channels.channel(env).delivered):
             return saved["state"]
     return "unknown"

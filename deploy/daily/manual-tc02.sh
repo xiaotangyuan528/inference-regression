@@ -2,6 +2,11 @@
 # One read-only candidate trial. No credentials, site installation or systemd changes.
 set -euo pipefail
 umask 077
+# A one-shot trial gets only TC02_* settings and the caller's trusted CA.
+for setting in "${!UCM_@}"; do
+  if [[ $setting != UCM_CA_BUNDLE ]]; then unset "$setting"; fi
+done
+unset GITHUB_TOKEN GH_TOKEN GIT_SSL_NO_VERIFY HARNESS_ALLOW_INSECURE_TLS
 repo=https://github.com/xiaotangyuan528/inference-regression
 release_tag=tc02-a2-20261222.1
 rev=
@@ -38,8 +43,6 @@ docker image inspect "$base" --format '{{.Id}} {{.Os}}/{{.Architecture}}' ||
 work=$(mktemp -d "$parent/tc02-$target.XXXXXXXX")
 echo "TC02_WORK=$work"
 echo "TC-02 | $target | script | TP8 | W8A8 | ${TC02_WHEEL_VERSION-$trial_version} | 不通知、不发布"
-unset UCM_DSH_API_KEY UCM_DSH_MODEL UCM_DSH_UPSTREAM UCM_XIAOLUBAN_TOKEN UCM_XIAOLUBAN_RECEIVER GITHUB_TOKEN GH_TOKEN GIT_SSL_NO_VERIFY HARNESS_ALLOW_INSECURE_TLS UCM_DAILY_IMAGE UCM_KEEP_DAYS UCM_DAILY_DRILL UCM_INSTALL_SITE UCM_INSTALL_PUBLIC_PINS UCM_INSTALL_IMPORT_PROXY UCM_DAILY_INSECURE_DOWNLOADS
-unset UCM_INSTALL_PIN_WHEEL UCM_SHARED_HBM_RESERVE_GIB UCM_DAILY_REPLAY_WHEEL UCM_CANDIDATE_MIRROR UCM_BUILD_TOKEN_FILE UCM_DAILY_WHEEL_MANIFEST_SHA256 UCM_DAILY_MOONCAKE_MANIFEST_SHA256 UCM_ARTIFACT_MIRROR UCM_DAILY_SOURCE_REF UCM_DAILY_WHEEL_BASE UCM_DAILY_FIXED_IMAGE
 export UCM_INSTALL_CASE=TC-02 UCM_INSTALL_MODE=script UCM_INSTALL_ENVIRONMENT=$target ENGINE_IMAGE=$base
 export UCM_INSTALL_WORK_ROOT=$work UCM_DOCKER_WORK_ROOT=$work UCM_DAILY_ARCHIVE="$work/reports/ucm-daily"
 export UCM_NOTIFY_WHEN=off UCM_RC_PUBLISH=0 UCM_AUTO_BUILD=0 GIT_TERMINAL_PROMPT=0 PYTHONDONTWRITEBYTECODE=1

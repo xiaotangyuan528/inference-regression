@@ -20,9 +20,17 @@ else
 fi
 printf '%s=%s\n' "$label" "$session"
 phase=preflight
-notification_token=${UCM_XIAOLUBAN_TOKEN:-}
-notification_receiver=${UCM_XIAOLUBAN_RECEIVER:-}
-unset UCM_XIAOLUBAN_TOKEN UCM_XIAOLUBAN_RECEIVER
+# Keep notification credentials in the host shell until final delivery.
+if [[ -z ${UCM_PARENT_SESSION:-} ]]; then
+  notification_policy=$("${daily_python:-python3}" "$repo/scripts/daily/notification_channels.py")
+  read -r -a notification_keys <<< "$notification_policy"
+  notification_enabled=${notification_keys[0]}
+  unset 'notification_keys[0]'
+  for key in "${notification_keys[@]}"; do
+    [[ $key =~ ^UCM_[A-Z0-9_]+$ ]] || exit 2
+    export -n "$key"
+  done
+fi
 finish_daily() {
   local rc=$?
   trap - EXIT
@@ -45,10 +53,11 @@ finish_daily() {
     failure) if [[ $rc -ne 0 ]]; then notify=true; fi ;;
     off) ;;
   esac
-  if [[ $notify == true && ( -n $notification_receiver$notification_token || ${UCM_NOTIFY_CHANNEL:-} == outbox ) ]]; then
-    UCM_XIAOLUBAN_TOKEN="$notification_token" UCM_XIAOLUBAN_RECEIVER="$notification_receiver" \
-      "${daily_python:-python}" "$repo/scripts/daily/notify.py" "$session" "$rc" > "$session/notification.log" 2>&1 ||
-      echo "通知未确认，见 $session/notification.log" >&2
+  if [[ $notify == true && $notification_enabled == enabled ]]; then
+    (
+      export "${notification_keys[@]}"
+      "${daily_python:-python}" "$repo/scripts/daily/notify.py" "$session" "$rc"
+    ) > "$session/notification.log" 2>&1 || echo "通知未确认，见 $session/notification.log" >&2
   fi
   if [[ $rc -eq 0 ]]; then printf 'DAILY_PASSED=%s\n' "$session"; fi
   exit "$rc"

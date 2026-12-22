@@ -115,7 +115,7 @@ def check_connections(env, *, mode="dsh"):
         raise Problems(issues)
     if channels.name(env) == "disabled":
         print("通知已关闭，跳过通知连接检查。")
-    if mode == "dsh" or channels.name(env) not in ("disabled", "outbox"):
+    if mode == "dsh" or (channels.name(env) in channels.CHANNELS and channels.channel(env).endpoint):
         print("启用的连接检查通过。尚未校验候选来源。")
 
 

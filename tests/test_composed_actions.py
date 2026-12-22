@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -50,11 +51,11 @@ class ComposedActions(unittest.TestCase):
         def respond(req, timeout):
             nonlocal index
             if req.data:
-                question = self.plan["prompt"]["questions"][index]
+                question = data.questions(self.plan["prompt"])[index]
                 expected = data.payload(self.plan, question, node.step if node.action == "request" else node.writer)
                 self.assertEqual(expected, json.loads(req.data))
                 if writing:
-                    (self.cache / (node.writer + question["id"] + ".bin")).write_bytes(b"data")
+                    (self.cache / (node.writer + question.get("id", "") + ".bin")).write_bytes(b"data")
                 answer = ["Shanghai", "2017" if wrong else "+02016"][index]
                 index += 1
                 return io.BytesIO(json.dumps({"choices": [{"message": {"content": answer}}]}).encode())
@@ -69,6 +70,48 @@ class ComposedActions(unittest.TestCase):
 
     def verify(self):
         case_evidence.verify_assertions(self.root, self.plan["id"], self.plan)
+
+    def test_both_controllers_finalize_the_whole_frozen_graph(self):
+        for step in scenarios.report_phases(self.plan):
+            self.assertEqual(self.execute(step), 0)
+        with tempfile.TemporaryDirectory() as tmp:
+            for mode in ("script", "dsh"):
+                session = Path(tmp) / mode
+                run = session / "run"
+                output = run / "output"
+                shutil.copytree(self.root, output, ignore=shutil.ignore_patterns('*.log'))
+                (session / "run-id").write_text("run")
+                (session / "mode").write_text(mode)
+                (session / "case.json").write_text(json.dumps(self.plan))
+                result = dict(runId="run", status="passed", exitCode=0, cleanup={"status": "clean"},
+                              steps={s["id"]: {"state": "succeeded"} for s in self.plan["workflow"]})
+
+                def finish(code):
+                    (run / "result.json").write_text(json.dumps(result))
+                    process = subprocess.run([sys.executable, ROOT / "scripts/daily/finalize.py",
+                                              session, "0", "passed"], capture_output=True)
+                    self.assertEqual(process.returncode, code, process.stderr)
+                    indexed = plans.read(session / "daily-result.json")
+                    self.assertEqual(indexed["status"], "passed" if code == 0 else "incomplete")
+                    self.assertEqual(indexed["phase"], "passed" if code == 0 else "report-validation")
+                    return indexed
+
+                indexed = finish(0)
+                self.assertEqual(Path(indexed["artifacts"]["readback_2Evidence"]),
+                                 Path("run/output/readback_2"))
+                del result["steps"]["restart_2"]
+                finish(2)
+                result["steps"]["restart_2"] = {"state": "succeeded"}
+                result["steps"]["unknown"] = {"state": "succeeded"}
+                finish(2)
+                del result["steps"]["unknown"]
+                report = output / "readback_2/test-report.json"
+                original = plans.read(report)
+                report.write_text(json.dumps(dict(original, writeStep="write_2")))
+                finish(2)
+                report.write_text(json.dumps(original))
+                (output / "readback_2/questions/year/response-1.json").unlink()
+                finish(2)
 
     def test_bank_roundtrip_restarts_do_not_share_reports(self):
         for step in scenarios.report_phases(self.plan):
@@ -114,6 +157,29 @@ class ComposedActions(unittest.TestCase):
                 self.verify()
             for path, contents in originals.items():
                 path.write_bytes(contents)
+
+    def test_new_single_question_cannot_be_downgraded_to_legacy_totals(self):
+        self.plan = plans.definition("TC-02")
+        for step in scenarios.report_phases(self.plan):
+            self.assertEqual(self.execute(step), 0)
+        self.verify()
+        root = self.root / "readback"
+        contents = {
+            "test-report": [{k: v for k, v in plans.read(root / "test-report.json").items()
+                             if k not in ("stepId", "writeStep")}],
+            "response-1": [{"choices": []}, {"choices": [None]},
+                           {"choices": [{"message": {"content": "not Shanghai"}}]}],
+            "io": [{"objects": []}, {"objects": "a"}, {"objects": ["elsewhere"]}],
+        }
+        for name, invalid in contents.items():
+            path = root / (name + ".json")
+            saved = path.read_bytes()
+            for value in invalid:
+                path.write_text(json.dumps(value))
+                with self.subTest(name=name, value=value), self.assertRaises(ValueError):
+                    self.verify()
+            path.write_bytes(saved)
+        self.verify()
 
     def test_new_cycle_reuses_actions_with_new_request_keys(self):
         self.plan["workflow"] = scenarios.workflow(["start", "write", "restart", "readback", "stop",

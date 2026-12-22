@@ -46,7 +46,7 @@ def valid_report(data, case_id, phase, profile=None):
             return False
         if "id" in prompt and data.get("sampleId") != prompt["id"]:
             return False
-        if ("stepId" in data or verb(phase) != phase or phase == "request"
+        if (profile.get("report_version") == 2 or "stepId" in data or verb(phase) != phase or phase == "request"
                 or {"id", "questions", "rule"} & prompt.keys()):
             if data.get("stepId") != phase:
                 return False

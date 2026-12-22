@@ -221,13 +221,12 @@ def prepare(command, **inputs):
     elif not (SITE / "nightly.json").exists():
         selection = inputs.get("UCM_INSTALL_ENVIRONMENT") or "默认站点"
         log(f"按 {selection} 的用例清单核对权重和资源，可通过 --model 指定权重目录。")
-    env = os.environ.copy()
+    # Bootstrap before the adapter registry is installed. Inherit only site inputs,
+    # never the invoking shell's delivery, publication or orchestrator credentials.
+    site_inputs = {"UCM_MODEL", "UCM_DAILY_IMAGE", "UCM_DOCKER_WORK_ROOT", "UCM_DAILY_ARCHIVE",
+                   "UCM_CA_BUNDLE", "UCM_KEEP_DAYS"}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("UCM_") or k in site_inputs}
     for key in ("BASH_ENV", "ENV", "PYTHONPATH", "PYTHONHOME", "GITHUB_TOKEN", "GH_TOKEN",
-                "UCM_BUILD_TOKEN_FILE", "UCM_DSH_API_KEY", "UCM_XIAOLUBAN_TOKEN", "UCM_XIAOLUBAN_RECEIVER", "UCM_NOTIFY_CHANNEL", "UCM_INSTALL_WORK_ROOT",
-                "UCM_DSH_MODEL", "UCM_DSH_UPSTREAM", "UCM_INSTALL_MODE", "UCM_INSTALL_NOTIFY", "UCM_INSTALL_NOTIFY_CHANNEL", "UCM_INSTALL_SITE", "UCM_INSTALL_ENVIRONMENT",
-                "UCM_INSTALL_IMPORT_PROXY", "UCM_INSTALL_PUBLIC_PINS", "UCM_DAILY_DRILL",
-                "UCM_INSTALL_CASE", "UCM_INSTALL_PIN_WHEEL", "UCM_INSTALL_UNATTENDED", "UCM_INSTALL_CA",
-                "UCM_SHARED_HBM_RESERVE_GIB", "UCM_DAILY_REPLAY_WHEEL",
                 "GIT_SSL_NO_VERIFY", "HARNESS_ALLOW_INSECURE_TLS"):
         env.pop(key, None)
     env.update(UCM_AUTO_BUILD="0", UCM_RC_PUBLISH="0", UCM_INSTALL_ROOT=str(ROOT), UCM_SITE_DIR=str(SITE), **inputs)

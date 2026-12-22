@@ -26,6 +26,27 @@ class Notifications(unittest.TestCase):
                            cases={"TC-03": dict(status="incomplete", phase="install", runId="fixture-run")})
         (self.folder / "summary.json").write_text(json.dumps(self.report))
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Single-session host launcher uses Bash")
+    def test_standalone_channel_env_is_host_only_and_outbox_stays_local(self):
+        env = dict(PATH=os.environ["PATH"], UCM_DAILY_ARCHIVE=str(self.folder / "archive"),
+                   UCM_NOTIFY_CHANNEL="outbox", UCM_NOTIFY_WHEN="always",
+                   UCM_XIAOLUBAN_TOKEN="never-copy", UCM_XIAOLUBAN_RECEIVER="never-copy")
+        script = """
+            set -eu
+            daily_python=python3
+            repo=$1
+            source "$repo/scripts/daily/session.sh" script
+            python3 -c 'import os; assert not any(k in os.environ for k in ("UCM_XIAOLUBAN_TOKEN", "UCM_XIAOLUBAN_RECEIVER", "UCM_NOTIFY_CHANNEL"))'
+            exit 2
+        """
+        job = subprocess.run(["bash", "-c", script, "bash", HERE.parents[1]],
+                             env=env, capture_output=True, text=True, timeout=15)
+        self.assertEqual(job.returncode, 2, job.stdout + job.stderr)
+        session, = (self.folder / "archive").glob("daily.*")
+        self.assertEqual(json.loads((session / "notification.json").read_text()),
+                         {"state": "recorded", "channel": "outbox"})
+        self.assertNotIn("never-copy", (session / "outbox.json").read_text() + job.stdout + job.stderr)
+
     def test_batch_summary_and_business_receipt(self):
         (self.folder / "mode").unlink()
         for reply in (b'{"success":true}', b'{"success":false}', b"ok"):
