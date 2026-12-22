@@ -9,18 +9,34 @@ XIAOLUBAN = "http://xiaoluban.rnd.huawei.com:80/"
 
 
 @dataclass(frozen=True)
+class Credential:
+    key: str
+    label: str
+    secret: bool = True
+
+
+@dataclass(frozen=True)
 class Channel:
     script: str
-    required: tuple
+    credentials: tuple
     endpoint: str = ""
     label: str = ""
     delivered: str = "confirmed"
 
+    @property
+    def required(self):
+        return tuple(field.key for field in self.credentials)
+
+    def collect(self, prompt, hidden):
+        return {field.key: (hidden if field.secret else prompt)(self.label + field.label + "  ").strip()
+                for field in self.credentials}
+
 
 CHANNELS = {
-    "xiaoluban": Channel("xiaoluban.py", ("UCM_XIAOLUBAN_TOKEN", "UCM_XIAOLUBAN_RECEIVER"),
+    "xiaoluban": Channel("xiaoluban.py", (Credential("UCM_XIAOLUBAN_RECEIVER", "接收人工号", secret=False),
+                                          Credential("UCM_XIAOLUBAN_TOKEN", "发送 Token")),
                          XIAOLUBAN, "小鲁班"),
-    "outbox": Channel("outbox.py", (), delivered="recorded"),
+    "outbox": Channel("outbox.py", (), label="本地归档", delivered="recorded"),
 }
 HOST_ONLY = frozenset({SWITCH, *(key for entry in CHANNELS.values() for key in entry.required)})
 

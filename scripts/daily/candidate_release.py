@@ -15,8 +15,9 @@ import candidates
 import releases
 import download
 import artifact_specs
+import artifact_sources
 
-HARNESS = "xiaotangyuan528/inference-regression"
+HARNESS = artifact_sources.location(candidates.SOURCES, "harness")["repository"]
 LIMIT = 64 * 1024**2
 
 

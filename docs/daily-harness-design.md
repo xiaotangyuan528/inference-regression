@@ -4,6 +4,8 @@
 
 ## 01 目标与当前进展
 
+**制品与通知（2026-12-22）**　[打包工具](../scripts/daily/package_tc02.py)按用例携带所需可信摘要。只跑 TC-02 时不依赖插件清单。首次部署由[通知渠道](../scripts/daily/notification_channels.py)决定凭据输入，本地归档不能替代送达回执。GitHub 的构建、取包与补构建入口从[仓库配置](../config/sources.json)读取并交叉核对，迁仓时先[校验静态入口](nightly.md#指派制品与通知)。原有 A5 实测仍是旧版结果。
+
 **重复动作与题库（2026-12-22）**　[场景](../tasks/daily/scenarios.py)为重复步骤分配独立 ID、引擎日志和交接材料。题库按题隔离请求和判定，宿主机复核原始回答及写入来源。Linux 离线验证中，临时 TC-06 通过 Script 顺序执行和 DSH 本地网关回环，覆盖两次重启回读及独立校验。TC-02 仍为默认单题、单次重启。见[接入示例](../testcases/README.md#重复步骤和多题用例)和[反例测试](../tests/test_composed_actions.py)。本轮未在 NPU 上运行。
 
 **用例组装与站点指派（2026-12-22）**　[指派表](../config/examples/assignments.yaml) 决定站点运行哪些用例及采用 Script 或 DSH。未配置的站点沿用原清单。套件提供用例规格，环境按权重与并行度提供镜像和启动参数，[组装器](../scripts/daily/assembly.py) 为每批每组创建独立执行实例。用例声明写入、外部命中等业务要求，Connector 适配器提供原始指标和必需证据。用例摘要与部署摘要分别记录，临时选择不影响定时指派和 RC 范围。详见[站点配置](../testcases/README.md#一份清单指派到不同站点)。
@@ -22,7 +24,7 @@
 - **出包边界**。个人 Fork 的 [KV Client 构建入口](https://github.com/xiaotangyuan528/unified-cache-management/commit/ff5988e3926da9a19cf25f8ce3437bd8525e273e) 使用干净的 `kv_semantics` CMake 默认值。Fork 主任务返回 Actions 禁用时，由[补构建工作流](../.github/workflows/kvclient-wheel-recovery.yml)核对标签和源码提交后出包。[rc16 构建记录](https://github.com/xiaotangyuan528/inference-regression/actions/runs/50956003950)与[下载页](https://github.com/xiaotangyuan528/unified-cache-management/releases/tag/kvclient-ascend-0.1.0rc16)对应上游 `7c9da9bf`。上游再次合入后，日常任务要求匹配新提交的包，显式复验仍按指定版本执行。
 - **部署和验收**。新装、升级、单次运行共用[可信清单目录](../config/wheel-replays.json)与[已验证基线](../config/trial-candidates.json)。[操作说明](tc02-download.md#站点验收与恢复)给出单次复验、故障演练、服务日志与定时证据核对。共享卡、固定包和关闭证书检查的批次均不用于正式放行。
 - **扩展验证**。[临时分组](../testcases/kvclient/groups.yaml)与[每日清单](../testcases/kvclient/suite.yaml)分开。已核对 rc16 对应的 vLLM 整块回调、SGLang Direct Linker 批量写和逐层读接口。镜像、权重和回读证据仍需实机验收。
-- **离线验证**。Linux 上执行 `bash scripts/check-daily-offline.sh --dsh`，384 项 Python、17 项 Node 测试通过，含[服务日志与调用身份核对](../tests/test_nightly.py)。DSH 本地回环按 TC-02 和扩展示例分别执行 7 次和 10 次决策。未访问现场模型网关。操作指南和服务验证区分脚本与 DSH 证据。
+- **改造前基线**。Linux 上执行 `bash scripts/check-daily-offline.sh --dsh`，384 项 Python、17 项 Node 测试通过，含[服务日志与调用身份核对](../tests/test_nightly.py)。DSH 本地回环按 TC-02 和扩展示例分别执行 7 次和 10 次决策。未访问现场模型网关。操作指南和服务验证区分脚本与 DSH 证据。
 
 ### 部署包交付与复验
 

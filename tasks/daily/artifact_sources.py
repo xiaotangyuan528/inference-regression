@@ -39,24 +39,37 @@ def _spec(data, kind, path):
         raise ValueError(f"请核对 {path} 的 {kind} 仓库、分支、工作流和标签前缀") from exc
 
 
+def location(data, name, *, branch=True):
+    target = data.get(name)
+    if not isinstance(target, dict) or set(target) != ({"repository", "branch"} if branch else {"repository"}):
+        raise ValueError(f"Missing trusted source for {name}")
+    parts = target["repository"].split("/") if isinstance(target["repository"], str) else []
+    if len(parts) != 2:
+        raise ValueError(f"Invalid GitHub location for {name}")
+    for part in parts:
+        _part(part)
+    if branch:
+        _branch(target["branch"])
+    return target
+
+
 def load(path=CONFIG, *, kinds=KINDS):
     """Full validation by default. A runner loads shared fields, then validates each used source."""
     data = plans.read(Path(path))
     try:
-        plans.keys(data, {"upstream", "owner", "initial_version", *KINDS}, path)
+        plans.keys(data, {"upstream", "harness", "store", "owner", "initial_version", *KINDS}, path)
         _part(data["owner"])
         if not re.fullmatch(r"[0-9]+(?:\.[0-9]+){2}rc[0-9]+", data["initial_version"]):
             raise ValueError("Invalid initial_version in config/sources.json")
-        source = data["upstream"]
-        plans.keys(source, {"repository", "branch"}, path)
-        owner, repo = source["repository"].split("/")
-        _part(owner)
-        _part(repo)
-        _branch(source["branch"])
+        location(data, "upstream")
     except (AttributeError, KeyError, TypeError, ValueError) as exc:
         raise ValueError(f"请核对 {path} 中的上游仓库、分支和候选版本") from exc
     for kind in kinds:
         _spec(data, kind, path)
+        if kind == "wheel":
+            location(data, "harness")
+        if kind == "mooncake":
+            location(data, "store", branch=False)
     return data
 
 
@@ -75,4 +88,7 @@ def candidate_tag(kind, version):
 
 
 if __name__ == "__main__":
-    print(UPSTREAM)
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--ref", action="store_true")
+    print("refs/heads/" + BRANCH if parser.parse_args().ref else UPSTREAM)

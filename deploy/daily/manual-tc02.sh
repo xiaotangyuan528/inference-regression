@@ -24,12 +24,13 @@ if [[ -z $rev ]]; then
 fi
 target=${1:-a5}
 case "$target" in
-  a5) base=${2:-quay.io/ascend/vllm-ascend:v0.30.0-a5}; parent=${TC02_WORK:-/home}; root=/home/models ;;
-  a2) base=${2:-660ce23a8357}; parent=${TC02_WORK:-/data/zsx}; root=/data/models ;;
-  *) echo 'Usage: bash manual-tc02.sh a5|a2 [local-base-image]' >&2; exit 2 ;;
+  # Packaged environment defaults
+  *) echo '请选择部署包中已配置的环境，例如 bash manual-tc02.sh a5 [local-base-image]' >&2; exit 2 ;;
 esac
+base=${2:-$base}
+parent=${TC02_WORK:-$parent}
 test "$#" -le 2 && [[ $parent == /* && -d $parent && $base != -* ]] || exit 2
-export UCM_MODEL="${TC02_MODEL:-$root/MiniMax-M2.7-w8a8-QuaRot}"
+export UCM_MODEL="${TC02_MODEL:-$model}"
 test -s "$UCM_MODEL/config.json" || { echo "未找到 $UCM_MODEL/config.json，请用 TC02_MODEL 指定 W8A8 目录" >&2; exit 2; }
 for tool in docker git npu-smi curl python3 tar sha256sum; do command -v "$tool" >/dev/null || { echo "缺少 $tool"; exit 2; }; done
 docker image inspect "$base" --format '{{.Id}} {{.Os}}/{{.Architecture}}' ||
@@ -52,11 +53,11 @@ case "$shared" in
 esac
 fraction=${TC02_GPU_MEMORY_UTILIZATION:-}
 minimum=
-if [[ $target == a5 && $shared == 1 && -z $fraction ]]; then fraction=auto; fi
+if [[ -n $reserve && $shared == 1 && -z $fraction ]]; then fraction=auto; fi
 if [[ $fraction == auto ]]; then
-  [[ $shared == 1 && $target == a5 ]] || { echo '自动预算仅适用于 A5 共享试跑' >&2; exit 2; }
+  [[ $shared == 1 && -n $reserve ]] || { echo '自动预算仅适用于配置了预留量的共享试跑' >&2; exit 2; }
 elif [[ -n ${TC02_HBM_RESERVE_GIB:-} ]]; then
-  echo 'TC02_HBM_RESERVE_GIB 仅适用于 A5 共享自动预算，请勿与固定比例同时设置' >&2; exit 2
+  echo 'TC02_HBM_RESERVE_GIB 仅适用于配置了预留量的共享自动预算，请勿与固定比例同时设置' >&2; exit 2
 elif [[ -n $fraction ]]; then
   [[ $shared == 1 && $fraction =~ ^0[.][0-9]{1,6}$ && ! $fraction =~ ^0[.]0+$ ]] ||
     { echo 'TC02_GPU_MEMORY_UTILIZATION 仅允许在共享时设置，例如 0.50' >&2; exit 2; }

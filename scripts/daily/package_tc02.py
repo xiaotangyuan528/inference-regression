@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import re
+import shlex
 from importlib.metadata import distribution
 from zipfile import ZipFile, ZipInfo
 from pathlib import Path
@@ -13,9 +14,12 @@ import tarfile
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "scripts/daily"))
+sys.path[:0] = [str(ROOT / "scripts/daily"), str(ROOT / "tasks/daily")]
 import toolchain
 import wheel_catalog
+import sync_sources
+import plans
+import connector_adapters
 
 RELEASE_TAG = re.compile(r"tc02-a2-[0-9]{8}\.[1-9][0-9]*")
 PARSER_SHA = "a39839e08cdc76f859303c6eed20e83b44c83cf5b81e7b6cef71d91abf31a416"
@@ -82,28 +86,74 @@ def installer(source, commit, size, digest, pins=None, *, tag=""):
     return text.encode("utf-8")
 
 
-def trial_candidates(content, supplied=None):
-    """Independently reviewed manifests. Never learn a TLS exception pin from a download."""
+def trial_candidates(content, supplied=None, *, required=("wheel",)):
+    """Only pin artifact families used by the kit. Never learn a pin from a download."""
     rows = json.loads(content, object_pairs_hook=toolchain.unique)
-    if (set(rows) != {"source_sha", "wheel", "mooncake"}
-            or not all(re.fullmatch("[0-9a-f]{40}", sha)
-                       for sha in (rows["source_sha"], rows["mooncake"]["store_sha"]))):
-        raise ValueError("Invalid trial source lock")
+    supported = {"wheel", "mooncake"}
+    selected = set(required) | set(supplied or {})
+    if (not isinstance(rows, dict) or set(rows) - supported - {"source_sha"}
+            or not isinstance(rows.get("source_sha"), str)
+            or not re.fullmatch("[0-9a-f]{40}", rows["source_sha"])
+            or not selected <= supported or "wheel" not in selected):
+        raise ValueError("Invalid trial source lock or TC-02 dependencies")
     pins = {}
-    for kind in ("wheel", "mooncake"):
-        row = rows[kind]
-        if (not re.fullmatch(r"\d+\.\d+\.\d+rc\d+", row["version"])
-                or not re.fullmatch("[0-9a-f]{64}", row["manifest_sha256"])):
-            raise ValueError("Invalid trial version or manifest")
+    for kind in sorted(selected):
+        row = rows.get(kind)
+        fields = {"version", "manifest_sha256"}
+        if kind == "mooncake":
+            fields.add("store_sha")
+        if (not isinstance(row, dict) or set(row) != fields
+                or not all(isinstance(v, str) for v in row.values())
+                or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+rc[0-9]+", row["version"])
+                or not re.fullmatch("[0-9a-f]{64}", row["manifest_sha256"])
+                or (kind == "mooncake" and not re.fullmatch("[0-9a-f]{40}", row["store_sha"]))):
+            raise ValueError(f"Missing or invalid trial version or manifest for {kind}")
         pins[kind] = row["manifest_sha256"]
     if any(pins.get(k) != v for k, v in (supplied or {}).items()):
         raise ValueError("Candidate pins differ from config/trial-candidates.json")
     return rows["wheel"]["version"], pins
 
 
+def kit_dependencies(include_cases=()):
+    """The standalone launcher always runs TC-02. Sites can request additional pins."""
+    return {connector_adapters.artifact(plans.definition(name)).kind
+            for name in ("TC-02", *include_cases)}
+
+
+def manual_targets():
+    """Freeze early host checks from the same trusted profiles as the installer."""
+    lines = []
+    for environment, defaults in plans.read(ROOT / "config/install-defaults.json").items():
+        if "manual_parent" not in defaults:
+            continue
+        if not re.fullmatch("[A-Za-z0-9][A-Za-z0-9_-]*", environment):
+            raise ValueError("Invalid manual environment")
+        cfg = plans.site_config(dict(version=2, environment=environment, mode="script", enabled_cases=["TC-02"]))
+        if "TC-02" not in cfg["cases"]:
+            raise ValueError(f"Missing manual profile for {environment}")
+        parent = defaults["manual_parent"]
+        base = defaults.get("manual_image", defaults.get("base_image"))
+        model = cfg["cases"]["TC-02"]["model"]
+        reserve = str(defaults.get("shared_hbm_reserve_gib", ""))
+        if (not all(isinstance(v, str) and v and v.isprintable() for v in (parent, base, model))
+                or not parent.startswith("/") or not model.startswith("/") or base.startswith("-")
+                or reserve and not re.fullmatch("[1-9][0-9]{0,4}", reserve)):
+            raise ValueError(f"Invalid manual settings for {environment}")
+        values = dict(base=base, parent=parent, model=model, reserve=reserve)
+        assignments = " ".join(k + "=" + shlex.quote(v) for k, v in values.items())
+        lines.append(f"  {environment}) {assignments} ;;")
+    if not lines:
+        raise ValueError("No manual targets configured")
+    return "\n".join(lines)
+
+
 def manual_entry(source, commit, digest, version, manifest, tag):
     """Use exactly the same checked Git bundle as install.py, including for TLS exceptions."""
     text = release_text(source, tag).decode()
+    marker = "  # Packaged environment defaults"
+    if text.count(marker) != 1:
+        raise ValueError("Missing or ambiguous manual environment defaults")
+    text = text.replace(marker, manual_targets())
     for key, value, pattern in (("rev", commit, "[0-9a-f]{40}"), ("archive_sha", digest, "[0-9a-f]{64}"),
                                 ("trial_version", version, r"\d+\.\d+\.\d+rc\d+"),
                                 ("wheel_pin", manifest, "[0-9a-f]{64}")):
@@ -145,7 +195,7 @@ def update_kit(output, bundle, commit, manifests):
         archive.writestr(entry("framework.bundle"), bundle.read_bytes())
 
 
-def build(offline, output, manifest=None, *, tag, revision, branch=None, mooncake_manifest=None):
+def build(offline, output, manifest=None, *, tag, revision, branch=None, mooncake_manifest=None, include_cases=()):
     if not RELEASE_TAG.fullmatch(tag) or not re.fullmatch("[0-9a-f]{40}", revision):
         raise ValueError("Use a versioned TC-02 tag and a full commit ID")
     current_branch = git("branch", "--show-current").decode().strip()
@@ -160,7 +210,10 @@ def build(offline, output, manifest=None, *, tag, revision, branch=None, mooncak
     commit = git("rev-parse", "HEAD").decode().strip()
     if commit != revision or git("rev-parse", "--is-shallow-repository").strip() != b"false":
         raise ValueError("Kit creation requires a complete checkout at the requested commit")
-    version, manifests = trial_candidates(git("show", commit + ":config/trial-candidates.json"), manifests)
+    required = kit_dependencies(include_cases) | set(manifests)
+    sync_sources.synchronize(store="mooncake" in required)
+    version, manifests = trial_candidates(git("show", commit + ":config/trial-candidates.json"), manifests,
+                                         required=required)
     if wheel_catalog.pin(version) != manifests["wheel"]:
         raise ValueError("Inconsistent packaged replay catalog")
     manual = git("show", commit + ":deploy/daily/manual-tc02.sh")
@@ -224,9 +277,11 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path, help="A new directory for release files")
     parser.add_argument("--wheel-manifest-sha256", help="Verified manifest pin for the optional A2 TLS exception")
     parser.add_argument("--mooncake-manifest-sha256", help="Verified plugin manifest pin for the optional A2 TLS exception")
+    parser.add_argument("--include-case", action="append", default=[], help="Also package trust pins for this case")
     parser.add_argument("--tag", required=True, help="Versioned kit tag, for example tc02-a2-20261222.1")
     parser.add_argument("--commit", required=True, help="Expected full Git revision at HEAD")
     parser.add_argument("--branch", help="Require this checked-out branch (defaults to the current branch)")
     args = parser.parse_args()
     build(args.offline.resolve(), args.output.resolve(), args.wheel_manifest_sha256, branch=args.branch,
-          mooncake_manifest=args.mooncake_manifest_sha256, tag=args.tag, revision=args.commit)
+          mooncake_manifest=args.mooncake_manifest_sha256, tag=args.tag, revision=args.commit,
+          include_cases=args.include_case)

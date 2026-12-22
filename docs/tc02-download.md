@@ -20,7 +20,7 @@ grep '  install.py$' SHA256SUMS | sha256sum -c -
 ```
 
 - `--run` 在站点安装和预检成功后调用一次 `kvclient-daily.service`。失败即停，保留报告。省略该选项只安装和预检。不会自动开启定时器。
-- `--pin-tested-wheel` 只供首次单组安装。在本站保存已验证的 rc13 版本和对应清单摘要，后续 `daily.py run` 仍复跑 rc13。只要保留这项设置，即使开启定时器也仍是固定版本复验，不跟随新提交。正常每日看护不加该参数。
+- `--pin-tested-wheel` 仅用于首次部署且启用组全部使用 Wheel 的站点。多组请用 `--site` 分别指定镜像和模型。在本站保存已验证的 rc13 版本和对应清单摘要，后续 `daily.py run` 仍复跑 rc13。只要保留这项设置，即使开启定时器也仍是固定版本复验，不跟随新提交。正常每日看护不加该参数。
 - 改用新出包时，将首次安装命令的 `--pin-tested-wheel` 替换为 `--pin-wheel 0.1.0rc16`。本版收录 rc13 至 rc16。rc13 已完成 A5 功能验证，rc16 已通过 ARM64 构建和下载校验，仍需 A5 回归。
 - `--import-https-proxy-if-set` 仅在当前终端已有 HTTPS 代理时将其写入 root 专用配置。有自签名证书时优先使用可信 CA。临时联调必须先从可信渠道独立确认 `install.py` 摘要，再添加 `--insecure-downloads --site-insecure-downloads`。不要从同一条跳过证书验证的连接信任 SHA256SUMS。
 - 新装 A5 每批按最少空闲显存扣除 8 GiB 计算共享预算。站点的 `UCM_SHARED_HBM_RESERVE_GIB` 控制预留量。计划中的显存比例为上限，批次 `summary.json` 的 `sharedHbm.TC-02` 记录实际值。首次启动与回读重启采用同一批预算。
@@ -43,7 +43,7 @@ A2 将末行的 `a5` 改为 `a2`。A5 默认从 `/home/models`、A2 从 `/data/m
 
 ## 更新已有站点
 
-从 20261218.5 到 20261218.8 以及 20261221.1 至 20261221.3 升级只需下载 [update-tc02.pyz](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261222.1/update-tc02.pyz)。默认保留模型路径、镜像、服务单元和定时器。要改模型位置可传 `--model`。升级前会校验原版本、站点和模型，服务运行中或工作区有未提交改动时停止。下例会将站点固定到 rc16、关闭通知并调用系统服务一次。只更新框架时，去掉 `--notify off --pin-wheel 0.1.0rc16 --run`。
+从 20261218.5 至 20261218.8、20261221.1 至 20261221.3 或 20261222.1 升级时，先核对部署包中允许的基线，再下载 [update-tc02.pyz](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261222.1/update-tc02.pyz)。默认保留模型路径、镜像、服务单元和定时器。要改模型位置可传 `--model`。升级前会校验原版本、站点和模型，服务运行中或工作区有未提交改动时停止。下例会将站点固定到 rc16、关闭通知并调用系统服务一次。只更新框架时，去掉 `--notify off --pin-wheel 0.1.0rc16 --run`。
 
 在 A5 或 A2 宿主机上以 root 执行，将更新包放在代码目录以外。通过可信连接下载并对照本版发布页的 SHA-256。仅检查文件可执行 `/usr/bin/python3 update-tc02.pyz --verify-only`。
 
@@ -54,7 +54,7 @@ grep -E '^[0-9a-f]{64}  update-tc02[.]pyz$' SHA256SUMS | sha256sum -c - &&
 /usr/bin/python3 update-tc02.pyz --notify off --pin-wheel 0.1.0rc16 --run
 ```
 
-`--run` 通过正式服务手动运行一轮，服务内预检并只选择一次候选包。省略此参数仅更新代码和显式指定的站点设置。站点使用现有 `nightly.json` 的编排方式。需要使用当前终端代理时加 `--import-https-proxy`。如果现场临时跳过公开取包的证书检查，加 `--insecure-downloads`，升级包加载随包核对的 Wheel 和 Mooncake 插件清单摘要。上述设置保存在本站 `/etc/ucm-daily/daily.env`，详见[通知、代理和证书](#已有站点的通知代理和证书)。升级不自动启动定时器。本版新装默认共享 8 张卡，升级沿用原资源策略，详见[共享与已有站点](nightly.md#新装共享与已有站点)。
+`--run` 通过正式服务手动运行一轮，服务内预检并只选择一次候选包。省略此参数仅更新代码和显式指定的站点设置。站点使用现有 `nightly.json` 的编排方式。需要使用当前终端代理时加 `--import-https-proxy`。如果现场临时跳过公开取包的证书检查，加 `--insecure-downloads`，升级包只加载已核对的必需制品摘要。仅运行 TC-02 时只需 Wheel。上述设置保存在本站 `/etc/ucm-daily/daily.env`，详见[通知、代理和证书](#已有站点的通知代理和证书)。升级不自动启动定时器。本版新装默认共享 8 张卡，升级沿用原资源策略，详见[共享与已有站点](nightly.md#新装共享与已有站点)。
 
 ### 先用已发布的候选包联调
 
@@ -138,7 +138,7 @@ python3 install.py --mode script
 | `--model /data/models/MiniMax-M2.7-w8a8-QuaRot` | 权重、分词器及 `config.json` 的宿主机目录。运行时只读挂载到容器的 `/models/daily`。 |
 | 用例中的 `variant: w8a8` | 检查 62 层主模型和 `quant_model_description.json`，两次启动均使用 `--quantization ascend --tensor-parallel-size 8 --enable-expert-parallel`。不加载 EAGLE 草稿模型。 |
 
-首次安装默认 `script`，无需模型网关。小鲁班默认关闭，首次安装需要通知时追加 `--notify failure` 或 `--notify always`。预检显示 `CHECK_RESULT=ready` 后执行手动测试。该命令会实际运行用例并按站点配置发送通知。可以先在另一个终端执行 `journalctl -fu kvclient-daily.service` 查看实时日志。
+首次安装默认 `script`，无需模型网关。小鲁班默认关闭，首次安装需要通知时追加 `--notify failure` 或 `--notify always`。本地预演可加 `--notify-channel outbox`，只归档消息且不询问小鲁班凭据。预检显示 `CHECK_RESULT=ready` 后执行手动测试。该命令会实际运行用例并按站点配置发送通知。可以先在另一个终端执行 `journalctl -fu kvclient-daily.service` 查看实时日志。
 
 ```bash
 /usr/bin/python3 /opt/inference-regression/daily.py run
@@ -180,11 +180,11 @@ bash deploy/daily/tc02.sh check
 
 ```bash
 cd /opt/inference-regression
-bash deploy/daily/tc02.sh settings --notify off --import-https-proxy --insecure-downloads --wheel-manifest-sha256 3e095871f4089b182eebcd7d2eec927ddc67435beae69682d60eedfb79223fdf --mooncake-manifest-sha256 4ed37d674387937fd85aabdb6159980711e85784066aa1d749a16dafaca5de02
+bash deploy/daily/tc02.sh settings --notify off --import-https-proxy --insecure-downloads --wheel-manifest-sha256 3e095871f4089b182eebcd7d2eec927ddc67435beae69682d60eedfb79223fdf
 python3 daily.py check --case TC-02 --version 0.1.0rc13 && python3 daily.py run --case TC-02 --version 0.1.0rc13
 ```
 
-保存两种摘要不会启用 Mooncake 用例。两种清单分别保存在 `UCM_DAILY_WHEEL_MANIFEST_SHA256`、`UCM_DAILY_MOONCAKE_MANIFEST_SHA256`。服务核对清单、来源提交和包摘要，容器使用已校验的文件。跳过证书检查时保持 `UCM_AUTO_BUILD=0` 和 `UCM_RC_PUBLISH=0`。该批次保留用例结论，报告标记 `downloadTlsVerified=false`，不计入完整交付验收和 RC 放行。
+仅配置 TC-02 时只需要 `UCM_DAILY_WHEEL_MANIFEST_SHA256`。启用 Mooncake 组且临时跳过公开取包证书核对时，另需可信插件清单摘要 `UCM_DAILY_MOONCAKE_MANIFEST_SHA256`。服务核对清单、来源提交和包摘要，容器使用已校验的文件。跳过证书检查时保持 `UCM_AUTO_BUILD=0` 和 `UCM_RC_PUBLISH=0`。该批次保留用例结论，报告标记 `downloadTlsVerified=false`，不计入完整交付验收和 RC 放行。
 
 ### 主机检查与修改位置
 
@@ -240,8 +240,8 @@ curl -q -fLsS --proto '=https' --proto-redir '=https' -o download-tc02.sh https:
 | 主机环境 | Linux ARM64、systemd、Docker、Git、/usr/bin/python3 3.9+、npu-smi、已分配的 8 张 910B3。Git 只从包内的 framework.bundle 创建本地副本。 |
 | 镜像与模型 | 使用支持 W8A8 量化的 vLLM-Ascend 基础镜像和 MiniMax-M2.7 W8A8-QuaRot 权重目录。两者均留在服务器上。 |
 | 运行依赖 | 包中已带宿主机 PyYAML 6.0.3、ARM64 Node.js 24.22.3、DSH 0.2.2-rc.1 和 wrapt 1.17.2。安装器从本地基础镜像制作固定镜像，记录完整镜像 ID。 |
-| 服务与通知 | 启用通知后仅在服务器填写小鲁班接收人和 Token。选择 DSH 还须填写 `/v1/messages` 地址、模型名和 Key。配置保存在 `/etc/ucm-daily/daily.env`，权限 0600。 |
-| 每日取包 | 宿主机需允许 HTTPS 读取 `api.github.com`、`github.com` 和 Release 下载重定向域名。仅 dsh 模式需要容器访问模型服务，仅启用通知时宿主机需要访问小鲁班。 |
+| 服务与通知 | 选用小鲁班并打开通知时，在服务器输入接收人和 Token。选择 DSH 还须填写 `/v1/messages` 地址、模型名和 Key。配置保存在 `/etc/ucm-daily/daily.env`，权限 0600。 |
+| 每日取包 | 宿主机需允许 HTTPS 读取 `api.github.com`、`github.com` 和 Release 下载重定向域名。仅 dsh 模式需要容器访问模型服务，选用小鲁班且启用通知时宿主机需要访问小鲁班。 |
 
 安装位置为 `/opt/inference-regression`。如发现已有不同版本或未提交的改动，安装器会停止并保留原目录。首次安装会进行预检，不会自动启用定时器或发送演练通知。
 

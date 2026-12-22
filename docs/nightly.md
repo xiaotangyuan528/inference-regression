@@ -2,7 +2,7 @@
 
 ## 多用例站点首次安装
 
-使用本次版本的安装包。已有站点继续读取本机配置，升级不会覆盖镜像和模型路径。新站点从 [nightly.json 示例](../examples/nightly.json) 准备本机清单，填写 mode、environment、images 和 models。每个已启用模型可使用 model_root 下的同名目录，也可在 models 中写绝对路径。images 的键对应 case.yaml 的 image，值为固定成品镜像完整 ID，支持包含 id 和不可变 source 的映射。Mooncake 组还需要可用的 Master 配置。
+使用本次版本的安装包。已有站点继续读取本机配置，升级不会覆盖镜像和模型路径。新站点从 [nightly.json 示例](../examples/nightly.json) 准备本机清单，填写 mode、environment、images 和 models。每个已启用模型可使用 model_root 下的同名目录，也可在 models 中写绝对路径。images 的键对应环境绑定选出的镜像别名，旧用例可用 case.yaml 的 image。值为固定成品镜像完整 ID，支持包含 id 和不可变 source 的映射。Mooncake 组还需要可用的 Master 配置。
 
 ```bash
 python3 install.py --site /data/kvclient/nightly.json --check
@@ -10,6 +10,14 @@ python3 install.py --site /data/kvclient/nightly.json --notify off
 ```
 
 全部启用项通过检查后才安装。该入口不接收单镜像覆盖参数。常规每日运行时，各用例独立检查，一条坏配置不会阻止其他组。操作命令和复跑限制见[每日入口说明](daily-harness-design.md#手工运行和批次查询)。
+
+## 指派、制品与通知
+
+- 站点可使用 [assignments.yaml](../config/examples/assignments.yaml) 统一分配用例和策略，在本机 `nightly.json` 中写明 `environment` 和 `assignments_file`。由各站点服务读取并选出自己的一行。一个站点一个批次只用一种策略。见[指派示例](../testcases/README.md#一份清单指派到不同站点)。
+- 已安装的站点从 `daily.py` 或 systemd 进入 [nightly.py](../scripts/daily/nightly.py)。独立手动入口明确单选 TC-02，生成本次配置后进入同一批次控制器。首次安装的 `--case` 会持久化本站选择，临时运行的 `--case` 不影响下一轮。
+- 首次安装用 `--notify off` 关闭通知。用 `--notify failure --notify-channel outbox` 只保留失败消息。已有站点用 `bash deploy/daily/tc02.sh settings --notify-channel outbox --notify failure`。切换到小鲁班前请在受限的 `daily.env` 填写所需凭据。只有渠道确认送达才能作为收件证据。
+- 默认部署包只为 TC-02 固定 Wheel 摘要。需要同时携带插件清单摘要时，给 [package_tc02.py](../scripts/daily/package_tc02.py) 加 `--include-case TC-03` 或 `--include-case TC-04`。此选项只控制包内可信清单，不改变每日范围。正常 HTTPS 运行按启用用例选择制品。
+- 调整 [sources.json](../config/sources.json) 后执行 `python3 scripts/daily/sync_sources.py --write`，人工检查引导入口、部署说明、Docker 构建脚本和 GitHub 工作流的差异。再执行不带 `--write` 的命令复核。脚本不会推送或触发远端构建。
 
 ## 站点与公共服务
 

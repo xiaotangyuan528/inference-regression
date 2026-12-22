@@ -1,7 +1,12 @@
 {
+  "a2": {
+    "manual_parent": "/data/zsx",
+    "manual_image": "660ce23a8357"
+  },
   "a5": {
     "base_image": "quay.io/ascend/vllm-ascend:v0.30.0-a5",
     "work_root": "/home/kvclient-daily",
-    "shared_hbm_reserve_gib": 8
+    "shared_hbm_reserve_gib": 8,
+    "manual_parent": "/home"
   }
 }

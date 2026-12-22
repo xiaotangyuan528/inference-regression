@@ -189,6 +189,18 @@ class FirstInstall(unittest.TestCase):
                 bootstrap.main(args)
             prepare.assert_called_once()
 
+    def test_channel_parameter_is_bound_to_installer_and_not_a_credential(self):
+        self.network.side_effect = self.serve
+        args = ["--notify", "failure", "--notify-channel", "outbox", "--mode", "script"]
+        with patch.object(bootstrap, "check_host"), patch.object(bootstrap, "prepare", return_value=0) as prepare:
+            self.assertEqual(bootstrap.main(args), 0)
+            self.assertEqual(prepare.call_args.kwargs["UCM_INSTALL_NOTIFY_CHANNEL"], "outbox")
+            with self.assertRaisesRegex(ValueError, "notify-channel"):
+                bootstrap.main(["--notify-channel", "../../other"])
+            with self.assertRaisesRegex(ValueError, "UCM_NOTIFY_CHANNEL"):
+                bootstrap.main(args + ["--check"])
+            prepare.assert_called_once()
+
     def test_notification_option_is_only_for_new_site(self):
         self.network.side_effect = self.serve
         with patch.object(bootstrap, "check_host"), patch.object(bootstrap, "prepare", return_value=0) as prepare:
