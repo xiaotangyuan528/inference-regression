@@ -1,6 +1,6 @@
 # TC-02 在 A5 和 A2 上的安装与运行
 
-[打开本版下载页](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261222.1) · [框架代码](https://github.com/xiaotangyuan528/inference-regression/tree/tc02-a2-20261222.1) · [候选 Wheel 列表](https://github.com/xiaotangyuan528/unified-cache-management/releases)
+[打开本版下载页](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261222.2) · [框架代码](https://github.com/xiaotangyuan528/inference-regression/tree/tc02-a2-20261222.2) · [候选 Wheel 列表](https://github.com/xiaotangyuan528/unified-cache-management/releases)
 
 **当前只启用 TC-02。** 用固定 Docker 镜像和脚本编排，验证 MiniMax-M2.7 W8A8-QuaRot 经 vLLM-Ascend、UCM Connector、KV Client 逐层写入 FAKE，并在引擎重启后回读。[A5 第八轮记录](tc02-a5-trial.md)的十项检查均通过。安装包名称中的 `a2` 是历史文件名，两种环境共用一份部署包。
 
@@ -12,7 +12,7 @@
 
 ```bash
 set -e
-base=https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261222.1
+base=https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261222.2
 curl -q -fLsS --retry 3 -o install.py "$base/install.py"
 curl -q -fLsS --retry 3 -o SHA256SUMS "$base/SHA256SUMS"
 grep '  install.py$' SHA256SUMS | sha256sum -c -
@@ -20,7 +20,7 @@ grep '  install.py$' SHA256SUMS | sha256sum -c -
 ```
 
 - `--run` 在站点安装和预检成功后调用一次 `kvclient-daily.service`。失败即停，保留报告。省略该选项只安装和预检。不会自动开启定时器。
-- `--pin-tested-wheel` 只供首次单组安装。在本站保存已验证的 rc13 版本和对应清单摘要，后续 `daily.py run` 仍复跑 rc13。只要保留这项设置，即使开启定时器也仍是固定版本复验，不跟随新提交。正常每日看护不加该参数。
+- `--pin-tested-wheel` 仅用于首次部署且启用组全部使用 Wheel 的站点。多组请用 `--site` 分别指定镜像和模型。在本站保存已验证的 rc13 版本和对应清单摘要，后续 `daily.py run` 仍复跑 rc13。只要保留这项设置，即使开启定时器也仍是固定版本复验，不跟随新提交。正常每日看护不加该参数。
 - 改用新出包时，将首次安装命令的 `--pin-tested-wheel` 替换为 `--pin-wheel 0.1.0rc16`。本版收录 rc13 至 rc16。rc13 已完成 A5 功能验证，rc16 已通过 ARM64 构建和下载校验，仍需 A5 回归。
 - `--import-https-proxy-if-set` 仅在当前终端已有 HTTPS 代理时将其写入 root 专用配置。有自签名证书时优先使用可信 CA。临时联调必须先从可信渠道独立确认 `install.py` 摘要，再添加 `--insecure-downloads --site-insecure-downloads`。不要从同一条跳过证书验证的连接信任 SHA256SUMS。
 - 新装 A5 每批按最少空闲显存扣除 8 GiB 计算共享预算。站点的 `UCM_SHARED_HBM_RESERVE_GIB` 控制预留量。计划中的显存比例为上限，批次 `summary.json` 的 `sharedHbm.TC-02` 记录实际值。首次启动与回读重启采用同一批预算。
@@ -29,10 +29,10 @@ grep '  install.py$' SHA256SUMS | sha256sum -c -
 
 ## 不安装站点的单次试跑
 
-在 A5 或 A2 宿主机的新目录下载 [manual-tc02.sh](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261222.1/manual-tc02.sh) 和 [SHA256SUMS](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261222.1/SHA256SUMS)。手动入口与安装器使用同一份归档、同一个框架提交。手动入口默认试跑 rc13。执行前可设置 `TC02_WHEEL_VERSION=0.1.0rc16` 改用 rc16。未固定 Wheel 的站点按上游提交选包，也可通过 `daily.py run --case TC-02 --version 0.1.0rc13` 单次复跑。
+在 A5 或 A2 宿主机的新目录下载 [manual-tc02.sh](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261222.2/manual-tc02.sh) 和 [SHA256SUMS](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261222.2/SHA256SUMS)。手动入口与安装器使用同一份归档、同一个框架提交。手动入口默认试跑 rc13。执行前可设置 `TC02_WHEEL_VERSION=0.1.0rc16` 改用 rc16。未固定 Wheel 的站点按上游提交选包，也可通过 `daily.py run --case TC-02 --version 0.1.0rc13` 单次复跑。
 
 ```bash
-base=https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261222.1
+base=https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261222.2
 curl -q -fLsS --retry 3 -o manual-tc02.sh "$base/manual-tc02.sh" &&
 curl -q -fLsS --retry 3 -o SHA256SUMS "$base/SHA256SUMS" &&
 grep '  manual-tc02.sh$' SHA256SUMS | sha256sum -c - &&
@@ -43,18 +43,18 @@ A2 将末行的 `a5` 改为 `a2`。A5 默认从 `/home/models`、A2 从 `/data/m
 
 ## 更新已有站点
 
-从 20261218.5 到 20261218.8 以及 20261221.1 至 20261221.3 升级只需下载 [update-tc02.pyz](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261222.1/update-tc02.pyz)。默认保留模型路径、镜像、服务单元和定时器。要改模型位置可传 `--model`。升级前会校验原版本、站点和模型，服务运行中或工作区有未提交改动时停止。下例会将站点固定到 rc16、关闭通知并调用系统服务一次。只更新框架时，去掉 `--notify off --pin-wheel 0.1.0rc16 --run`。
+从 20261218.5 至 20261218.8、20261221.1 至 20261221.3 或 20261222.1 升级时，先核对部署包中允许的基线，再下载 [update-tc02.pyz](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261222.2/update-tc02.pyz)。默认保留模型路径、镜像、服务单元和定时器。要改模型位置可传 `--model`。升级前会校验原版本、站点和模型，服务运行中或工作区有未提交改动时停止。下例会将站点固定到 rc16、关闭通知并调用系统服务一次。只更新框架时，去掉 `--notify off --pin-wheel 0.1.0rc16 --run`。
 
 在 A5 或 A2 宿主机上以 root 执行，将更新包放在代码目录以外。通过可信连接下载并对照本版发布页的 SHA-256。仅检查文件可执行 `/usr/bin/python3 update-tc02.pyz --verify-only`。
 
 ```bash
-curl -q -fLsS --proto '=https' --proto-redir '=https' --retry 3 -o update-tc02.pyz https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261222.1/update-tc02.pyz &&
-curl -q -fLsS --proto '=https' --proto-redir '=https' --retry 3 -o SHA256SUMS https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261222.1/SHA256SUMS &&
+curl -q -fLsS --proto '=https' --proto-redir '=https' --retry 3 -o update-tc02.pyz https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261222.2/update-tc02.pyz &&
+curl -q -fLsS --proto '=https' --proto-redir '=https' --retry 3 -o SHA256SUMS https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261222.2/SHA256SUMS &&
 grep -E '^[0-9a-f]{64}  update-tc02[.]pyz$' SHA256SUMS | sha256sum -c - &&
 /usr/bin/python3 update-tc02.pyz --notify off --pin-wheel 0.1.0rc16 --run
 ```
 
-`--run` 通过正式服务手动运行一轮，服务内预检并只选择一次候选包。省略此参数仅更新代码和显式指定的站点设置。站点使用现有 `nightly.json` 的编排方式。需要使用当前终端代理时加 `--import-https-proxy`。如果现场临时跳过公开取包的证书检查，加 `--insecure-downloads`，升级包加载随包核对的 Wheel 和 Mooncake 插件清单摘要。上述设置保存在本站 `/etc/ucm-daily/daily.env`，详见[通知、代理和证书](#已有站点的通知代理和证书)。升级不自动启动定时器。本版新装默认共享 8 张卡，升级沿用原资源策略，详见[共享与已有站点](nightly.md#新装共享与已有站点)。
+`--run` 通过正式服务手动运行一轮，服务内预检并只选择一次候选包。省略此参数仅更新代码和显式指定的站点设置。站点使用现有 `nightly.json` 的编排方式。需要使用当前终端代理时加 `--import-https-proxy`。如果现场临时跳过公开取包的证书检查，加 `--insecure-downloads`，升级包只加载已核对的必需制品摘要。仅运行 TC-02 时只需 Wheel。上述设置保存在本站 `/etc/ucm-daily/daily.env`，详见[通知、代理和证书](#已有站点的通知代理和证书)。升级不自动启动定时器。本版新装默认共享 8 张卡，升级沿用原资源策略，详见[共享与已有站点](nightly.md#新装共享与已有站点)。
 
 ### 先用已发布的候选包联调
 
@@ -109,7 +109,7 @@ cd /opt/inference-regression
 
 **宿主机支持 Python 3.9.9。** 服务使用 `/usr/bin/python3`。推理容器使用 CPython 3.12 安装 `cp312` 候选包，宿主机无需安装该 Wheel。已有 3.9.9 的机器请使用本页的安装器及同版部署包，.4 及更早安装器要求 Python 3.10 或以上。
 
-**在 A2 上只需一个入口。** [下载 install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261222.1/install.py) 到空目录，以 root 进入该目录执行。
+**在 A2 上只需一个入口。** [下载 install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261222.2/install.py) 到空目录，以 root 进入该目录执行。
 
 ```bash
 python3 install.py --mode script
@@ -138,7 +138,7 @@ python3 install.py --mode script
 | `--model /data/models/MiniMax-M2.7-w8a8-QuaRot` | 权重、分词器及 `config.json` 的宿主机目录。运行时只读挂载到容器的 `/models/daily`。 |
 | 用例中的 `variant: w8a8` | 检查 62 层主模型和 `quant_model_description.json`，两次启动均使用 `--quantization ascend --tensor-parallel-size 8 --enable-expert-parallel`。不加载 EAGLE 草稿模型。 |
 
-首次安装默认 `script`，无需模型网关。小鲁班默认关闭，首次安装需要通知时追加 `--notify failure` 或 `--notify always`。预检显示 `CHECK_RESULT=ready` 后执行手动测试。该命令会实际运行用例并按站点配置发送通知。可以先在另一个终端执行 `journalctl -fu kvclient-daily.service` 查看实时日志。
+首次安装默认 `script`，无需模型网关。小鲁班默认关闭，首次安装需要通知时追加 `--notify failure` 或 `--notify always`。本地预演可加 `--notify-channel outbox`，只归档消息且不询问小鲁班凭据。预检显示 `CHECK_RESULT=ready` 后执行手动测试。该命令会实际运行用例并按站点配置发送通知。可以先在另一个终端执行 `journalctl -fu kvclient-daily.service` 查看实时日志。
 
 ```bash
 /usr/bin/python3 /opt/inference-regression/daily.py run
@@ -146,7 +146,7 @@ python3 install.py --mode script
 
 已安装本版后，只需修改 `/etc/ucm-daily/nightly.json` 顶层的 `"mode": "script"` 或 `"mode": "dsh"`。保留同文件的镜像、模型等字段。再执行 `bash /opt/inference-regression/deploy/daily/tc02.sh check`。下一个批次自动读取新配置，不重建镜像，不切换正在运行的任务。旧版需要先升级代码。已部署的配置未填写 mode 时兼容原来的 dsh 行为。切换到 dsh 前按下表补齐网关参数。
 
-脚本只用 Python 标准库。首次调用自动下载并校验固定版本 `tc02-a2-20261222.1`，从包内 Git bundle 还原框架到 `/opt/inference-regression`，沿用原有安装器制作固定 Docker 镜像、填写站点配置、安装服务单元并预检。部署前请备好第 2 节的本机资源。启用通知后才提示输入小鲁班接收人和 Token，只有选择 DSH 才需要模型网关 Key，勿写入命令或仓库。
+脚本只用 Python 标准库。首次调用自动下载并校验固定版本 `tc02-a2-20261222.2`，从包内 Git bundle 还原框架到 `/opt/inference-regression`，沿用原有安装器制作固定 Docker 镜像、填写站点配置、安装服务单元并预检。部署前请备好第 2 节的本机资源。启用通知后才提示输入小鲁班接收人和 Token，只有选择 DSH 才需要模型网关 Key，勿写入命令或仓库。
 
 | 使用场景 | 操作 |
 |---|---|
@@ -180,11 +180,11 @@ bash deploy/daily/tc02.sh check
 
 ```bash
 cd /opt/inference-regression
-bash deploy/daily/tc02.sh settings --notify off --import-https-proxy --insecure-downloads --wheel-manifest-sha256 3e095871f4089b182eebcd7d2eec927ddc67435beae69682d60eedfb79223fdf --mooncake-manifest-sha256 4ed37d674387937fd85aabdb6159980711e85784066aa1d749a16dafaca5de02
+bash deploy/daily/tc02.sh settings --notify off --import-https-proxy --insecure-downloads --wheel-manifest-sha256 3e095871f4089b182eebcd7d2eec927ddc67435beae69682d60eedfb79223fdf
 python3 daily.py check --case TC-02 --version 0.1.0rc13 && python3 daily.py run --case TC-02 --version 0.1.0rc13
 ```
 
-保存两种摘要不会启用 Mooncake 用例。两种清单分别保存在 `UCM_DAILY_WHEEL_MANIFEST_SHA256`、`UCM_DAILY_MOONCAKE_MANIFEST_SHA256`。服务核对清单、来源提交和包摘要，容器使用已校验的文件。跳过证书检查时保持 `UCM_AUTO_BUILD=0` 和 `UCM_RC_PUBLISH=0`。该批次保留用例结论，报告标记 `downloadTlsVerified=false`，不计入完整交付验收和 RC 放行。
+仅配置 TC-02 时只需要 `UCM_DAILY_WHEEL_MANIFEST_SHA256`。启用 Mooncake 组且临时跳过公开取包证书核对时，另需可信插件清单摘要 `UCM_DAILY_MOONCAKE_MANIFEST_SHA256`。服务核对清单、来源提交和包摘要，容器使用已校验的文件。跳过证书检查时保持 `UCM_AUTO_BUILD=0` 和 `UCM_RC_PUBLISH=0`。该批次保留用例结论，报告标记 `downloadTlsVerified=false`，不计入完整交付验收和 RC 放行。
 
 ### 主机检查与修改位置
 
@@ -219,7 +219,7 @@ python3 daily.py check --case TC-02 --version 0.1.0rc13 && python3 daily.py run 
 
 ### 备用下载方式
 
-**方法一，浏览器下载。** 下载 [tc02-a2.tar](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261222.1/tc02-a2.tar) 和 [tc02-a2.tar.sha256](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261222.1/tc02-a2.tar.sha256)，将两个文件放到 A2 的同一个空目录。在该目录以 root 执行下面一行。GitHub 自动生成的 Source code 压缩包缺少离线工具。
+**方法一，浏览器下载。** 下载 [tc02-a2.tar](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261222.2/tc02-a2.tar) 和 [tc02-a2.tar.sha256](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261222.2/tc02-a2.tar.sha256)，将两个文件放到 A2 的同一个空目录。在该目录以 root 执行下面一行。GitHub 自动生成的 Source code 压缩包缺少离线工具。
 
 ```bash
 sha256sum -c tc02-a2.tar.sha256 && tar -xf tc02-a2.tar && bash tc02-a2/install-tc02.sh
@@ -228,7 +228,7 @@ sha256sum -c tc02-a2.tar.sha256 && tar -xf tc02-a2.tar && bash tc02-a2/install-t
 **方法二，A2 能直接下载时。** 在空目录执行下面一行。脚本会新建独立目录，下载并校验上述两个文件，然后调用同一个安装入口。只想取文件时，在末尾加 ` --download-only`。
 
 ```bash
-curl -q -fLsS --proto '=https' --proto-redir '=https' -o download-tc02.sh https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261222.1/download-tc02.sh && bash download-tc02.sh
+curl -q -fLsS --proto '=https' --proto-redir '=https' -o download-tc02.sh https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261222.2/download-tc02.sh && bash download-tc02.sh
 ```
 
 首次下载若遇到证书错误，使用站点提供的可信 CA。curl 可通过 `CURL_CA_BUNDLE` 指定文件，下载脚本也支持 `UCM_CA_BUNDLE`。部署时按提示输入 CA 绝对路径，定时服务会按该配置访问 GitHub。
@@ -240,21 +240,21 @@ curl -q -fLsS --proto '=https' --proto-redir '=https' -o download-tc02.sh https:
 | 主机环境 | Linux ARM64、systemd、Docker、Git、/usr/bin/python3 3.9+、npu-smi、已分配的 8 张 910B3。Git 只从包内的 framework.bundle 创建本地副本。 |
 | 镜像与模型 | 使用支持 W8A8 量化的 vLLM-Ascend 基础镜像和 MiniMax-M2.7 W8A8-QuaRot 权重目录。两者均留在服务器上。 |
 | 运行依赖 | 包中已带宿主机 PyYAML 6.0.3、ARM64 Node.js 24.22.3、DSH 0.2.2-rc.1 和 wrapt 1.17.2。安装器从本地基础镜像制作固定镜像，记录完整镜像 ID。 |
-| 服务与通知 | 启用通知后仅在服务器填写小鲁班接收人和 Token。选择 DSH 还须填写 `/v1/messages` 地址、模型名和 Key。配置保存在 `/etc/ucm-daily/daily.env`，权限 0600。 |
-| 每日取包 | 宿主机需允许 HTTPS 读取 `api.github.com`、`github.com` 和 Release 下载重定向域名。仅 dsh 模式需要容器访问模型服务，仅启用通知时宿主机需要访问小鲁班。 |
+| 服务与通知 | 选用小鲁班并打开通知时，在服务器输入接收人和 Token。选择 DSH 还须填写 `/v1/messages` 地址、模型名和 Key。配置保存在 `/etc/ucm-daily/daily.env`，权限 0600。 |
+| 每日取包 | 宿主机需允许 HTTPS 读取 `api.github.com`、`github.com` 和 Release 下载重定向域名。仅 dsh 模式需要容器访问模型服务，选用小鲁班且启用通知时宿主机需要访问小鲁班。 |
 
 安装位置为 `/opt/inference-regression`。如发现已有不同版本或未提交的改动，安装器会停止并保留原目录。首次安装会进行预检，不会自动启用定时器或发送演练通知。
 
 **只有下载权限就够用。** 每批从官方 develop 获取一次源码提交，在 UCM Fork 选择对应候选并核对下载摘要。绿区默认关闭出包和发布权限。若出现 `release-build-required`，请在蓝区生成匹配的新候选，再执行 `bash /opt/inference-regression/deploy/daily/tc02.sh check`。框架无需为新 Wheel 重装。若服务器仅能接收人工搬运的文件，安装包仍可用，但定时服务必须能在线选包才能完成验收。
 
-本版由[套件清单](https://github.com/xiaotangyuan528/inference-regression/blob/tc02-a2-20261222.1/testcases/kvclient/suite.yaml)选择用例。首次安装只启用 TC-02。预览站点执行计划时使用下面的命令，确认 `enabledCases` 只有 TC-02，`errors` 为空。
+本版由[套件清单](https://github.com/xiaotangyuan528/inference-regression/blob/tc02-a2-20261222.2/testcases/kvclient/suite.yaml)选择用例。首次安装只启用 TC-02。预览站点执行计划时使用下面的命令，确认 `enabledCases` 只有 TC-02，`errors` 为空。
 
 ```bash
 cd /opt/inference-regression
 python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 ```
 
-如已有旧版代码和站点配置，先在停机窗口保留旧目录与站点备份，核对新目录和配置后再切换。旧版 `cases` 仍按原清单执行，切换方式见[启用范围和异常处理](https://github.com/xiaotangyuan528/inference-regression/blob/tc02-a2-20261222.1/docs/nightly.md#启用范围和异常处理)。
+如已有旧版代码和站点配置，先在停机窗口保留旧目录与站点备份，核对新目录和配置后再切换。旧版 `cases` 仍按原清单执行，切换方式见[启用范围和异常处理](https://github.com/xiaotangyuan528/inference-regression/blob/tc02-a2-20261222.2/docs/nightly.md#启用范围和异常处理)。
 
 ## 3. 启动定时验收
 
@@ -282,4 +282,4 @@ bash /opt/inference-regression/deploy/daily/tc02.sh report
 bash /opt/inference-regression/deploy/daily/tc02.sh report --received batch.异常批次 batch.成功批次
 ```
 
-以 `tc02-acceptance.json` 为准。部署成功、预检通过和单次推理成功均不能单独证明整条流水线已通过。更多细节见[正式部署说明](https://github.com/xiaotangyuan528/inference-regression/blob/tc02-a2-20261222.1/docs/nightly.md)。
+以 `tc02-acceptance.json` 为准。部署成功、预检通过和单次推理成功均不能单独证明整条流水线已通过。更多细节见[正式部署说明](https://github.com/xiaotangyuan528/inference-regression/blob/tc02-a2-20261222.2/docs/nightly.md)。

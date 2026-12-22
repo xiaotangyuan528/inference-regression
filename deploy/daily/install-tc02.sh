@@ -43,17 +43,17 @@ if [[ ! -e $site ]]; then
   trap 'rm -rf -- "$tmp"' EXIT
   checkout "$tmp/checkout"
   parser "$tmp/checkout"
+  /usr/bin/python3 "$tmp/checkout/scripts/daily/tc02_site.py" defaults "$site" > "$tmp/defaults"
+  mapfile -t defaults < "$tmp/defaults"
+  [[ ${#defaults[@]} == 3 ]] || exit 2
+  if [[ -z ${UCM_INSTALL_WORK_ROOT:-} && -n ${defaults[1]} ]]; then export UCM_INSTALL_WORK_ROOT="${defaults[1]}"; fi
+  if [[ -n ${defaults[2]} ]]; then export UCM_SHARED_HBM_RESERVE_GIB="${defaults[2]}"; fi
   if [[ -n ${UCM_INSTALL_SITE:-} ]]; then
     /usr/bin/python3 "$tmp/checkout/scripts/daily/tc02_site.py" site-inputs "$UCM_INSTALL_SITE"
   else
-    /usr/bin/python3 "$tmp/checkout/scripts/daily/tc02_site.py" defaults "$site" > "$tmp/defaults"
-    mapfile -t defaults < "$tmp/defaults"
-    [[ ${#defaults[@]} == 3 ]] || exit 2
     if [[ -z ${UCM_DAILY_IMAGE:-} && -z ${ENGINE_IMAGE:-} && -n ${defaults[0]} ]]; then
       export ENGINE_IMAGE="${defaults[0]}"
     fi
-    if [[ -z ${UCM_INSTALL_WORK_ROOT:-} && -n ${defaults[1]} ]]; then export UCM_INSTALL_WORK_ROOT="${defaults[1]}"; fi
-    if [[ -n ${defaults[2]} ]]; then export UCM_SHARED_HBM_RESERVE_GIB="${defaults[2]}"; fi
     if [[ -z ${UCM_DAILY_IMAGE:-} && -z ${ENGINE_IMAGE:-} && -t 0 && $action == prepare ]]; then
       read -r -p '支持昇腾 W8A8 的本地 vLLM-Ascend 基础镜像 ID 或名称  ' ENGINE_IMAGE
       export ENGINE_IMAGE

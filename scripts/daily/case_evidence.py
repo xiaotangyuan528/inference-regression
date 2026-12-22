@@ -9,15 +9,13 @@ import checkpoints
 from engine_adapters import required_flags
 from scenarios import engine_logs
 import releases
-from criteria import phases, valid_report
+from report_checks import verify_assertions
 from evidence import document, valid_session_name, workflow_evidence
 
 
 def verify_run(run, name, profile, mode):
     history = workflow_evidence(run, profile["workflow"], mode)
-    for phase in phases(profile):
-        if not valid_report(document(run / "output" / phase / "test-report.json"), name, phase, profile):
-            raise ValueError(f"Invalid {phase} assertions")
+    verify_assertions(run / "output", name, profile)
     return history
 
 
@@ -71,7 +69,9 @@ def verify_case(folder, name, row, candidate, *, kind, mode):
             or profile["id"] != name or profile["connector"] != expected["connector"]
             or any(profile.get(key) != expected.get(key)
                    for key in ("engine", "model", "layerwise", "transfer_mode", "workflow", "acceptance",
-                               "prompt", "verifier_sha256", "suite", "npu_policy", "checkpoint", "image_recipe"))
+                               "prompt", "report_version", "verifier_sha256", "suite", "npu_policy", "checkpoint", "image_recipe",
+                               "minimum_deltas", "max_model_len", "max_answer_tokens", "reasoning_parser",
+                               "engine_options", "backend"))
             or not re.fullmatch("sha256:[0-9a-f]{64}", image)
             or (session / "image-id.txt").read_text().strip() != image):
         raise ValueError("Case or pinned image mismatch")

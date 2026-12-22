@@ -1,0 +1,27 @@
+{
+  "questions": [
+    {
+      "id": "city",
+      "context_lines": 72,
+      "context_line": "Archive entry {number} describes the workshop equipment, with no information about the venue.",
+      "fact": "The workshop takes place in Shanghai. The Shenzhen team ships the spare parts.",
+      "question": "In which city does the workshop take place? Give the city name only.",
+      "accepted_answers": [
+        "Shanghai",
+        "上海"
+      ],
+      "rule": "normalized"
+    },
+    {
+      "id": "seats",
+      "context_lines": 72,
+      "context_line": "Record {number} lists the items packed by the maintenance team. It contains no attendance figures.",
+      "fact": "The first room has 48 chairs. The second room has 12 chairs.",
+      "question": "How many chairs are in the first room? Answer with an integer only.",
+      "accepted_answers": [
+        "48"
+      ],
+      "rule": "integer"
+    }
+  ]
+}

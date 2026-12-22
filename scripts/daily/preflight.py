@@ -133,6 +133,8 @@ def hardware(row, archive):
     try:
         info = subprocess.check_output(["npu-smi", "info"], text=True, timeout=30, stderr=subprocess.DEVNULL)
         data = device_snapshot(info, row)
+        if "shared_hbm" in row and set(data["totalHBMmb"].values()) != {row["shared_hbm"]["totalMiB"]}:
+            raise ValueError("NPU HBM 总量与已分配预算不一致")
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
         reason = str(exc) if isinstance(exc, ValueError) else "无法执行 npu-smi info"
         issues.append(f"{reason}。检查驱动及 {site} 的 {keys}.devices、{keys}.exclusive、"
@@ -152,7 +154,7 @@ def inspect(row, name, env, archive, catalog=None):
     site = row.get("site", SITE)
     profile = row["profile"]
     model = profile["model"]
-    alias = row.get("image_alias", profile["image"])
+    alias = row.get("image_alias") or profile.get("image", row["image"])
     image = row["image"]
     key = f"cases.{name}.model" if row.get("legacy") else checkpoints.hint(profile)
     model_hint = row.get("model_hint") or f"请补齐模型文件或修改 {site} 的 {key}，填写模型完整目录"

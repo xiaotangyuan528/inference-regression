@@ -10,6 +10,7 @@ import nightly
 from ascend_devices import card_family_matches, valid_observations
 import execution_archive
 import artifact_mirror
+import trial_budget
 from case_evidence import verify_case
 from host_paths import SITE, output_paths
 import releases
@@ -107,6 +108,7 @@ def resources_released(entry, row):
     count = profile.get("npu_count", len(devices))
     parallel = profile.get("tensor_parallel_size", len(devices))
     return (valid_observations(before, after, devices, profile.get("npu_policy", {}), row["min_free_hbm_mb"])
+            and ("shared_hbm" not in row or set(before["totalHBMmb"].values()) == {row["shared_hbm"]["totalMiB"]})
             and len(devices) == len(set(devices)) == count and before["tpSize"] == parallel
             and before.get("weightBytes", 0) > 0 and before["modelVariant"] == row.get("variant", "default")
             and all(before[key] == profile[key] for key in ("model", "connector", "engine"))
@@ -159,8 +161,14 @@ def check(root, config, received=(), batch=None):
     try:
         cases = {}
         mirror = artifact_mirror.configured(os.environ)
+        budgets = report.get("sharedHbm", {})
+        if "sharedHbm" in report and (not shared or result["archiveStatus"] != "verified"
+                                      or not isinstance(budgets, dict) or not set(budgets) <= set(selected)):
+            return dict(result, reason="execution-archive-incomplete")
         for name in selected:
             row = nightly.expand_case(cfg, name)
+            if name in budgets:
+                row = trial_budget.replay(row, budgets[name])
             entry = report["cases"][name]
             kind = nightly.matrix.artifact(name, row)
             package = report["candidates"][kind]

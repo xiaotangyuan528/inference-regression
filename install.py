@@ -27,7 +27,8 @@ TAG = ""
 # The release builder pins the standalone copy after it has the final Git bundle and tar digest.
 COMMIT = ""
 ARCHIVE = "tc02-a2.tar"
-URL = f"https://github.com/xiaotangyuan528/inference-regression/releases/download/{TAG}/{ARCHIVE}"
+REPOSITORY = "xiaotangyuan528/inference-regression"
+URL = f"https://github.com/{REPOSITORY}/releases/download/{TAG}/{ARCHIVE}"
 SIZE = 0
 SHA256 = ""
 CANDIDATE_PINS = {}
@@ -121,7 +122,7 @@ def local_archive(specified):
 def obtain(cache, source, ca, *, insecure=False):
     """Take a private copy before checking and executing, including for local transfers."""
     if not SIZE or not SHA256:
-        raise ValueError("首次安装请下载对应 Release 的 install.py 和配套归档，见 https://github.com/xiaotangyuan528/inference-regression/releases")
+        raise ValueError(f"首次安装请下载对应 Release 的 install.py 和配套归档，见 https://github.com/{REPOSITORY}/releases")
     archive = cache / ARCHIVE
     if source is None:
         log(f"从 GitHub 下载 {TAG}，约 {SIZE // 1024 ** 2} MiB")
@@ -220,13 +221,12 @@ def prepare(command, **inputs):
     elif not (SITE / "nightly.json").exists():
         selection = inputs.get("UCM_INSTALL_ENVIRONMENT") or "默认站点"
         log(f"按 {selection} 的用例清单核对权重和资源，可通过 --model 指定权重目录。")
-    env = os.environ.copy()
+    # Bootstrap before the adapter registry is installed. Inherit only site inputs,
+    # never the invoking shell's delivery, publication or orchestrator credentials.
+    site_inputs = {"UCM_MODEL", "UCM_DAILY_IMAGE", "UCM_DOCKER_WORK_ROOT", "UCM_DAILY_ARCHIVE",
+                   "UCM_CA_BUNDLE", "UCM_KEEP_DAYS"}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("UCM_") or k in site_inputs}
     for key in ("BASH_ENV", "ENV", "PYTHONPATH", "PYTHONHOME", "GITHUB_TOKEN", "GH_TOKEN",
-                "UCM_BUILD_TOKEN_FILE", "UCM_DSH_API_KEY", "UCM_XIAOLUBAN_TOKEN", "UCM_INSTALL_WORK_ROOT",
-                "UCM_DSH_MODEL", "UCM_DSH_UPSTREAM", "UCM_INSTALL_MODE", "UCM_INSTALL_NOTIFY", "UCM_INSTALL_SITE", "UCM_INSTALL_ENVIRONMENT",
-                "UCM_INSTALL_IMPORT_PROXY", "UCM_INSTALL_PUBLIC_PINS", "UCM_DAILY_DRILL",
-                "UCM_INSTALL_PIN_WHEEL", "UCM_INSTALL_UNATTENDED", "UCM_INSTALL_CA",
-                "UCM_SHARED_HBM_RESERVE_GIB", "UCM_DAILY_REPLAY_WHEEL",
                 "GIT_SSL_NO_VERIFY", "HARNESS_ALLOW_INSECURE_TLS"):
         env.pop(key, None)
     env.update(UCM_AUTO_BUILD="0", UCM_RC_PUBLISH="0", UCM_INSTALL_ROOT=str(ROOT), UCM_SITE_DIR=str(SITE), **inputs)
@@ -283,8 +283,10 @@ def main(argv=None):
                         help="新装单组站点固定使用部署包中已验证的 Wheel，禁用自动选新及发布")
     parser.add_argument("--environment", help="首次安装选择 environments 下的配置名，默认 a2")
     parser.add_argument("--mode", choices=("script", "dsh"), help="首次安装的编排模式，A2 默认 script")
+    parser.add_argument("--notify-channel", help="首次部署时选择通知渠道，由部署包中的渠道配置校验")
     parser.add_argument("--notify", choices=("off", "failure", "always"), help="首次安装的通知策略，默认取部署模板")
     parser.add_argument("--work-root", help="首次部署的工作目录，默认 /data/zsx，报告写入其下的 reports/ucm-daily")
+    parser.add_argument("--case", help="新装单镜像站点时显式选择一组用例，例如 TC-02")
     parser.add_argument("--site", type=Path, help="首次部署使用 v2 nightly.json，按套件检查全部模型和固定镜像")
     parser.add_argument("--model", help="首次部署时指定权重完整目录，默认按选定环境和用例解析")
     parser.add_argument("--image", help="首次部署时指定本机 vLLM-Ascend 基础镜像名称或 ID")
@@ -321,13 +323,16 @@ def main(argv=None):
 
 def run(args):
     deploying = not (args.download_only or args.verify_only)
-    custom = any(value is not None for value in (args.mode, args.model, args.image, args.work_root, args.notify, args.site,
+    custom = any(value is not None for value in (args.case, args.mode, args.model, args.image, args.work_root, args.notify, args.notify_channel, args.site,
                                                       args.environment))
     if args.pin_wheel is not None and not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+rc[0-9]+", args.pin_wheel):
         raise ValueError("--pin-wheel 需要完整候选版本号")
     pinned = args.pin_tested_wheel or args.pin_wheel is not None
-    if pinned and (not deploying or args.check or args.site or (SITE / "nightly.json").exists()):
-        raise ValueError("--pin-tested-wheel 和 --pin-wheel 仅用于新装单组站点。已有站点请用 daily.py replay 指定单次版本")
+    if args.case is not None and not re.fullmatch("TC-[0-9]{2,6}", args.case):
+        raise ValueError("--case 需要用例编号，如 TC-02")
+    if pinned and (not deploying or args.check or (args.site and not args.site.is_file())
+                   or (SITE / "nightly.json").exists()):
+        raise ValueError("--pin-tested-wheel 和 --pin-wheel 仅用于新装 Wheel 站点。已有站点请用 daily.py replay 指定单次版本")
     source = local_archive(args.archive)
     if args.verify_only and source is None:
         raise ValueError("未找到本地包，请将 tc02-a2.tar 与脚本放在一起或指定 --archive")
@@ -343,21 +348,24 @@ def run(args):
         raise ValueError("请在能够访问 GitHub 的终端设置 https_proxy，或去掉 --import-https-proxy")
     if args.environment is not None and not re.fullmatch("[A-Za-z0-9][A-Za-z0-9_-]*", args.environment):
         raise ValueError("--environment 需填写配置名，例如 a2 或 a5")
-    if args.site and (args.environment or args.mode or args.image or args.model or os.getenv("UCM_DAILY_IMAGE")
+    if args.site and (args.case or args.environment or args.mode or args.image or args.model or os.getenv("UCM_DAILY_IMAGE")
                       or os.getenv("ENGINE_IMAGE") or os.getenv("UCM_MODEL")):
         raise ValueError("--site 请在 JSON 中统一设置 environment、mode、images 和 models，不可同时指定单镜像参数")
     if not deploying and custom:
         raise ValueError("--site、--mode、--notify、--model、--image 和 --work-root 仅用于安装或 --check")
-    if args.notify and args.check:
-        raise ValueError(f"--notify 只用于首次安装。已有站点请修改 {SITE}/daily.env 的 UCM_NOTIFY_WHEN")
+    if args.notify_channel is not None and not re.fullmatch("[a-z][a-z0-9_-]{0,47}", args.notify_channel):
+        raise ValueError("--notify-channel 需要有效的通知渠道名")
+    if (args.notify or args.notify_channel) and args.check:
+        raise ValueError(f"通知选项只用于首次安装。已有站点请修改 {SITE}/daily.env 的 UCM_NOTIFY_WHEN 和 UCM_NOTIFY_CHANNEL")
     if deploying:
-        unattended = (pinned or args.run) and args.mode != "dsh" and args.notify in (None, "off")
+        unattended = (pinned or args.run) and args.mode != "dsh" and (
+            args.notify in (None, "off") or (bool(args.notify_channel) and not sys.stdin.isatty()))
         if unattended:
             check_host(check_only=args.check, unattended=True)
         else:
             check_host(check_only=args.check)
-        if args.notify and (SITE / "nightly.json").exists():
-            raise ValueError(f"已有站点请修改 {SITE}/daily.env 的 UCM_NOTIFY_WHEN，再执行 python3 install.py --check")
+        if (args.notify or args.notify_channel) and (SITE / "nightly.json").exists():
+            raise ValueError(f"已有站点请修改 {SITE}/daily.env 的 UCM_NOTIFY_WHEN 和 UCM_NOTIFY_CHANNEL，再执行 python3 install.py --check")
         if custom and (SITE / "nightly.json").exists():
             raise ValueError(f'已有站点请修改 {SITE}/nightly.json 的 environment、mode 或对应的模型与镜像，例如 models["MiniMax-M2.7"]、images.minimax。'
                              f'工作目录请修改 {SITE}/daily.env 的 UCM_DOCKER_WORK_ROOT 和 UCM_DAILY_ARCHIVE。'
@@ -394,8 +402,9 @@ def run(args):
                 command.append("check")
             options = {k: v for k, v in (("UCM_MODEL", args.model), ("ENGINE_IMAGE", args.image),
                                          ("UCM_INSTALL_WORK_ROOT", args.work_root), ("UCM_INSTALL_MODE", args.mode),
-                                         ("UCM_INSTALL_ENVIRONMENT", args.environment),
-                                         ("UCM_INSTALL_NOTIFY", args.notify))
+                                         ("UCM_INSTALL_ENVIRONMENT", args.environment), ("UCM_INSTALL_CASE", args.case),
+                                         ("UCM_INSTALL_NOTIFY", args.notify),
+                                         ("UCM_INSTALL_NOTIFY_CHANNEL", args.notify_channel))
                        if v is not None}
             if pinned:
                 options["UCM_INSTALL_PIN_WHEEL"] = args.pin_wheel or "1"

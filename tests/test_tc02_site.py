@@ -67,6 +67,15 @@ class Site(unittest.TestCase):
         self.assertEqual(site.public_downloads.settings(values, pins), pins)
         self.assertNotIn("GIT_SSL_NO_VERIFY", values)
 
+    def test_install_only_requires_selected_pins_for_public_downloads(self):
+        settings = {site.public_downloads.SWITCH: "1", site.public_downloads.PINS["wheel"]: "a" * 64}
+        site.verify_install_pins(settings, site.plans.site_config(site.site_template()))
+        mixed = site.plans.site_config(dict(site.site_template(), enabled_cases=["TC-02", "TC-03"]))
+        with self.assertRaisesRegex(ValueError, "MOONCAKE"):
+            site.verify_install_pins(settings, mixed)
+        site.verify_install_pins({}, mixed)
+        site.verify_install_pins(dict(settings, UCM_DAILY_MOONCAKE_MANIFEST_SHA256="b"*64), mixed)
+
     def test_first_network_settings_reject_bad_input_before_deployment(self):
         with patch.dict(os.environ, clear=True):
             os.environ["https_proxy"] = "http://example.invalid"
@@ -78,6 +87,39 @@ class Site(unittest.TestCase):
             with patch.dict(os.environ, UCM_INSTALL_IMPORT_PROXY="1", https_proxy="http://bad'@host"):
                 with self.assertRaisesRegex(ValueError, "https_proxy"):
                     site.site_inputs(self.folder / "nightly.json")
+
+    @unittest.skipUnless(os.name == "posix", "Linux file owner and modes")
+    def test_installer_and_settings_follow_the_channel_without_foreign_secrets(self):
+        config = self.folder / "nightly.json"
+        config.write_text('{"version":2,"mode":"script"}')
+        env = self.folder / "daily.env"
+        env.write_bytes(site.TEMPLATE.read_bytes())
+        env.chmod(0o600)
+        with (patch.dict(os.environ, {"UCM_INSTALL_NOTIFY": "always", "UCM_INSTALL_NOTIFY_CHANNEL": "outbox",
+                                      "UCM_INSTALL_UNATTENDED": "1"}, clear=True),
+              patch("builtins.input", side_effect=AssertionError("local channel needs no user input")),
+              patch.object(site.getpass, "getpass", side_effect=AssertionError("no secret for outbox"))):
+            site.configure(env)
+            self.assertIn("UCM_NOTIFY_CHANNEL='outbox'", env.read_text())
+            self.assertIn("UCM_NOTIFY_WHEN='always'", env.read_text())
+            with (patch.dict(os.environ, UCM_NOTIFY_WHEN="always", UCM_NOTIFY_CHANNEL="outbox"),
+                  self.assertRaisesRegex(ValueError, "送达")):
+                site.verify(config, "drill")
+            site.settings(env, "--notify-channel", "xiaoluban", "--notify", "off")
+            self.assertIn("UCM_NOTIFY_CHANNEL='xiaoluban'", env.read_text())
+            self.assertEqual(env.read_text().count("UCM_NOTIFY_CHANNEL="), 1)
+            self.assertIn("UCM_NOTIFY_WHEN='off'", env.read_text())
+
+    def test_channel_adapter_declares_fields_and_no_unknown_channel_is_accepted(self):
+        with patch.dict(os.environ, UCM_INSTALL_NOTIFY_CHANNEL="missing"):
+            with self.assertRaisesRegex(ValueError, "--notify-channel"):
+                site.first_network_settings()
+        adapter = site.channels.Channel("third.py", (site.channels.Credential("THIRD_SECRET", "key"),))
+        with patch.dict(site.channels.CHANNELS, {"third": adapter}):
+            values = {"UCM_NOTIFY_CHANNEL": "third", "UCM_NOTIFY_WHEN": "always"}
+            self.assertEqual(site.channels.channel(values).collect(self.fail, lambda _: " secret "),
+                             {"THIRD_SECRET": "secret"})
+            self.assertNotIn("UCM_XIAOLUBAN_TOKEN", site.channels.environment(dict(values, UCM_XIAOLUBAN_TOKEN="x")))
 
     def test_enabled_notification_requires_credentials_in_script_mode(self):
         site.validate_site({"UCM_NOTIFY_WHEN": "off"}, "script")

@@ -4,7 +4,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tasks/daily"))
-from criteria import phases, valid_report
+from report_checks import verify_assertions
+from scenarios import report_phases
 import progress
 
 session = Path(sys.argv[1])
@@ -60,43 +61,40 @@ if mode == "script":
     if result:
         (session / "test-run-ids.txt").write_text(run_id + "\n")
 
-def valid_case_reports():
+def validate_reports(steps):
+    """Verify all producers, report paths and samples in the archived execution order."""
     profile = session / "case.json"
-    if not profile.exists():
-        return True  # Legacy unnamed run.
-    try:
-        case = json.loads(profile.read_text())
-        case_id = case["id"]
-        for task in phases(case):
-            data = json.loads((output / task / "test-report.json").read_text())
-            if not valid_report(data, case_id, task, case):
-                return False
-        return True
-    except (KeyError, OSError, TypeError, ValueError):
-        return False
+    case = json.loads(profile.read_text(encoding="utf-8")) if profile.is_file() else None
+    if profile.is_file() and not isinstance(case, dict):
+        raise ValueError("Invalid case plan")
+    if case is not None and "workflow" in case and "download" in steps:
+        # verify_assertions validates the graph with the same action compiler as dispatch.
+        if {x["id"] for x in case["workflow"]} != steps.keys():
+            raise ValueError("Unexpected steps")
+    else:
+        # Legacy source builds and unnamed runs use the original fixed workflow.
+        required = {"install", "start", "write", "restart", "readback"}
+        required.update({"download"} if "download" in steps else {"source", "build"})
+        if not required <= steps.keys():
+            raise ValueError("Missing legacy steps")
+    if case is not None:
+        verify_assertions(output, case["id"], case)
+        for task in report_phases(case):
+            artifacts[task + "Evidence"] = str((output / task).relative_to(session))
 
 
 status = result.get("status", "incomplete")
 if code == 0:
     steps = result.get("steps", {})
-    # Named daily cases are bound to their exact frozen graph, including optional actions.
-    required = {"install", "start", "write", "restart", "readback"}
-    required.update({"download"} if "download" in steps else {"source", "build"})
-    if (session / "case.json").is_file() and "download" in steps:
-        try:
-            spec = json.loads((session / "case.json").read_text())
-            if "workflow" in spec:
-                from scenarios import workflow
-                ids = [x["id"] for x in spec["workflow"]]
-                if workflow(ids[2:]) != spec["workflow"] or set(ids) != set(steps):
-                    raise ValueError("Unexpected steps")
-                required = set(ids)
-        except (KeyError, TypeError, ValueError, OSError):
-            required.add("invalid-case-plan")
-    if (status != "passed" or result.get("exitCode") != 0 or not required <= steps.keys()
+    try:
+        validate_reports(steps)
+        valid = True
+    except (KeyError, IndexError, TypeError, ValueError, OSError):
+        valid = False
+    if (status != "passed" or result.get("exitCode") != 0 or not valid
             or result.get("violations") or result.get("interrupted") or result.get("orchestratorError")
             or not isinstance(result.get("cleanup"), dict)
-            or result["cleanup"].get("status") != "clean" or not valid_case_reports()
+            or result["cleanup"].get("status") != "clean"
             or not all(isinstance(step, dict) and step.get("state") == "succeeded"
                        for step in steps.values())):
         code, status, phase = 2, "incomplete", "report-validation"

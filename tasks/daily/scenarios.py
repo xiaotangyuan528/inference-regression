@@ -1,33 +1,35 @@
-"""Compile reviewed cache actions to a linear dependency chain, without running YAML as code."""
-
+"""Compile a trusted list of cache actions into independently auditable instances."""
+from collections import Counter
 from dataclasses import dataclass
+import re
 
 
 @dataclass(frozen=True)
 class Action:
-    needs: tuple = ()
     required: bool = False
     report: bool = False
-    paired: str = ""
     engine_log: str = ""
 
 
-# Order, prerequisites, evidence slots and engine launches are part of one trusted action catalog.
 ACTIONS = {
     "start": Action(required=True, engine_log="write-engine"),
-    "health": Action(("start",)),
-    "write": Action(("start",), required=True, report=True),
-    "restart": Action(("write",), paired="readback", engine_log="readback-engine"),
-    "health_after_restart": Action(("restart",)),
-    "readback": Action(("write",), report=True),
-    "verify": Action(("write",), report=True),
+    "health": Action(),
+    "request": Action(report=True),
+    "write": Action(required=True, report=True),
+    "restart": Action(engine_log="readback-engine"),
+    "health_after_restart": Action(),
+    "readback": Action(report=True),
+    "stop": Action(),
+    "verify": Action(report=True),
 }
 MANDATORY = tuple(key for key, spec in ACTIONS.items() if spec.required)
 REPORTS = frozenset(key for key, spec in ACTIONS.items() if spec.report)
+# Both existing controllers must have room for download, install and finish.
+MAX_STEPS = 13
 
 
 def ordered(steps):
-    """Accept a list in execution order or an explicit one-parent dependency mapping."""
+    """Accept an ordered list or the original one-parent dependency mapping."""
     if isinstance(steps, dict):
         pending = dict(steps)
         steps = []
@@ -38,20 +40,69 @@ def ordered(steps):
                 raise ValueError("Scenario needs one ordered path without forks, unknown steps or cycles")
             steps.append(ready[0])
             del pending[ready[0]]
-    if (not isinstance(steps, list) or not all(isinstance(s, str) for s in steps)
-            or steps != [s for s in ACTIONS if s in steps]
-            or not set(MANDATORY) <= set(steps)
-            or any(not set(ACTIONS[s].needs) <= set(steps) for s in steps)
-            or any(ACTIONS[s].paired and ACTIONS[s].paired not in steps for s in steps)):
-        raise ValueError("Missing, unsupported or out-of-order cache scenario step")
+    error = "Missing, unsupported or out-of-order cache scenario step"
+    if (not isinstance(steps, list) or len(steps) > MAX_STEPS
+            or not all(isinstance(s, str) and s in ACTIONS for s in steps)
+            or not set(MANDATORY) <= set(steps)):
+        raise ValueError(error + f" (at most {MAX_STEPS} actions)")
+    active = written = pending_read = read = False
+    for i, action in enumerate(steps):
+        if action == "start":
+            if active:
+                raise ValueError(error)
+            active, written, read = True, False, False
+        elif action == "verify":
+            if i != len(steps) - 1 or not written:
+                raise ValueError(error)
+        elif not active:
+            raise ValueError(error)
+        elif action == "write":
+            # A new write starts a new request prefix. Finish any earlier cycle first.
+            if pending_read or (written and not read):
+                raise ValueError(error)
+            written, read = True, False
+        elif action == "restart":
+            if not written or pending_read:
+                raise ValueError(error)
+            pending_read = True
+        elif action == "health_after_restart":
+            if not pending_read:
+                raise ValueError(error)
+        elif action == "readback":
+            if not written:
+                raise ValueError(error)
+            pending_read, read = False, True
+        elif action == "stop":
+            if not written or pending_read:
+                raise ValueError(error)
+            active = False
+    if pending_read or not written:
+        raise ValueError(error)
     return steps
+
+
+def verb(name):
+    """Only the compiler may add a sequence number. Unknown strings never become commands."""
+    match = re.fullmatch(r"([a-z_]+)_([1-9][0-9]?)", name) if isinstance(name, str) else None
+    if match and match[1] in ACTIONS and 2 <= int(match[2]) <= MAX_STEPS:
+        return match[1]
+    return name
+
+
+def engine_log(name):
+    action = verb(name)
+    spec = ACTIONS.get(action)
+    return spec.engine_log + name[len(action):] if spec and spec.engine_log else ""
 
 
 def workflow(steps):
     graph = []
+    counts = Counter()
     for action in ["download", "install", *ordered(steps)]:
-        reports = [action + "/test-report.json"] if action in REPORTS else []
-        graph.append(dict(id=action, needs=[graph[-1]["id"]] if graph else [], reports=reports))
+        counts[action] += 1
+        step = action if counts[action] == 1 else f"{action}_{counts[action]}"
+        reports = [step + "/test-report.json"] if action in REPORTS else []
+        graph.append(dict(id=step, needs=[graph[-1]["id"]] if graph else [], reports=reports))
     return graph
 
 
@@ -61,10 +112,42 @@ def action_names(profile):
     return tuple(step["id"] for step in profile["workflow"])
 
 
+@dataclass(frozen=True)
+class Invocation:
+    step: str
+    action: str
+    engine_log: str
+    writer: str
+
+
+def invocations(profile):
+    """Derive the current engine and the exact producing write from the frozen order."""
+    names = action_names(profile)
+    if "workflow" in profile and profile["workflow"] != workflow([verb(k) for k in names[2:]]):
+        raise ValueError("Unexpected action ID, dependency or report path")
+    log = writer = ""
+    for step in names:
+        action = verb(step)
+        if action not in ACTIONS:
+            continue
+        if action == "start":
+            writer = ""
+        if action == "write":
+            writer = step
+        log = engine_log(step) or log
+        yield Invocation(step, action, log, writer)
+
+
+def invocation(profile, step):
+    for entry in invocations(profile):
+        if entry.step == step:
+            return entry
+    raise ValueError("Action absent from frozen plan")
+
+
 def report_phases(profile):
-    return tuple(name for name in action_names(profile) if name in REPORTS)
+    return tuple(name for name in action_names(profile) if verb(name) in REPORTS)
 
 
 def engine_logs(profile):
-    return tuple(ACTIONS[name].engine_log for name in action_names(profile)
-                 if name in ACTIONS and ACTIONS[name].engine_log)
+    return tuple(engine_log(name) for name in action_names(profile) if engine_log(name))

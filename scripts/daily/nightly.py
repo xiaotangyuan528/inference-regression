@@ -24,6 +24,7 @@ import trial_budget
 from candidates import read_token
 import images
 import matrix
+from assembly import ExecutionInstance, expand_case
 import promotion
 import releases
 from evidence import decision_failure, document, service_context, verify_decisions
@@ -41,41 +42,6 @@ import runtime_limits
 import progress
 
 DRILL_REASON = "Daily preflight failure drill"
-
-
-def expand_case(cfg, name, *, diagnose=False):
-    spec = cfg["cases"][name]
-    if not isinstance(spec, dict):
-        raise ValueError("Expected a case mapping")
-    row = {**cfg["defaults"], **spec, "mode": plans.execution_mode(cfg)}
-    if cfg.get("version") != 2:
-        row["profile"] = npu_policy.bind(plans.definition(name), row)
-        row.setdefault("variant", row["profile"].get("variant", "default"))
-        row["profile"]["variant"] = row["variant"]
-    alias = row["image_alias"] = row["image"]
-    row["legacy"] = cfg.get("version") != 2
-    try:
-        row["image"], row["image_source"] = images.pinned_spec(cfg["images"][alias])
-    except (KeyError, ValueError, TypeError):
-        reason = f"images.{alias} 需要固定成品镜像完整 ID（sha256: 加 64 位十六进制）"
-        if not diagnose:
-            raise ValueError(reason) from None
-        # Let a diagnostic run report missing model files and hardware in the same pass.
-        row["image_error"] = reason
-    row.update(runtime_limits.resolve(row))
-    for key in ("min_free_hbm_mb", "min_disk_gib"):
-        if type(row[key]) is not int or row[key] <= 0:
-            field = "resources" if not row["legacy"] else "defaults"
-            raise ValueError(f"{name} 请核对 {field}.{key}，需填写正整数")
-    if (not Path(row["model"]).is_absolute() or not isinstance(row["devices"], str)
-            or not re.fullmatch("[0-9]+(,[0-9]+)*", row["devices"])):
-        raise ValueError(f"{name} 请核对模型绝对路径及物理卡编号（resources.devices）")
-    service = connector_adapters.for_case(row["profile"]).master
-    if service and not Path(row[service]).is_absolute():
-        raise ValueError("请在 mooncake 指定 Mooncake 配置文件的绝对路径")
-    if not isinstance(row.get("variant", "default"), str):
-        raise ValueError("Invalid model variant")
-    return row
 
 
 def collect(session, name, rc, lock, profile=None, *, mode="dsh"):
@@ -304,6 +270,8 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
                       **promotion.policy_snapshot(enabled))
         if result.get("releasePolicyError"):
             print("RC 放行规则不可用，继续用例验证。" + result["releasePolicyError"], file=sys.stderr)
+        if "assignment" in cfg:
+            result["assignment"] = cfg["assignment"]
         result["enabledCases"] = list(enabled)
         result["scheduledCases"] = cfg.get("scheduled_cases", list(enabled))
         result["inactiveCases"] = sorted(set(matrix.catalog(cfg)) - set(enabled))
@@ -320,15 +288,9 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
                 result["cases"][name] = blocked("configuration", f"{config} · {name} · {reason}")
                 continue
             try:
-                row = expand_case(cfg, name, diagnose=check)
-                row["site"] = str(config)
-                artifact_sources.spec(matrix.artifact(name, row))
-                observed = trial_budget.apply(row, env)
-                if observed:
-                    result.setdefault("sharedHbm", {})[name] = observed
-                plans.stage(folder / "plans" / name, cfg, name, row["profile"])
-                result["artifacts"][name] = matrix.artifact(name, row)
-                rows[name] = row
+                instance = ExecutionInstance.assemble(cfg, name, config, env, diagnose=check)
+                instance.freeze(folder, cfg, result)
+                rows[name] = instance.row
             except Exception as exc:
                 result["cases"][name] = blocked("configuration", f"{config} · {name} · {describe(exc)}")
         result["budget"] = batch_limits(rows, cfg)
@@ -444,7 +406,7 @@ def notify(folder, code, env):
     receipt = folder / "notification.json"
     if sent.returncode == 0 and receipt.is_file():
         saved = document(receipt)
-        if (saved.get("channel", "xiaoluban") == channels.name(env)
+        if (saved.get("channel", channels.DEFAULT) == channels.name(env)
                 and saved.get("state") == channels.channel(env).delivered):
             return saved["state"]
     return "unknown"
@@ -501,6 +463,8 @@ def preview(config, *, shared=False, options=None, env=None):
     overview = dict(environment=cfg.get("environment", "legacy"), trial=options.trial, selection=options.describe(), mode=plans.execution_mode(cfg),
                     scheduledCases=cfg.get("scheduled_cases", list(selected)), enabledCases=list(selected), cases={},
                     **plans.identities(cfg, raw), **promotion.policy_snapshot(selected))
+    if "assignment" in cfg:
+        overview["assignment"] = cfg["assignment"]
     if options.group:
         overview["trialGroup"] = options.group
     errors = {}

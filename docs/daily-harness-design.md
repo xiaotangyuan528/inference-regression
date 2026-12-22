@@ -7,8 +7,8 @@
 | 项目 | 汇报内容 |
 |---|---|
 | **目标** | 1. 每日使用最新源码对应的候选包验证 KV Client 核心功能，失败时可定位到版本、请求和步骤。<br>2. 在已有执行能力内，新增、停用或删除用例只改测试目录。不同环境复用同一套调度、执行、验收和归档机制。 |
-| **进展** | 1. 每日清单只启用 TC-02。A5 950PR 八卡共享、脚本模式、MiniMax-M2.7 W8A8-QuaRot 通过 rc13 的逐层写入 4/4 及重启回读 6/6。另一次系统服务执行也返回成功，通知关闭。<br>2. 已从官方源码独立编译 KV Client 并和配套 UCM 组成候选 Wheel。rc16 完成 ARM64 出包、按提交选包和下载校验。 |
-| **下一步计划** | 1. 在现有站点复验 rc16，核对服务归档、定时来源和故障恢复。A2 的 TC-02 另需实测。<br>2. 长期站点用可信证书按源码提交选包，核实独占窗口、DSH 和通知收件。全流程通过后再接入蓝区飞书。<br>3. 先独立试跑 TC-01、TC-05，通过后逐组加入。Mooncake 两组暂缓。 |
+| **进展** | 1. 每日清单只启用 TC-02。旧版框架在 A5 950PR 共享八卡上以脚本模式运行 MiniMax-M2.7 W8A8-QuaRot，rc13 的逐层写入通过 4/4 项检查，重启回读通过 6/6 项检查。另一次系统服务执行也返回成功，通知关闭。<br>2. rc16 已完成 ARM64 出包、按提交选包和下载校验。<br>3. [按站点组装用例的改造](daily-decoupling-review.md#本轮五项复核)已合入 `main`，完成离线验证，实机对照待补。 |
+| **下一步计划** | 1. 在 A5 用同一镜像和 rc13 核对新版框架，再单独验证 rc16。A2 的 TC-02 另需实测。<br>2. 长期站点用可信证书按源码提交选包，核对服务归档、定时来源、故障恢复、独占窗口、DSH 和通知收件。全流程通过后再接入蓝区飞书。<br>3. 先独立试跑 TC-01、TC-05，通过后逐组加入。Mooncake 两组暂缓。 |
 
 ### 2026-12-22　Wheel 后端范围与启用条件
 
@@ -16,15 +16,39 @@
 
 届时蓝区在无盘框算子的环境中验证 FAKE。绿区下载同一 SHA-256 的 Wheel，另行加载黄区配套算子，验证真实盘框读写。两种后端分别验收。详见[分阶段出包、取包与验收方案](kvclient-wheel-backends.md)，其中列出了重新启动改造的条件、改动范围和回退步骤。
 
+### 2026-12-22　按站点组装用例
+
+本轮合入 [`codex/harness-composition` 的七个提交](https://github.com/xiaotangyuan528/inference-regression/compare/4a0168886a1194a270bc6780b2cdc2cd95ff38e9...e3207c71c9786f936ee14cfa53edd7847324e0bf)，保留主线的后端范围。既有 RC 选包和指定版本复验保持可用。自动识别新版 Nightly 的标签与清单仍需单独接入。合入代码不会更新已安装站点、启用定时器或放行 RC。
+
+**制品与通知（2026-12-22）**　[打包工具](../scripts/daily/package_tc02.py)按用例携带所需可信摘要。只跑 TC-02 时不依赖插件清单。首次部署由[通知渠道](../scripts/daily/notification_channels.py)决定凭据输入，本地归档不能替代送达回执。[框架部署工具](../config/deployment.json)统一安装、手动运行和升级的下载版本，详见[部署入口核对](nightly.md#指派制品与通知)。本阶段保留既有候选包选择和校验方式，Fork 出包、补构建与发布流程另行维护。原有 A5 实测仍是旧版结果。
+
+**重复动作与题库（2026-12-22）**　[场景](../tasks/daily/scenarios.py)为重复步骤分配独立 ID、引擎日志和交接材料。题库按题隔离请求和判定，宿主机复核原始回答及写入来源。Linux 离线验证中，临时 TC-06 通过 Script 顺序执行和 DSH 本地网关回环，覆盖两次重启回读及独立校验。TC-02 仍为默认单题、单次重启。见[接入示例](../testcases/README.md#重复步骤和多题用例)和[反例测试](../tests/test_composed_actions.py)。本轮未在 NPU 上运行。
+
+**用例组装与站点指派（2026-12-22）**　[指派表](../config/examples/assignments.yaml) 决定站点运行哪些用例及采用 Script 或 DSH。未配置的站点沿用原清单。套件提供用例规格，环境按权重与并行度提供镜像和启动参数，[组装器](../scripts/daily/assembly.py) 为每批每组创建独立执行实例。用例声明写入、外部命中等业务要求，Connector 适配器提供原始指标和必需证据。用例摘要与部署摘要分别记录，临时选择不影响定时指派和 RC 范围。详见[站点配置](../testcases/README.md#一份清单指派到不同站点)。
+
+**共享显存验收修复（2026-12-22）**　每个用例按同一批设备快照计算启动预算和预留量。站点验收从 `execution.json` 校验过的 `sharedHbm` 复算本轮参数，再核对计划摘要、运行参数、业务证据及资源释放。共享运行的功能结果可单独核对，仍禁止正式验收和 RC 放行。未记录预算的历史共享归档不补写证据。见 [显存回归](../tests/test_resource_plan.py)。
+
 ### 2026-12-22　候选包、系统服务与扩展用例
 
 - **实机进展**。A5 日志中 `kvclient-daily.service` 已正常退出，`TC-02=0`、`DAILY_STATUS=passed`、`NOTIFICATION=disabled`。该片段缺少包清单、批次号和触发来源，不能归入某一新版本或计作凌晨自动触发。
 - **出包边界**。个人 Fork 的 [KV Client 构建入口](https://github.com/xiaotangyuan528/unified-cache-management/commit/ff5988e3926da9a19cf25f8ce3437bd8525e273e) 使用干净的 `kv_semantics` CMake 默认值。Fork 主任务返回 Actions 禁用时，由[补构建工作流](../.github/workflows/kvclient-wheel-recovery.yml)核对标签和源码提交后出包。[rc16 构建记录](https://github.com/xiaotangyuan528/inference-regression/actions/runs/50956003950)与[下载页](https://github.com/xiaotangyuan528/unified-cache-management/releases/tag/kvclient-ascend-0.1.0rc16)对应上游 `7c9da9bf`。上游再次合入后，日常任务要求匹配新提交的包，显式复验仍按指定版本执行。
 - **部署和验收**。新装、升级、单次运行共用[可信清单目录](../config/wheel-replays.json)与[已验证基线](../config/trial-candidates.json)。[操作说明](tc02-download.md#站点验收与恢复)给出单次复验、故障演练、服务日志与定时证据核对。共享卡、固定包和关闭证书检查的批次均不用于正式放行。
 - **扩展验证**。[临时分组](../testcases/kvclient/groups.yaml)与[每日清单](../testcases/kvclient/suite.yaml)分开。已核对 rc16 对应的 vLLM 整块回调、SGLang Direct Linker 批量写和逐层读接口。镜像、权重和回读证据仍需实机验收。
-- **离线验证**。Linux 上执行 `bash scripts/check-daily-offline.sh --dsh`，384 项 Python、17 项 Node 测试通过，含[服务日志与调用身份核对](../tests/test_nightly.py)。DSH 本地回环按 TC-02 和扩展示例分别执行 7 次和 10 次决策。未访问现场模型网关。操作指南和服务验证区分脚本与 DSH 证据。
+- **改造前基线**。Linux 上执行 `bash scripts/check-daily-offline.sh --dsh`，384 项 Python、17 项 Node 测试通过，含[服务日志与调用身份核对](../tests/test_nightly.py)。DSH 本地回环按 TC-02 和扩展示例分别执行 7 次和 10 次决策。未访问现场模型网关。操作指南和服务验证区分脚本与 DSH 证据。
 
 ### 部署包交付与复验
+
+[解耦版部署包 20261222.2](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261222.2) 固定框架提交 [31dc5e7](https://github.com/xiaotangyuan528/inference-regression/commit/31dc5e7973c2f760bd5e02599010b14af836bc58)。本次仅交付看护框架及其部署工具，Fork 出包流程由另一项工作维护。候选包源配置、选包和补构建入口、GitHub 工作流均与基线 `4a01688` 相同。每日仍只启用 TC-02，未启动定时器、发送通知或放行 RC。
+
+| 验证项 | 结果与边界 |
+|---|---|
+| 下载与一致性 | 两次从干净提交生成的 8 个文件逐字节一致。发布后匿名下载核对了全部附件。空目录执行 `install.py --download-only`、本地归档校验和升级器 `--verify-only` 均通过。安装、手动和升级入口使用同一份框架提交 |
+| 站点演练 | A2、A5 各验证新装、独立手动、旧版升级 3 条路径。手动入口默认使用已有 rc13，显式复验可使用 rc16。未固定版本的站点仍按上游提交选包。演练使用本地已有 Wheel 和模拟设备，故意在 Docker 调用边界停止，不能计为 NPU 推理通过 |
+| 现场待验 | 在目标机上核对启动、真实写入、重启回读和本轮报告。A5 共享预算按现场设备快照计算，历史实机成果见下文。真实定时触发、DSH 网关和通知收件各自验收 |
+
+[SHA256SUMS](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261222.2/SHA256SUMS) 文件本身的 SHA-256 为 `760ff0ecccae6f1c6681b2a98669e0d1f91c270b13a7c234516294c68cad1d48`。具体命令见[操作说明](tc02-download.md)。
+
+#### 历史部署包 20261222.1
 
 [部署包 20261222.1](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261222.1) 对应框架 [10c654b](https://github.com/xiaotangyuan528/inference-regression/commit/10c654ba010931f49367d4d2a3ed650e210425ce)。它与候选 Wheel 各自版本化。安装器、手动脚本和升级器引用同一份框架代码。已从发布页匿名下载，8 个文件的摘要均一致，独立安装器 `--download-only` 拉取的归档和更新包内 Git bundle 也已核对。
 
@@ -90,31 +114,33 @@ A5 脚本试跑 `6e8c1aca-edb8-42b5-83d0-12cbb337ecb3` 已加载 54 个分片，
 
 ## 02 每日构建守护总体架构
 
-一个批次可以运行多组用例。宿主机先检查已启用组的模型和资源，再为就绪组锁定版本、选包并汇总结果。每组新建独立容器和报告目录，复用固定镜像。**用例定义测什么和通过条件，脚本按顺序或 DSH 按状态选择下一步，运行核心检查并执行动作，环境配置提供机器资源。**
+一个站点每批使用一种编排策略，按指派顺序串行执行。每组独立准备容器、输入、日志和报告。多个站点可以读取同一份指派表，各自选择匹配本机的任务。调度服务在本机启动，无需跨机控制权。
 
 ```mermaid
 flowchart TB
-    A["定时服务或手工触发"] --> B["宿主机读取每日配置"]
-    C["测试目录<br/>清单、用例、数据与判据"] --> B
-    E["环境与站点<br/>镜像、模型与设备"] --> B
-    B --> P["保存用例计划<br/>检查模型、镜像和设备"]
-    P -->|就绪组| F["固定源码和候选包<br/>按清单顺序复查资源"]
+    A["本机定时或手动触发"] --> B["任务指派<br/>选择站点、用例与策略"]
+    B --> P["组装本批执行实例"]
+    C["用例规格<br/>场景、题库、通过条件"] --> P
+    E["环境规格<br/>模型、固定镜像与设备"] --> P
+    P --> F["预检与保存计划<br/>按需下载候选，复查资源"]
     subgraph D["每组独立的 Docker 容器"]
         direction TB
-        G["运行核心<br/>校验依赖、动作和结果"]
-        H["按站点选择编排策略<br/>脚本顺序执行或 DSH 决策"]
-        I["执行任务<br/>安装、推理、缓存验证"]
+        H["Script 按序选择<br/>或 DSH 根据状态决策"]
+        G["运行核心<br/>校验动作和依赖"]
+        I["安装与引擎启停<br/>推理与缓存读写"]
         G -->|状态与日志| H
-        H -->|请求动作| G
-        G -->|允许执行| I
+        H -->|下一步| G
+        G -->|批准动作| I
         I -->|结果与证据| G
     end
-    F --> D
-    D -->|本组结束| J["宿主机复核并归档"]
-    P -->|缺项组记录原因和配置位置| J
-    J --> K["批次结果与通知"]
+    F -->|就绪组| D
+    D -->|执行结束| J["宿主机复核与归档<br/>检查证据及资源释放"]
+    F -->|缺项组记录原因| J
+    J --> K["汇总批次与通知"]
     J --> L["独立核对 RC 条件"]
 ```
+
+**指派与运行的边界**　[任务指派](../tasks/daily/assignment.py)选择本机的运行范围和策略。[组装器](../scripts/daily/assembly.py)把用例、环境和本次显存预算绑定到批次中的独立实例。`summary.json` 的 `instances` 可定位每组计划摘要、制品类型和设备。`cases` 记录实际运行 ID、报告位置、资源释放和业务结果。`execution.json` 保留通知和发布前的执行记录。
 
 ### 手工运行和批次查询
 
@@ -135,7 +161,7 @@ flowchart TB
 
 - [场景编译](../tasks/daily/scenarios.py)支持步骤列表或有明确前驱的单链。仅接收注册过的动作，不从 YAML 读取命令。首批五组仍用写入、重启、回读。单独写入和同引擎外部回读适用于诊断，均不能替代 RC 所需的重启证据。
 - [引擎适配器](../tasks/daily/engine_adapters.py)提供镜像依赖、内存参数和启动命令。[Connector 适配器](../tasks/daily/connector_adapters.py)声明制品、安装器、传输模式及必需读写证据。通用任务管理健康检查、启停和数据交接。通用断言、适配器最低要求及用例自定义断言必须同时通过。
-- 用例可引用[共享调优配置](../environments/profiles/a2/profile.minimax-w8a8-tp8.yaml)。站点负责实际卡号、独占策略及镜像 ID。已安装站点的手动和定时入口都由批次按用例检查配置，一组有误时其他就绪组继续运行，整批保留未完成状态。
+- 环境按[引擎与模型规格](../environments/bindings.yaml)选择[共享调优配置](../environments/profiles/a2/profile.minimax-w8a8-tp8.yaml)。站点负责实际卡号、独占策略及镜像 ID。已安装站点的手动和定时入口都由批次按用例检查配置，一组有误时其他就绪组继续运行，整批保留未完成状态。
 - 首次部署多组使用 `python3 install.py --site /绝对路径/nightly.json --check`。预检读取 v2 清单与各组已准备的固定镜像，再去掉 `--check` 进行部署。单组原有安装命令保持兼容。
 
 **P1 离线证据**　Linux x86_64 下 260 项 Python 和 17 项 Node 回归通过。临时套件验证了新增 TC-06、分组隔离、单次启动与双次启动的显存核对、缩短场景阻断放行、多用例安装前检查。首次回归发现独立探测包缺少适配器依赖，已补齐并复测。没有启用另外四组，尚未在 A2 运行新增诊断场景。
@@ -161,7 +187,8 @@ flowchart TB
 | 新增、移除、调整执行顺序 | [套件清单](../testcases/kvclient/suite.yaml) | 按目录发现用例。`enabled_cases` 依次指定启用项。未启用的用例不会占用设备 |
 | 调整场景、模型、并行度、数据和通过标准 | [TC-02 配置](../testcases/kvclient/TC-02/case.yaml)与[用例说明](../testcases/kvclient/TC-02/README.md) | 公共[场景](../testcases/common/scenarios/cache_restart_readback.yaml)定义步骤和必查项。单组配置补充模式证据，也可使用独立题库和附加断言 |
 | 更换机器或映射本地镜像、权重 | [环境模板](../environments/a2.yaml)、[镜像表](../environments/images.yaml)、[站点示例](../examples/nightly.json) | 环境提供资源默认值，站点提供本机镜像完整 ID、模型绝对路径、已分配卡号等。凭据留在宿主机受控配置中 |
-| 变更调度、编排或新增执行能力 | [批次入口](../scripts/daily/nightly.py)、[计划解析](../tasks/daily/plans.py)、[任务分发](../tasks/daily/dispatch.py) | 解析受支持的步骤并生成实际 Workflow。新增引擎、Connector 或全新动作时补相应适配器和测试 |
+| 切换策略或变更某一站点的任务 | [指派表](../config/examples/assignments.yaml)、[指派规则](../tasks/daily/assignment.py) | 指定 `environment` 和可选的 `station`，只让目标站点执行所选组合。本站已有显式 `mode` 时须与指派一致 |
+| 新增执行能力 | [批次入口](../scripts/daily/nightly.py)、[计划解析](../tasks/daily/plans.py)、[任务分发](../tasks/daily/dispatch.py) | 解析受支持的步骤并生成实际 Workflow。新增引擎、Connector 或全新动作时补相应适配器和测试 |
 | 变更发布策略 | [放行规则](../config/release.yaml)、[复核程序](../scripts/daily/promotion.py) | 单独核对必选范围、同一候选、DSH 决策和业务报告。修改测试清单不会自动降低放行要求 |
 
 ### 配置如何合成
@@ -187,8 +214,12 @@ sequenceDiagram
     loop 按清单逐组处理
         H->>C: 复查资源后启动固定镜像，挂载本组输入
         loop 逐步决策直到结束或阻断
-            C->>D: Workflow、状态、前序结果和日志
-            D-->>C: 请求执行一个任务或结束
+            alt 本站使用 DSH
+                C->>D: Workflow、状态、前序结果和日志
+                D-->>C: 请求执行一个任务或结束
+            else 本站使用 Script
+                C->>C: 按 Workflow 顺序选取下一步
+            end
             C->>C: 校验动作和前置条件
             opt 允许执行
                 C->>T: 提交单个任务
@@ -202,7 +233,7 @@ sequenceDiagram
 ```
 
 1. **检查输入并选包。** [资源检查](../scripts/daily/preflight.py)按启用清单检查模型、镜像、卡、驱动、端口和报告盘，故障组记录所需配置文件和字段。[候选处理](../scripts/daily/delivery.py)按就绪组确定需要的制品。UCM 使用带 KV Client 的 Wheel，Mooncake 使用独立插件。每种候选在本批只下载一次，核对上游提交、清单与 SHA-256。绿区只读下载，缺少匹配包时记录未完成，保留其他可运行组。
-2. **逐组执行。** [矩阵执行器](../scripts/daily/matrix.py)按站点 mode 调用 `scripts/run-a2-docker-daily.sh`，容器执行 [run-daily.sh](../scripts/run-daily.sh)。脚本按任务图顺序运行，选择 dsh 时由 [DSH 入口](../examples/existing-vllm/run-dsh.mjs)驱动运行核心逐次请求动作。TC-02 的依赖顺序为 `download → install → start → write → restart → readback`。其中 `download` 从只读目录取包并再次校验。六步成功后还需完成结束决策。
+2. **逐组执行。** [矩阵执行器](../scripts/daily/matrix.py)按本站最终策略调用 `scripts/run-a2-docker-daily.sh`，容器执行 [run-daily.sh](../scripts/run-daily.sh)。脚本按任务图顺序运行，选择 dsh 时由 [DSH 入口](../scripts/daily/run-dsh.mjs)驱动运行核心逐次请求动作。TC-02 的依赖顺序为 `download → install → start → write → restart → readback`。其中 `download` 从只读目录取包并再次校验。六步成功后还需完成结束决策。
 3. **异常隔离。** 名称重复、清单为空或全局配置错误会阻断批次。单条用例配置错误、单仓缺包、单组启动失败只影响相关组。DSH 连接或决策异常记未完成，保留日志，禁止自动切换成脚本继续。
 4. **复核。** 宿主机[核对证据](../scripts/daily/evidence.py)，包括 `case.json`、`workflow.json`、实际镜像 ID、包摘要、`decision-*.json`、步骤执行结果和业务报告。`batch.*/summary.json` 记录启用项、未启用项、缺少的发布必选组和每组报告位置。业务结果、通知回执和实际收件分别核对。
 
@@ -222,8 +253,8 @@ TC-02 使用 MiniMax-M2.7 W8A8-QuaRot、8 卡 TP8 和专家并行，覆盖 vLLM-
 ### 增删用例需要改哪里
 
 1. **添加。** 在 `testcases/kvclient/` 下复制相近用例，新目录名与 `case.yaml` 的 `id` 一致。按需修改步骤、模型、资源需求和检查项，更新同目录 `README.md`。新目录先保留在清单之外。
-2. **扩展。** 已支持的动作可在 `testcases/common/scenarios/` 组合。需要独立试题时使用 `data.json`。需要额外断言时提供经过评审的 `verify.py`，由独立任务接收两阶段 JSON 证据并输出布尔值。附加断言只能收紧条件。详见[接入步骤和示例](../testcases/README.md)。
-3. **启停。** 在独立验证副本里启用新组。通过后按顺序加入目标 `enabled_cases`。停用只删清单项，永久移除再删该组目录。使用新算力设备、全新动作或未适配的引擎时，需补充环境或执行能力。
+2. **扩展。** 已支持的动作可在 `testcases/common/scenarios/` 组合。需要独立试题时使用 `data.json`。需要额外断言时提供经过评审的 `verify.py`，由独立任务接收各动作的 JSON 证据并输出布尔值。附加断言只能收紧条件。详见[接入步骤和示例](../testcases/README.md)。
+3. **启停。** 在独立验证副本里启用新组。通过后加入套件的 `enabled_cases`。有独立指派时，修改本站的 `cases` 或站点 `enabled_cases`。停用只改对应清单，永久移除前核对所有站点和独立放行规则。使用新算力设备、全新动作或未适配的引擎时，需补充环境或执行能力。
 
 在 Linux 仓库根目录执行以下离线预览。第一行使用仓库默认配置，第二行用于已部署的站点。预览只读取配置，不联网、不分配设备、不发通知。
 
@@ -241,6 +272,20 @@ python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 - **发布操作**按现有策略在周五检查。绿区关闭自动出包和发布写入。后续启用前需在授权环境演练。部署包的 GitHub 预发布页仅用于传递框架和工具，与待测 Wheel 的 RC 判定相互独立。
 
 ## 04 阶段性验证与能力边界
+
+### 2026-12-22　组装与验收回归
+
+- A2、A3、A5 分别用 Script、DSH 离线预览 TC-02，得到同一份业务定义和三份部署摘要。共享显存按原始设备观测重算，仍禁止正式放行。独立手动脚本选择 TC-02，站点指派和套件清单保持不变。
+- [报告校验](../scripts/daily/report_checks.py)由单组收尾、批次验收和 RC 复核共用。两次重启回读的第二份证据能独立归档。缺题、缺步骤、替换写入对象或删除新版报告的步骤标识均无法通过。旧单题摘要仍可按原协议读取。
+- Linux x86_64 使用 Python 3.12.16、Node.js 24.24.0，416 项 Python、17 项 Node 和 16 项真实 Docker CPU 回归通过，覆盖超时、互斥和恢复。DSH 使用本地模拟网关，TC-02 有 7 次决策，临时扩展组 TC-06 有 12 次决策。安装、升级及手动入口演练使用替身检查到 Docker 启动边界。各项均未加载模型，也未触发正式发布或外部通知。
+
+| 离线编排证据 | 运行 ID | 验证范围 |
+|---|---|---|
+| TC-02 · DSH | `1fd34ebc-dd56-4155-b0eb-40ec7f37be3d` | 候选下载至回读的六个动作及结束决策 |
+| 临时 TC-06 · Script | `f9cef59b-ae53-44a2-a0d9-d41d801ca012` | 无模型网关，11 个动作顺序执行 |
+| 临时 TC-06 · DSH | `c9219ffc-4e57-4ce5-a290-b19ba42866e4` | 两次重启与回读、附加验收、结束决策 |
+
+复现入口见[五项复核](daily-decoupling-review.md#本轮五项复核)。临时用例由测试脚本在临时目录生成，未加入每日清单。
 
 ### A5 手动联调 · 2026-12-21
 

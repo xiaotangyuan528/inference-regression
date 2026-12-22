@@ -450,8 +450,12 @@ class SuiteCopy(unittest.TestCase):
             for phase, counters in (("write", contract.write_metrics), ("readback", contract.read_metrics)):
                 checks = criteria.required_checks(name, phase, profile)
                 self.assertTrue({"answer_correct", "no_cache_errors"} <= checks)
+                mapping = contract.metrics(phase)
+                self.assertEqual(tuple(mapping.values()), counters)
+                self.assertTrue(set(mapping) <= checks)
+                self.assertFalse(set(counters) & checks)
                 if contract.collector != "native_layers":
-                    self.assertTrue({"connector_evidence", *counters} <= checks)
+                    self.assertIn("connector_evidence", checks)
                 if phase == "readback":
                     self.assertIn("written_objects_read", checks)
 

@@ -29,17 +29,32 @@ class Evidence:
     write_metrics: tuple = ()
     read_metrics: tuple = ()
     backend: str = "native"
+    write_signals: tuple = ()
+    read_signals: tuple = ()
+
+    def metrics(self, phase):
+        signals, counters = ((self.write_signals, self.write_metrics) if phase == "write"
+                             else (self.read_signals, self.read_metrics))
+        if (len(signals) != len(counters) or len(set(signals)) != len(signals)
+                or len(set(counters)) != len(counters)):
+            raise ValueError("Invalid evidence mapping for " + self.collector)
+        return dict(zip(signals, counters))
 
 
 CONNECTORS = {
     "ucm": Connector(artifact_specs.WHEEL.kind, (), {
-        ("vllm_ascend", False, None): Evidence("block", WRITE[:1], READ[:2]),
-        ("vllm_ascend", True, None): Evidence("native_layers", WRITE, READ),
+        ("vllm_ascend", False, None): Evidence("block", WRITE[:1], READ[:2],
+            write_signals=("kvclient_write_observed",), read_signals=("external_hit", "kvclient_load_observed")),
+        ("vllm_ascend", True, None): Evidence("native_layers", WRITE, READ,
+            write_signals=("kvclient_write_observed", "layerwise_write_observed"),
+            read_signals=("external_hit", "kvclient_load_observed", "layerwise_wait_completed")),
         ("sglang", True, "direct_batch_write_layer_load"): Evidence("direct"),
     }),
     "mooncake": Connector(artifact_specs.PLUGIN.kind, ("mooncake",), {
-        ("vllm_ascend", True, None): Evidence("layer", read_metrics=(EXTERNAL,), backend="plugin"),
-        ("sglang", False, None): Evidence("hicache", read_metrics=(PREFETCH,), backend="plugin"),
+        ("vllm_ascend", True, None): Evidence("layer", read_metrics=(EXTERNAL,), backend="plugin",
+            read_signals=("external_hit",)),
+        ("sglang", False, None): Evidence("hicache", read_metrics=(PREFETCH,), backend="plugin",
+            read_signals=("external_prefetch_observed",)),
     }, master="mooncake"),
 }
 ARTIFACTS = {name: spec.artifact for name, spec in CONNECTORS.items()}
@@ -84,11 +99,11 @@ def native_layerwise(profile):
 def evidence_floor(profile):
     # A suite may add assertions but cannot remove the evidence required by its adapter.
     proof = contract(profile)
-    if proof.collector == "native_layers":
-        return {"write": {"kvclient_write_observed", "layerwise_write_observed"},
-                "readback": {"external_hit", "kvclient_load_observed", "layerwise_wait_completed"}}
-    return {"write": {"connector_evidence", "new_fake_objects", *proof.write_metrics},
-            "readback": {"connector_evidence", *proof.read_metrics}}
+    result = {phase: set(proof.metrics(phase)) for phase in ("write", "readback")}
+    if proof.collector != "native_layers":
+        result["write"].update(("connector_evidence", "new_fake_objects"))
+        result["readback"].add("connector_evidence")
+    return result
 
 
 def configure_mooncake(case, session, env):

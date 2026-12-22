@@ -78,21 +78,26 @@ start_engine() {
   printf "%s\n" "$engine" > "$pidfile"
   python3 "$repo/tasks/daily/engine_health.py" "$session/$1.log" "$engine" "$port" "$ready_seconds"
 }
+step=${DAILY_ACTION_ID:-$1}
 case "$1" in
-  start) prepare; start_engine write-engine ;;
+  start) prepare; start_engine "${DAILY_ENGINE_LOG:-write-engine}" ;;
+  stop) stop_engine ;;
+  request)
+    mkdir -p "$session/$step"
+    RUN_OUTPUT="$session/$step" "${probe[@]}" ;;
   write)
     unset UCM_WRITE_RUN_ID UCM_WRITE_ARTIFACTS
-    mkdir -p "$session/write"
+    mkdir -p "$session/$step"
     if [[ ${UCM_TEST_INJECT_WRITE_FAILURE:-0} == 1 ]]; then
-      printf '%s\n' '{"checked":1,"passed":0,"failed":1,"checks":{"injected_write_failure":false}}' > "$session/write/test-report.json"
+      printf '%s\n' '{"checked":1,"passed":0,"failed":1,"checks":{"injected_write_failure":false}}' > "$session/$step/test-report.json"
       echo "Injected write failure" >&2
       exit 1
     fi
-    UCM_MANAGED_COLD_START=1 RUN_OUTPUT="$session/write" "${probe[@]}" ;;
-  restart) stop_engine; prepare; start_engine readback-engine ;;
+    UCM_MANAGED_COLD_START=1 RUN_OUTPUT="$session/$step" "${probe[@]}" ;;
+  restart) stop_engine; prepare; start_engine "${DAILY_ENGINE_LOG:-readback-engine}" ;;
   readback)
-    mkdir -p "$session/readback"
-    UCM_WRITE_RUN_ID="$RUN_ID" UCM_WRITE_ARTIFACTS="$session/write" \
-      UCM_ASU_ERROR_COUNTERS=event-only RUN_OUTPUT="$session/readback" "${probe[@]}" ;;
+    mkdir -p "$session/$step"
+    UCM_WRITE_RUN_ID="$RUN_ID" UCM_WRITE_ARTIFACTS="$session/${DAILY_WRITE_STEP:-write}" \
+      UCM_ASU_ERROR_COUNTERS=event-only RUN_OUTPUT="$session/$step" "${probe[@]}" ;;
   *) exit 64 ;;
 esac

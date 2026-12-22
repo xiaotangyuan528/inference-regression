@@ -1,0 +1,5 @@
+# 每次重启后回读同一批对象。第二次回读使用独立引擎日志和报告。
+steps: [start, write, restart, readback, restart, readback]
+required:
+  write: [answer_correct, no_cache_errors]
+  readback: [answer_correct, no_cache_errors, written_objects_read]

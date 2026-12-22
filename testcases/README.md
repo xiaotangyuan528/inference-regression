@@ -1,6 +1,6 @@
 # 每日核心看护用例
 
-每天跑哪些用例，看 [kvclient/suite.yaml](kvclient/suite.yaml) 的 `enabled_cases`。当前只启用 TC-02。目录下其他用例保留供单独验证。首批五组都要求走 KV Client 和 FAKE 存储后端。
+未指定站点指派时，每天按 [kvclient/suite.yaml](kvclient/suite.yaml) 的 `enabled_cases` 运行。仓库默认只启用 TC-02。目录下其他用例保留供单独验证。首批五组都要求走 KV Client 和 FAKE 存储后端。
 
 | 编号 | 推理引擎 | Connector | 模型 | 缓存方式 | 运行与验证 |
 |---|---|---|---|---|---|
@@ -23,11 +23,20 @@
 
 首次部署可在 `nightly.json` 中把 `test_root` 指向单独维护的完整 `testcases` 目录副本。已有站点也可在服务空闲时复制整个目录后配置绝对路径，再用 `daily.py plan` 核对。该目录可以包含可执行断言，须由可信维护者控制写权限。使用外部目录后，升级时自行核对副本与仓库的变更。
 
-试跑通过一组，在该目录的 `kvclient/suite.yaml` 中给 `enabled_cases` 追加一行。用 `python3 daily.py plan` 核对次序，下一轮正常运行即可生效。保留仓库的干净工作区，避免影响安装包升级。用例需要新的模型、引擎或 Master 时，先补齐站点资源。RC 放行清单独立维护。
+试跑通过一组，沿用套件清单的机器在该目录的 `kvclient/suite.yaml` 中给 `enabled_cases` 追加一行。使用站点指派时只改目标行的 `cases`。用 `python3 daily.py plan` 核对次序，下一轮正常运行即可生效。保留仓库的干净工作区，避免影响安装包升级。用例需要新的模型、引擎或 Master 时，先补齐站点资源。RC 放行清单独立维护。
 
 ## 按环境指定用例资源
 
-在 `case.yaml` 中声明 `resource_profiles: {a2: profile.minimax-w8a8-tp8.yaml}`。`profile.` 开头的文件从环境层加载，可复用 [A2 调优配置](../environments/profiles/a2/profile.minimax-w8a8-tp8.yaml)。兼容同目录内的旧版专用配置。vLLM 使用 `gpu_memory_utilization`，SGLang 使用 `mem_fraction_static`。站点显式覆盖的比例优先。用例只能提高空闲显存下限，设备编号和独占策略由站点控制。`launch_env` 仅允许[配置白名单](../tasks/daily/npu_policy.py)中的昇腾初始化、通信和内存分配参数。首次启动与重启必须使用相同预算。
+[引擎与环境绑定](../environments/bindings.yaml) 按引擎、模型、权重类型和并行度选择镜像别名与调优配置。[A2 环境](../environments/a2.yaml) 和 [A5 环境](../environments/a5.yaml) 各自选择参数，同规格用例自动复用。原有的 `image` 与 `resource_profiles` 写法保留兼容。vLLM 使用 `gpu_memory_utilization`，SGLang 使用 `mem_fraction_static`。站点显式覆盖的比例优先。用例只能提高空闲显存下限，设备编号和独占策略由站点控制。`launch_env` 仅允许[配置白名单](../tasks/daily/npu_policy.py)中的昇腾初始化、通信和内存分配参数。首次启动与重启必须使用相同预算。
+
+## 一份清单指派到不同站点
+
+站点 JSON 可写 `{"version":2,"environment":"a2","assignments_file":"examples/assignments.yaml"}`。文件路径相对仓库的 `config/`，也可填写本机受信文件的绝对路径。示例见 [指派表](../config/examples/assignments.yaml)。也可在站点配置中内嵌 `assignments`。每个站点只执行匹配本机的一行，镜像 ID、权重挂载、可用设备和凭据单独设置。
+
+- 同型号有多台机器时，在每行和站点配置中都写唯一的 `station` 名。环境也必须匹配。没有匹配、重复指派、策略与显式 `mode` 冲突都会停止。
+- 只有一台机器时可直接在站点指定 `enabled_cases` 和 `mode`。不要同时配置指派表。两者都未指定用例时才使用套件清单。
+- 首次部署可用 `install.py --case TC-02` 为单镜像站点固定单组，或用 `--site` 指定多组。共享同一 Wheel 的多组可固定同一候选版本。临时 `daily.py run --case` 只改本轮选择，不改每日指派。
+- 查看预览中的 `assignment`、`scheduledCases` 与 `enabledCases` 核对策略、每日和本次数量。每批的 `instances` 记录用例、策略、运行环境、设备、显存下限与计划摘要。
 
 ## 先看计划，再跑服务
 
@@ -37,7 +46,7 @@
 python3 scripts/daily/nightly.py --plan
 ```
 
-该命令只解析配置，列出用例执行顺序、制品来源、步骤、验收项及摘要。不会联网、占卡、启动容器或发消息。`errors` 中列出发现的错误，包括未启用草稿的问题。`missingReleaseCases` 标明未纳入本批的发布必选组。
+该命令只解析配置，列出用例执行顺序、制品来源、步骤、验收项及摘要。不会联网、占卡、启动容器或发消息。`errors` 列出启用项的错误，`inactiveErrors` 单列未启用草稿的问题。`missingReleaseCases` 标明未纳入本批的发布必选组。
 
 已部署的 Linux 主机可以用站点配置查看实际计划，按[部署说明](../docs/nightly.md)预检后再手工触发同一个正式服务。
 
@@ -87,7 +96,7 @@ runtime:
   ready_seconds: 2400
 minimum_deltas:
   readback:
-    ucm:ucm_hit_tokens_total: 128
+    external_hit: 128
 verifier: verify.py
 ```
 
@@ -102,6 +111,15 @@ print(json.dumps(data["write"]["request"] == data["readback"]["request"]))
 ```
 
 只使用已评审的仓库脚本。加载器禁止在 YAML 中指定任意命令。校验进程清空继承环境并使用独立临时目录，仍需信任用例代码。
+
+## 重复步骤和多题用例
+
+新组可在 `case.yaml` 选择 `scenario: cache_two_restarts` 和 `dataset: workshop_bank`，分别复用[两次重启场景](common/scenarios/cache_two_restarts.yaml)和[两题示例](common/datasets/workshop_bank.json)。示例没有加入日常清单。
+
+- 用有序列表组合动作。框架为第二次调用生成 `restart_2`、`readback_2` 等独立 ID。一个场景最多 13 个动作，含可选的末尾 `verify`。加上下载、安装和结束决策后不超过现有 DSH 的 16 次决策上限。
+- 服务启动后可用 `request` 独立检查回答。缓存场景仍须写入，每次重启后须完成回读。完成一次回读可再写入新前缀，也可 `stop` 后重新 `start`。每次回读只认最近一次成功写入的请求与 FAKE 对象。新引擎有独立日志。
+- 旧单题文件继续有效。多题文件用 `questions` 数组保存 1 到 32 题，每题带唯一的 `id`。默认 `normalized` 先规范化再匹配，`exact` 只去掉首尾空白，`integer` 要求整个答案为整数。按参考答案判分，每一题的回答和所需缓存断言都通过才算该步骤通过。
+- 分题材料在 `output/<步骤>/questions/<题号>/`。最终校验程序按步骤 ID 读取材料，第二次回读使用 `data["readback_2"]`。宿主机复核每题原始回答、请求与对象来源，缺少独立证据时不予放行。
 
 ## 结果去哪里看
 

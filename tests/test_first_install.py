@@ -189,6 +189,18 @@ class FirstInstall(unittest.TestCase):
                 bootstrap.main(args)
             prepare.assert_called_once()
 
+    def test_channel_parameter_is_bound_to_installer_and_not_a_credential(self):
+        self.network.side_effect = self.serve
+        args = ["--notify", "failure", "--notify-channel", "outbox", "--mode", "script"]
+        with patch.object(bootstrap, "check_host"), patch.object(bootstrap, "prepare", return_value=0) as prepare:
+            self.assertEqual(bootstrap.main(args), 0)
+            self.assertEqual(prepare.call_args.kwargs["UCM_INSTALL_NOTIFY_CHANNEL"], "outbox")
+            with self.assertRaisesRegex(ValueError, "notify-channel"):
+                bootstrap.main(["--notify-channel", "../../other"])
+            with self.assertRaisesRegex(ValueError, "UCM_NOTIFY_CHANNEL"):
+                bootstrap.main(args + ["--check"])
+            prepare.assert_called_once()
+
     def test_notification_option_is_only_for_new_site(self):
         self.network.side_effect = self.serve
         with patch.object(bootstrap, "check_host"), patch.object(bootstrap, "prepare", return_value=0) as prepare:
@@ -247,12 +259,13 @@ class FirstInstall(unittest.TestCase):
             self.assertEqual(len(args), 2)
             self.assertEqual(env["UCM_AUTO_BUILD"], "0")
             self.assertEqual(env["UCM_RC_PUBLISH"], "0")
-            self.assertFalse(set(env) & {"UCM_DSH_API_KEY", "UCM_XIAOLUBAN_TOKEN", "GITHUB_TOKEN", "BASH_ENV"})
+            self.assertFalse(set(env) & {"UCM_DSH_API_KEY", "UCM_XIAOLUBAN_TOKEN", "UCM_FUTURE_TOKEN", "GITHUB_TOKEN", "BASH_ENV"})
             return subprocess.CompletedProcess(args, 2)
 
         with (patch.object(bootstrap, "check_host"), patch.object(subprocess, "run", side_effect=real_entry),
               patch.dict(os.environ, {"UCM_DSH_API_KEY": "dummy-private", "BASH_ENV": "dummy-private",
-                                      "UCM_XIAOLUBAN_TOKEN": "dummy-private", "GITHUB_TOKEN": "dummy-private"})):
+                                      "UCM_XIAOLUBAN_TOKEN": "dummy-private", "UCM_FUTURE_TOKEN": "dummy-private",
+                                      "GITHUB_TOKEN": "dummy-private"})):
             self.assertEqual(bootstrap.main([]), 2)
         self.assertNotIn("dummy-private", self.output.getvalue())
         self.assertNotIn("安装和预检通过", self.output.getvalue())

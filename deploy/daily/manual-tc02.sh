@@ -2,8 +2,13 @@
 # One read-only candidate trial. No credentials, site installation or systemd changes.
 set -euo pipefail
 umask 077
+# A one-shot trial gets only TC02_* settings and the caller's trusted CA.
+for setting in "${!UCM_@}"; do
+  if [[ $setting != UCM_CA_BUNDLE ]]; then unset "$setting"; fi
+done
+unset GITHUB_TOKEN GH_TOKEN GIT_SSL_NO_VERIFY HARNESS_ALLOW_INSECURE_TLS
 repo=https://github.com/xiaotangyuan528/inference-regression
-release_tag=tc02-a2-20261222.1
+release_tag=tc02-a2-20261222.2
 rev=
 archive_sha=
 trial_version=
@@ -24,12 +29,13 @@ if [[ -z $rev ]]; then
 fi
 target=${1:-a5}
 case "$target" in
-  a5) base=${2:-quay.io/ascend/vllm-ascend:v0.30.0-a5}; parent=${TC02_WORK:-/home}; root=/home/models ;;
-  a2) base=${2:-660ce23a8357}; parent=${TC02_WORK:-/data/zsx}; root=/data/models ;;
-  *) echo 'Usage: bash manual-tc02.sh a5|a2 [local-base-image]' >&2; exit 2 ;;
+  # Packaged environment defaults
+  *) echo '请选择部署包中已配置的环境，例如 bash manual-tc02.sh a5 [local-base-image]' >&2; exit 2 ;;
 esac
+base=${2:-$base}
+parent=${TC02_WORK:-$parent}
 test "$#" -le 2 && [[ $parent == /* && -d $parent && $base != -* ]] || exit 2
-export UCM_MODEL="${TC02_MODEL:-$root/MiniMax-M2.7-w8a8-QuaRot}"
+export UCM_MODEL="${TC02_MODEL:-$model}"
 test -s "$UCM_MODEL/config.json" || { echo "未找到 $UCM_MODEL/config.json，请用 TC02_MODEL 指定 W8A8 目录" >&2; exit 2; }
 for tool in docker git npu-smi curl python3 tar sha256sum; do command -v "$tool" >/dev/null || { echo "缺少 $tool"; exit 2; }; done
 docker image inspect "$base" --format '{{.Id}} {{.Os}}/{{.Architecture}}' ||
@@ -37,9 +43,7 @@ docker image inspect "$base" --format '{{.Id}} {{.Os}}/{{.Architecture}}' ||
 work=$(mktemp -d "$parent/tc02-$target.XXXXXXXX")
 echo "TC02_WORK=$work"
 echo "TC-02 | $target | script | TP8 | W8A8 | ${TC02_WHEEL_VERSION-$trial_version} | 不通知、不发布"
-unset UCM_DSH_API_KEY UCM_DSH_MODEL UCM_DSH_UPSTREAM UCM_XIAOLUBAN_TOKEN UCM_XIAOLUBAN_RECEIVER GITHUB_TOKEN GH_TOKEN GIT_SSL_NO_VERIFY HARNESS_ALLOW_INSECURE_TLS UCM_DAILY_IMAGE UCM_KEEP_DAYS UCM_DAILY_DRILL UCM_INSTALL_SITE UCM_INSTALL_PUBLIC_PINS UCM_INSTALL_IMPORT_PROXY UCM_DAILY_INSECURE_DOWNLOADS
-unset UCM_INSTALL_PIN_WHEEL UCM_SHARED_HBM_RESERVE_GIB UCM_DAILY_REPLAY_WHEEL UCM_CANDIDATE_MIRROR UCM_BUILD_TOKEN_FILE UCM_DAILY_WHEEL_MANIFEST_SHA256 UCM_DAILY_MOONCAKE_MANIFEST_SHA256 UCM_ARTIFACT_MIRROR UCM_DAILY_SOURCE_REF UCM_DAILY_WHEEL_BASE UCM_DAILY_FIXED_IMAGE
-export UCM_INSTALL_MODE=script UCM_INSTALL_ENVIRONMENT=$target ENGINE_IMAGE=$base
+export UCM_INSTALL_CASE=TC-02 UCM_INSTALL_MODE=script UCM_INSTALL_ENVIRONMENT=$target ENGINE_IMAGE=$base
 export UCM_INSTALL_WORK_ROOT=$work UCM_DOCKER_WORK_ROOT=$work UCM_DAILY_ARCHIVE="$work/reports/ucm-daily"
 export UCM_NOTIFY_WHEN=off UCM_RC_PUBLISH=0 UCM_AUTO_BUILD=0 GIT_TERMINAL_PROMPT=0 PYTHONDONTWRITEBYTECODE=1
 exec > >(tee -a "$work/launch.log") 2>&1
@@ -52,11 +56,11 @@ case "$shared" in
 esac
 fraction=${TC02_GPU_MEMORY_UTILIZATION:-}
 minimum=
-if [[ $target == a5 && $shared == 1 && -z $fraction ]]; then fraction=auto; fi
+if [[ -n $reserve && $shared == 1 && -z $fraction ]]; then fraction=auto; fi
 if [[ $fraction == auto ]]; then
-  [[ $shared == 1 && $target == a5 ]] || { echo '自动预算仅适用于 A5 共享试跑' >&2; exit 2; }
+  [[ $shared == 1 && -n $reserve ]] || { echo '自动预算仅适用于配置了预留量的共享试跑' >&2; exit 2; }
 elif [[ -n ${TC02_HBM_RESERVE_GIB:-} ]]; then
-  echo 'TC02_HBM_RESERVE_GIB 仅适用于 A5 共享自动预算，请勿与固定比例同时设置' >&2; exit 2
+  echo 'TC02_HBM_RESERVE_GIB 仅适用于配置了预留量的共享自动预算，请勿与固定比例同时设置' >&2; exit 2
 elif [[ -n $fraction ]]; then
   [[ $shared == 1 && $fraction =~ ^0[.][0-9]{1,6}$ && ! $fraction =~ ^0[.]0+$ ]] ||
     { echo 'TC02_GPU_MEMORY_UTILIZATION 仅允许在共享时设置，例如 0.50' >&2; exit 2; }
@@ -96,12 +100,11 @@ cp "$work/tc02-a2/pyyaml.zip" .daily-deps/
 export UCM_DAILY_TOOLS_DIR="$work/tc02-a2/tools"
 site="$work/nightly.json"
 if [[ $fraction == auto ]]; then
-  python3 scripts/daily/trial_budget.py "$work/hbm.json" "${TC02_HBM_RESERVE_GIB:-8}" > "$work/budget-inputs"
-  mapfile -t budget < "$work/budget-inputs"
-  [[ ${#budget[@]} == 2 ]] || exit 2
-  fraction=${budget[0]}
-  minimum=${budget[1]}
-  setup+=("$fraction" "$minimum")
+  python3 scripts/daily/tc02_site.py defaults "$site" > "$work/defaults"
+  mapfile -t defaults < "$work/defaults"
+  export UCM_SHARED_HBM_RESERVE_GIB="${TC02_HBM_RESERVE_GIB:-${defaults[2]}}"
+  [[ $UCM_SHARED_HBM_RESERVE_GIB =~ ^[1-9][0-9]{0,4}$ ]] || exit 2
+  fraction=
 elif [[ -n $fraction ]]; then
   echo "本轮每卡固定显存预算比例为 $fraction"
   setup+=("$fraction")

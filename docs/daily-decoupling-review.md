@@ -4,6 +4,22 @@
 
 [审查基线 443767d](https://github.com/xiaotangyuan528/inference-regression/tree/443767de865b8b7ff4105def4c66b05961edb68d) · [总体设计](daily-harness-design.md) · [TC-02 操作说明](tc02-download.md) · [实施清单](#9-问题清单与实施顺序)
 
+## 本轮五项复核
+
+2026-12-22 在 [4a01688](https://github.com/xiaotangyuan528/inference-regression/tree/4a0168886a1194a270bc6780b2cdc2cd95ff38e9) 上核对原问题，以下改动在 `codex/harness-composition` 离线验证后合入 `main`。下文其余章节保留上一轮评审记录。当前运行范围仍为 TC-02。
+
+| 复核方向 | 变更与判据 | 可重复执行的测试 |
+|---|---|---|
+| 1. 共享显存 | 每卡 131072 MiB、最少空闲 76658 MiB、预留 8192 MiB 时，85% 上限对应本轮有效比例 51.5625%。启动和验收同用 67584 MiB 预算，最低空闲要求 75776 MiB。缺少原始快照或改写参数必须被拦截，禁止共享批次放行 | [资源与验收](../tests/test_resource_plan.py) |
+| 2. 指派和部署 | 同时启用 TC-01、TC-02 时，单组手动入口仍可选 TC-02。六组环境与策略组合可离线预览。只改镜像别名不影响用例定义，更换真实镜像改变部署摘要 | [指派与预览](../tests/test_site_assignment.py)、[入口与资源](../tests/test_tc02_site.py) |
+| 3. 用例和验收 | 临时增加同规格 TC-06 只改测试目录。替换 UCM 计数器只动适配器，旧指标和零增量不能让用例通过 | [用例目录](../tests/test_case_suites.py)、[适配器替换](../tests/test_site_assignment.py) |
+| 4. 动作和数据 | 重启与回读可重复，按动作和题号保存请求、回答及缓存证据。收尾与复核按同一张任务图检查，缺样本、写入来源错误、伪造汇总均不通过 | [重复动作与题库](../tests/test_composed_actions.py)、[Script 与 DSH](../tests/dsh_loopback.py) |
+| 5. 交付与隔离 | 只有 TC-02 时允许缺少 Mooncake 清单，加入插件组才要求对应摘要。安装按渠道读取凭据，本地留档不算已送达。部署工具下载链接不一致时提示修正。部署工具更新不依赖 Fork 的出包配置，也不修改候选流水线 | [工具包](../tests/test_release_kit.py)、[通知](../tests/test_daily_notifications.py)、[下载入口隔离](../tests/test_deployment_links.py) |
+
+在 Linux 仓库根目录执行 `bash scripts/check-daily-offline.sh --dsh` 可运行脚本语法、部署入口、计划、Python、Node 和本地 DSH 回环检查。准备好 CPU 验证镜像后追加 `--docker`。实际硬件、定时来源、真实模型网关与通知收件沿用[正式验收说明](nightly.md)。
+
+**接入成本**　复用已有引擎、Connector、规格和动作时，新增 `testcases/kvclient/TC-xx/case.yaml` 和说明即可独立试跑。可选本地 `data.json`、新场景及 `verify.py`。是否每日启用由套件或站点指派决定。新硬件需安装对应镜像和权重。新引擎、首个新动作或全新证据来源仍需实现适配器。
+
 ## 1. 评审范围与结论
 
 **先把一次运行实际使用的配置确定下来，再拆分模型适配和批次执行。** 当前已经能通过测试目录复用同一场景、切换题库和追加断言。维护成本主要来自一项设置在多个地方被重新解释。例如，同一份权重由用例选型、站点定位、引擎生成命令、宿主机验收。四处必须使用同一份生效配置。
@@ -23,7 +39,7 @@
 
 ### 何时与真机结果对照
 
-独立分支可以先做离线验证。合入前需保留一轮 A2 上 [TC-02](../testcases/kvclient/TC-02/case.yaml) 的真实成功报告，作为重构前后的比较依据。当前只启用这一组。使用 `script` 编排、固定 Docker 镜像、8 张 910B3、MiniMax-M2.7 W8A8-QuaRot 和 vLLM-Ascend，通过 UCM 和 KV Client 向 FAKE 逐层写入，重启引擎后回读。
+原计划在合入前对照 A2 报告。本轮先合入已完成离线验证的框架，实机验收独立跟踪。先在 A5 用固定镜像、脚本编排和 rc13 复验 [TC-02](../testcases/kvclient/TC-02/case.yaml)，对照旧版的写入 4 项与回读 6 项检查。A2 仍需在 8 张 910B3 上使用 MiniMax-M2.7 W8A8-QuaRot 和 vLLM-Ascend，通过 UCM 和 KV Client 向 FAKE 逐层写入，重启引擎后回读。两台机器分别保留证据。
 
 **部署版本要单独记录。** [A2 部署包 20261221.2](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261221.2) 内的框架提交为 [b889395](https://github.com/xiaotangyuan528/inference-regression/commit/b88939560dd67ac82763171cf78d7171daf58d1a)。与本次审查基线相比，仅 `install.py` 和总体设计文档有差异。现场对照时填写实际部署提交，避免把仓库最新提交当作实跑版本。
 

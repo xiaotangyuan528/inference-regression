@@ -33,6 +33,7 @@ import download
 import delivery
 import promotion
 from criteria import required_checks
+import reference_data
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -346,8 +347,15 @@ class Nightly(unittest.TestCase):
         for task in ("write", "readback"):
             checks = dict.fromkeys(required_checks(name, task, case), True)
             (output / task).mkdir()
-            nightly.save(output / task / "test-report.json", dict(case_id=name, checks=checks,
-                         checked=len(checks), passed=len(checks), failed=0, skipped=0))
+            folder = output / task
+            nightly.save(folder / "test-report.json", dict(case_id=name, checks=checks, stepId=task,
+                         writeStep="write", checked=len(checks), passed=len(checks), failed=0, skipped=0))
+            prompt = case["prompt"]
+            nightly.save(folder / "request.json", reference_data.payload(case, prompt))
+            nightly.save(folder / "response-1.json", {"choices": [{"message": {
+                "content": prompt["accepted_answers"][0]}}]})
+            nightly.save(folder / "io.json", {"objects": ["cached.bin"]})
+            nightly.save(folder / "observations.json", {"checks": checks})
         model = dict(model_type=case["model_type"])
         shape = case.get("checkpoint", {})
         if "hidden_size" in shape:

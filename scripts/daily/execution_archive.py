@@ -11,7 +11,7 @@ def snapshot(report):
     if report.get("archiveVersion") == 2:
         fields += ("archiveVersion", "started", "environment", "caseDefinitionsSha256", "deploymentSha256", "releasePolicy",
                    "releasePolicySha256", "releasePolicyError", "configured", "artifacts", "exclusive", "downloadTlsVerified",
-                   "selection", "scheduledCases", "budget", "replayWheel", "trialGroup")
+                   "selection", "scheduledCases", "budget", "replayWheel", "trialGroup", "sharedHbm", "assignment", "instances")
     return {key: report[key] for key in fields if key in report}
 
 
@@ -27,9 +27,17 @@ def verify(folder, report):
             if plans.digest(report["releasePolicy"]) != report["releasePolicySha256"]:
                 return "incomplete"
         raw = path.read_bytes()
-        if (hashlib.sha256(raw).hexdigest() == report["executionSha256"]
-                and json.loads(raw) == snapshot(report)):
-            return "verified"
+        if hashlib.sha256(raw).hexdigest() == report["executionSha256"]:
+            saved = json.loads(raw)
+            current = snapshot(report)
+            if saved == current:
+                return "verified"
+            # Early v2 batches did not bind the dynamic observation to the execution.
+            # Keep them recognizable for inspection. Never replay an unsigned budget.
+            if "sharedHbm" in current and current.get("exclusive") is False:
+                del current["sharedHbm"]
+                if saved == current:
+                    return "legacy"
     except (KeyError, ValueError, TypeError, OSError):
         pass
     return "incomplete"

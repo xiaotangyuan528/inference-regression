@@ -1,0 +1,12 @@
+# Bind by runtime requirements, never by case ID.
+vllm_ascend:
+  image: vllm
+  variants:
+    - model: MiniMax-M2.7
+      variant: w8a8
+      tensor_parallel_size: 8
+      image: minimax
+      expert_parallel: true
+      profile: minimax-w8a8-tp8
+sglang:
+  image: sglang

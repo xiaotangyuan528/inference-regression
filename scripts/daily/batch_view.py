@@ -135,7 +135,8 @@ def review(folder, report):
             identifier = verify_case(folder, name, row, candidate, kind=kind, mode=report["mode"])
             executions[name] = dict(runId=identifier, version=candidate["version"], source=candidate["source_sha"])
             proof.append(name)
-            if not verified_session_resources(row, plan, report["exclusive"]):
+            budget = report.get("sharedHbm", {}).get(name)
+            if not verified_session_resources(row, plan, report["exclusive"], budget):
                 raise ValueError("Incomplete resource evidence")
             released.append(name)
         except (OSError, ValueError, TypeError, RuntimeError, KeyError, IndexError, AttributeError):
