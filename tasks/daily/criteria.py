@@ -2,7 +2,7 @@
 import re
 
 from connector_adapters import EXTERNAL, PREFETCH, contract, evidence_floor, native_layerwise
-from scenarios import report_phases
+from scenarios import invocation, report_phases, verb
 
 COMMON = {"write": {"answer_correct", "no_cache_errors"},
           "readback": {"answer_correct", "no_cache_errors", "written_objects_read"}}
@@ -19,6 +19,9 @@ def required_checks(case_id, phase, profile=None):
         profile = definition(case_id)
     if profile["id"] != case_id:
         raise ValueError("Case does not match the report contract")
+    phase = verb(phase)
+    if phase == "request":
+        return {"answer_correct"}
     if phase == "verify" and profile.get("verifier_sha256"):
         return {"custom_assertion"}
     required = adapter_checks(profile)[phase]
@@ -37,6 +40,18 @@ def phases(profile):
 
 
 def valid_report(data, case_id, phase, profile=None):
+    if profile and phase != "verify":
+        prompt = profile.get("prompt", {})
+        if "questions" in prompt and data.get("sampleIds") != [q["id"] for q in prompt["questions"]]:
+            return False
+        if "id" in prompt and data.get("sampleId") != prompt["id"]:
+            return False
+        if ("stepId" in data or verb(phase) != phase or phase == "request"
+                or {"id", "questions", "rule"} & prompt.keys()):
+            if data.get("stepId") != phase:
+                return False
+            if verb(phase) == "readback" and data.get("writeStep") != invocation(profile, phase).writer:
+                return False
     checks = data["checks"]
     if (data["case_id"] != case_id or not isinstance(checks, dict)
             or not required_checks(case_id, phase, profile) <= checks.keys()

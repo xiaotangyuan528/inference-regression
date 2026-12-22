@@ -304,6 +304,22 @@ class CaseSuites(unittest.TestCase):
         self.assertEqual(profile["workflow"][-1]["reports"], ["write/test-report.json"])
         self.assertEqual(profile["npu_policy"]["gpu_memory_utilization"], 0.85)
 
+    def test_new_case_reuses_library_from_test_directory_only(self):
+        self.add()
+        path = self.extra / "case.yaml"
+        case = plans.read(path)
+        case.update(scenario="cache_two_restarts", dataset="workshop_bank")
+        path.write_text(json.dumps(case))
+        self.enable("TC-02", "TC-06")
+        cfg = self.load()
+        old = cfg["cases"]["TC-02"]["profile"]
+        new = cfg["cases"]["TC-06"]["profile"]
+        self.assertEqual(cfg["cases"]["TC-02"]["image"], cfg["cases"]["TC-06"]["image"])
+        self.assertEqual(criteria.phases(new), ("write", "readback", "readback_2"))
+        self.assertEqual([q["id"] for q in new["prompt"]["questions"]], ["city", "seats"])
+        self.assertNotIn("questions", old["prompt"])
+        self.assertNotIn("TC-06", plans.read(plans.POLICY)["wheel_required"])
+
     def test_short_scenario_does_not_weaken_release_evidence(self):
         import promotion
         import case_evidence

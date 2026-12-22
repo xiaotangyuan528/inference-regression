@@ -9,6 +9,7 @@ from criteria import adapter_checks, COMMON
 from connector_adapters import ARTIFACTS as ARTIFACT, validate as validate_connector
 from engine_adapters import ENGINES, validate_launch
 import assignment
+import reference_data
 from assignment import CASE_ID, NAME
 import checkpoints
 import connector_adapters
@@ -119,15 +120,7 @@ def checks(data, label, phases):
 
 
 def dataset(path):
-    prompt = read(path)
-    keys(prompt, {"context_lines", "context_line", "fact", "question", "accepted_answers"}, "dataset")
-    if (type(prompt["context_lines"]) is not int or not 0 <= prompt["context_lines"] <= 4096
-            or not isinstance(prompt["accepted_answers"], list) or not prompt["accepted_answers"]
-            or not all(isinstance(x, str) and x.strip() for x in
-                       [prompt["context_line"], prompt["fact"], prompt["question"], *prompt["accepted_answers"]])
-            or re.search(r"[{}]", prompt["context_line"].replace("{number}", ""))):
-        raise ValueError("Invalid reference dataset")
-    return prompt
+    return reference_data.validate(read(path))
 
 
 def launch_binding(case, bindings, env):
@@ -224,7 +217,7 @@ def compile_case(root, suite, name, defaults=None, *, environment=None, bindings
     scenario = read(beneath(root, "common", "scenarios", case["scenario"] + ".yaml"))
     keys(scenario, {"steps", "required"}, "scenario")
     steps = ordered(scenario["steps"])
-    phases = [step for step in steps if step in COMMON]
+    phases = list(dict.fromkeys(step for step in steps if step in COMMON))
     keys(minima, set(phases), "minimum_deltas")
     for phase, metrics in minima.items():
         if (not isinstance(metrics, dict) or not metrics

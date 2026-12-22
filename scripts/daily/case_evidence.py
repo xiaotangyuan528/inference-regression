@@ -7,18 +7,69 @@ from matrix import plans
 import npu_policy
 import checkpoints
 from engine_adapters import required_flags
-from scenarios import engine_logs
+from scenarios import engine_logs, invocations, REPORTS
+import reference_data
 import releases
-from criteria import phases, valid_report
+from criteria import valid_report
 from evidence import document, valid_session_name, workflow_evidence
 
 
 def verify_run(run, name, profile, mode):
     history = workflow_evidence(run, profile["workflow"], mode)
-    for phase in phases(profile):
-        if not valid_report(document(run / "output" / phase / "test-report.json"), name, phase, profile):
-            raise ValueError(f"Invalid {phase} assertions")
+    verify_assertions(run / "output", name, profile)
     return history
+
+
+def verify_sample(output, profile, node, question, directory, report):
+    """Re-score each response and bind its IO to the exact producing request."""
+    writer = output / node.writer
+    if "id" in question:
+        writer = writer / "questions" / question["id"]
+    scope = node.step if node.action == "request" else node.writer
+    actual = {k: document(directory / (k + ".json")) for k in ("request", "response-1", "io", "observations")}
+    if (actual["request"] != reference_data.payload(profile, question, scope)
+            or not reference_data.score(actual["response-1"], question)
+            or actual["observations"].get("missing_evidence")
+            or actual["observations"].get("checks") != report["checks"]):
+        raise ValueError("Invalid question, answer or cache observations")
+    if node.action == "readback":
+        objects = set(actual["io"]["objects"])
+        if (not objects or not objects <= set(document(writer / "io.json")["objects"])
+                or actual["request"] != document(writer / "request.json")):
+            raise ValueError("Readback does not match the recorded write")
+    return actual
+
+
+def verify_assertions(output, name, profile):
+    prompt = profile.get("prompt", {})
+    for node in invocations(profile):
+        if node.action not in REPORTS:
+            continue
+        root = output / node.step
+        report = document(root / "test-report.json")
+        if not valid_report(report, name, node.step, profile):
+            raise ValueError(f"Invalid {node.step} assertions")
+        if node.action == "verify":
+            continue
+        if "questions" not in prompt:
+            # Historic single-question reports only retained the check totals.
+            if "stepId" in report:
+                verify_sample(output, profile, node, prompt, root, report)
+            continue
+        collected = {k: {} for k in ("request", "response-1", "io", "observations")}
+        for question in reference_data.questions(prompt):
+            key = question["id"]
+            folder = root / "questions" / key
+            sample = document(folder / "test-report.json")
+            if (not valid_report(sample, name, node.step, dict(profile, prompt=question))
+                    or sample["checks"] != report["checks"]):
+                raise ValueError(f"Invalid {node.step} sample {key}")
+            actual = verify_sample(output, profile, node, question, folder, sample)
+            for item in collected:
+                collected[item][key] = actual[item]
+        for item, values in collected.items():
+            if document(root / (item + ".json")) != {"questions": values}:
+                raise ValueError("Changed multi-question evidence")
 
 
 def verify_engine_args(run, profile):
@@ -71,7 +122,9 @@ def verify_case(folder, name, row, candidate, *, kind, mode):
             or profile["id"] != name or profile["connector"] != expected["connector"]
             or any(profile.get(key) != expected.get(key)
                    for key in ("engine", "model", "layerwise", "transfer_mode", "workflow", "acceptance",
-                               "prompt", "verifier_sha256", "suite", "npu_policy", "checkpoint", "image_recipe"))
+                               "prompt", "verifier_sha256", "suite", "npu_policy", "checkpoint", "image_recipe",
+                               "minimum_deltas", "max_model_len", "max_answer_tokens", "reasoning_parser",
+                               "engine_options", "backend"))
             or not re.fullmatch("sha256:[0-9a-f]{64}", image)
             or (session / "image-id.txt").read_text().strip() != image):
         raise ValueError("Case or pinned image mismatch")

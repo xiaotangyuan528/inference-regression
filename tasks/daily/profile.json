@@ -8,10 +8,11 @@
     "installation": "runtime/install-check.log",
     "engine": "engine.pid",
     "write": "write/test-report.json",
-    "request": "write/request.json",
+    "request": "request/test-report.json",
     "answer": "write/response-1.json",
     "readback": "readback/test-report.json",
-    "verify": "verify/test-report.json"
+    "verify": "verify/test-report.json",
+    "write_payload": "write/request.json"
   },
   "tasks": {
     "source": {
@@ -66,7 +67,7 @@
       ],
       "outputs": [
         "write",
-        "request",
+        "write_payload",
         "answer"
       ]
     },
@@ -89,7 +90,7 @@
         "checksum",
         "engine",
         "write",
-        "request",
+        "write_payload",
         "answer",
         "commit"
       ],
@@ -134,6 +135,28 @@
       "outputs": [
         "verify"
       ]
+    },
+    "request": {
+      "handler": "engine.sh",
+      "inputs": [
+        "runtime",
+        "checksum",
+        "engine",
+        "commit"
+      ],
+      "outputs": [
+        "request"
+      ]
+    },
+    "stop": {
+      "handler": "engine.sh",
+      "inputs": [
+        "runtime",
+        "checksum",
+        "engine",
+        "commit"
+      ],
+      "outputs": []
     }
   }
 }

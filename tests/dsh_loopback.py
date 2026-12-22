@@ -73,13 +73,13 @@ def extension(root):
     shutil.copy(cases / "common/datasets/workshop.json", other / "data.json")
     (other / "verify.py").write_text(
         "import json,sys\np=json.load(sys.stdin)\n"
-        "print(json.dumps(p['write']['request'] == p['readback']['request']))\n")
+        "print(json.dumps(p['write']['request'] == p['readback']['request'] == p['readback_2']['request']))\n")
     selection = plans.read(suite / "suite.yaml")
     selection["enabled_cases"] = ["TC-06"]
     (suite / "suite.yaml").write_text(json.dumps(selection))
     scenarios = cases / "common/scenarios"
     flow = plans.read(scenarios / "cache_restart_readback.yaml")
-    flow["steps"] = ["start", "health", "write", "restart", "health_after_restart", "readback"]
+    flow["steps"] = ["start", "health", "write", "restart", "health_after_restart", "readback", "restart", "readback"]
     (scenarios / "two_health_checks.yaml").write_text(json.dumps(flow))
     cfg = plans.site_config({"version": 2, "test_root": str(cases)})
     profile = cfg["cases"]["TC-06"]["profile"]
@@ -100,7 +100,7 @@ from pathlib import Path
 assert "UCM_DSH_API_KEY" not in os.environ
 if sys.argv[1] in ("health", "health_after_restart", "verify"):
     os.execv(sys.executable, [sys.executable, os.environ["CHECK_SCRIPT"], sys.argv[1]])
-if sys.argv[1] in ("write", "readback"):
+if sys.argv[1] in ("write", "readback", "readback_2"):
     p = Path(os.environ["RUN_OUTPUT"]) / sys.argv[1]
     p.mkdir()
     for key in ("request", "response-1", "observations", "io"):
@@ -117,6 +117,15 @@ if sys.argv[1] in ("write", "readback"):
     if extended:
         env.update(UCM_CASE_PLAN=str(root / "frozen/case.json"), UCM_TEST_PORT=str(port),
                    CHECK_SCRIPT=str(ROOT / "tasks/daily/inspect_case.py"))
+    if extended:
+        script_id = str(uuid.uuid4())
+        script = root / "script.json"
+        script.write_text(json.dumps(dict(plans.read(config), runId=script_id)))
+        script_env = {k: v for k, v in env.items() if not k.startswith(("UCM_DSH_", "DSH_"))}
+        subprocess.run(["node", "cli.mjs", "run", "script", "success", "--config", str(script)],
+                       cwd=ROOT, env=script_env, check=True, timeout=30)
+        verify_decisions(root / script_id, profile["workflow"], mode="script")
+        print("SCRIPT_LOOPBACK_OK", len(profile["workflow"]), "steps", profile["id"], flush=True)
     result = subprocess.run(["node", "scripts/daily/run-dsh.mjs"], cwd=ROOT, env=env, timeout=150)
     run = root / run_id
     if result.returncode:

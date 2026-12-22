@@ -34,7 +34,8 @@ class Health(unittest.TestCase):
         text = ("secret-token\nLoading safetensors checkpoint shards:  0% Completed | 0/125 [0s]\r"
                 "Loading safetensors checkpoint shards: 12% Completed | 15/125 [03:30<26:30, 14.46s/it]")
         self.log.write_text(text)
-        for phase, log in progress.ENGINES.items():
+        for phase, log in (("start", "write-engine"), ("restart", "readback-engine"),
+                           ("restart_2", "readback-engine_2"), ("start_2", "write-engine_2")):
             (self.run / "state.json").write_text(json.dumps(dict(steps={
                 phase: dict(state="running", startedAt="2026-01-01T00:00:00.000Z")})))
             now = 1767225600 + 1546

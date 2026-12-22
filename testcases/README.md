@@ -96,7 +96,7 @@ runtime:
   ready_seconds: 2400
 minimum_deltas:
   readback:
-    ucm:ucm_hit_tokens_total: 128
+    external_hit: 128
 verifier: verify.py
 ```
 
@@ -111,6 +111,15 @@ print(json.dumps(data["write"]["request"] == data["readback"]["request"]))
 ```
 
 只使用已评审的仓库脚本。加载器禁止在 YAML 中指定任意命令。校验进程清空继承环境并使用独立临时目录，仍需信任用例代码。
+
+## 重复步骤和多题用例
+
+新组可在 `case.yaml` 选择 `scenario: cache_two_restarts` 和 `dataset: workshop_bank`，分别复用[两次重启场景](common/scenarios/cache_two_restarts.yaml)和[两题示例](common/datasets/workshop_bank.json)。示例没有加入日常清单。
+
+- 用有序列表组合动作。框架为第二次调用生成 `restart_2`、`readback_2` 等独立 ID。一个场景最多 13 个动作，含可选的末尾 `verify`。加上下载、安装和结束决策后不超过现有 DSH 的 16 次决策上限。
+- 服务启动后可用 `request` 独立检查回答。缓存场景仍须写入，每次重启后须完成回读。完成一次回读可再写入新前缀，也可 `stop` 后重新 `start`。每次回读只认最近一次成功写入的请求与 FAKE 对象。新引擎有独立日志。
+- 旧单题文件继续有效。多题文件用 `questions` 数组保存 1 到 32 题，每题带唯一的 `id`。默认 `normalized` 先规范化再匹配，`exact` 只去掉首尾空白，`integer` 要求整个答案为整数。按参考答案判分，每一题的回答和所需缓存断言都通过才算该步骤通过。
+- 分题材料在 `output/<步骤>/questions/<题号>/`。最终校验程序按步骤 ID 读取材料，第二次回读使用 `data["readback_2"]`。宿主机复核每题原始回答、请求与对象来源，缺少独立证据时不予放行。
 
 ## 结果去哪里看
 

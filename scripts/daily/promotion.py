@@ -11,6 +11,7 @@ from matrix import plans
 import releases
 import execution_archive
 from case_evidence import verify_case
+from scenarios import invocations
 from ascend_devices import verified_session_resources
 
 def api_url():
@@ -23,7 +24,8 @@ FAILURES = (HTTPException, OSError, KeyError, IndexError, TypeError, ValueError,
 
 def verify_wheel_case(folder, name, row, wheel, *, mode="dsh"):
     profile = plans.read(folder / "plans" / name / "case.json")
-    if not {"write", "restart", "readback"} <= {step["id"] for step in profile["workflow"]}:
+    if not any(node.action == "readback" and node.engine_log.startswith("readback-engine")
+               for node in invocations(profile)):
         raise ValueError("Wheel release requires cache write, restart and external readback")
     return verify_case(folder, name, row, wheel, kind="wheel", mode=mode)
 

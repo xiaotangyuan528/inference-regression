@@ -13,10 +13,10 @@ from evidence import valid_session_name
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tasks/daily"))
 from engine_health import MESSAGES, bounded_text, diagnose, failure_code, log_stats
 
-ENGINES = {"start": "write-engine", "restart": "readback-engine"}
+from scenarios import engine_log, verb
 LABELS = {"download": "校验候选包", "source": "拉取源码", "build": "构建", "install": "安装",
           "start": "首次启动", "write": "缓存写入", "restart": "引擎重启", "readback": "缓存回读",
-          "health": "健康检查", "health_after_restart": "重启后健康检查", "verify": "结果校验"}
+          "request": "独立推理请求", "stop": "停止引擎", "health": "健康检查", "health_after_restart": "重启后健康检查", "verify": "结果校验"}
 
 
 def object_at(path):
@@ -56,14 +56,14 @@ def details(run, phase, steps):
     timings = {}
     if isinstance(steps, dict):
         for key, step in steps.items():
-            if key in LABELS and isinstance(step, dict) and step.get("state") != "skipped":
+            if verb(key) in LABELS and isinstance(step, dict) and step.get("state") != "skipped":
                 value = duration(step)
                 if value is not None:
                     timings[key] = value
     result = {"stepDurationsSeconds": timings}
-    if not isinstance(phase, str) or phase not in ENGINES or run.is_symlink() or (run / "output").is_symlink():
+    if not isinstance(phase, str) or not engine_log(phase) or run.is_symlink() or (run / "output").is_symlink():
         return result
-    log = run / "output" / (ENGINES[phase] + ".log")
+    log = run / "output" / (engine_log(phase) + ".log")
     text = bounded_text(log, tail=True)
     recorded = object_at(log.with_suffix(".failure.json"))
     code = recorded.get("code")
@@ -88,16 +88,16 @@ def snapshot(index, mode, elapsed):
     if not run:
         return "docker", f"准备 Docker，已用 {elapsed}s"
     steps = object_at(run / "state.json").get("steps")
-    current = next(((name, step) for name, step in steps.items() if name in LABELS
+    current = next(((name, step) for name, step in steps.items() if verb(name) in LABELS
                     and isinstance(step, dict) and step.get("state") == "running"), None
                    ) if isinstance(steps, dict) else None
     if not current:
         return "controller", f"等待编排或清理，用例已用 {elapsed}s"
     name, step = current
     seconds = duration(step, time.time())
-    detail = f"{name} {LABELS[name]}，" + (f"已用 {int(seconds)}s" if seconds is not None else f"用例已用 {elapsed}s")
-    if name in ENGINES and not (run / "output").is_symlink():
-        log = run / "output" / (ENGINES[name] + ".log")
+    detail = f"{name} {LABELS[verb(name)]}，" + (f"已用 {int(seconds)}s" if seconds is not None else f"用例已用 {elapsed}s")
+    if engine_log(name) and not (run / "output").is_symlink():
+        log = run / "output" / (engine_log(name) + ".log")
         stats = log_stats(bounded_text(log, tail=True))
         if "shardsTotal" in stats:
             detail += f"，已加载权重分片 {stats['shardsLoaded']}/{stats['shardsTotal']}"
