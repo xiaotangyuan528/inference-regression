@@ -11,6 +11,28 @@
 - [独立出包脚本](https://github.com/xiaotangyuan528/unified-cache-management/commit/ff5988e3926da9a19cf25f8ce3437bd8525e273e) 从 rc16 起不再外部指定 `ASCEND_SUPPORTS_REGISTER_PIN`，使用新的构建目录和 `kv_semantics` 的默认值。检查实际入包的共享库引用 `aclrtHostRegister`，不依赖 `aclrtHostRegisterV2`。保留符号和依赖检查，防止构建环境变化悄悄改变产物。此结论只适用于已核对的产物。
 - [rc16](https://github.com/xiaotangyuan528/unified-cache-management/releases/tag/kvclient-ascend-0.1.0rc16) 对应上游提交 `7c9da9bf6fa0b5ae01edb306c5cd82697a486ac2`。部署包记录清单摘要 `be30d098b762e0793ec3cfedc8dafb43bcb072a5b9e1814fd0d10bc0636f9a77`。Wheel SHA-256 为 `e4d34bc62858c6fb8fa424c97446b02ac97f2a6587de5d53ab2694111117738b`。单次复验使用 `python3 daily.py replay 0.1.0rc16 --case TC-02`，对照 rc13 写入 4 项、回读 6 项断言。
 
+### 已安装站点一次复验
+
+适用于已部署版本 20261221.3、保留本机模型、镜像、脚本模式和下载设置的 A5 站点。用 root 在服务空闲时执行。以下命令只更新框架和试跑一次，不改每日选包或启动定时器，复验不发送通知。
+
+```bash
+(
+  set -eu
+  cd "$(mktemp -d)"
+  base=https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261222.1
+  curl -q -fsSL --proto '=https' --proto-redir '=https' --retry 2 -o update-tc02.pyz "$base/update-tc02.pyz"
+  echo '665de09726fe783b18ba3a4a239655c37dbb172ca402a609e44c8f093550a154  update-tc02.pyz' | sha256sum -c -
+  /usr/bin/python3 update-tc02.pyz
+  cd /opt/inference-regression
+  /usr/bin/python3 daily.py replay 0.1.0rc16 --case TC-02
+  /usr/bin/python3 daily.py report --verify
+)
+```
+
+输出需包含本轮 `runs.TC-02.version=0.1.0rc16`、`caseStatus=passed`、`status=verified`，且功能证据、资源释放列表均包含 TC-02。保留本轮运行 ID 和 `BATCH_REPORT`，复查两份业务报告。执行期间可在另一终端用 `python3 /opt/inference-regression/daily.py logs --case TC-02 -f` 查看进度。单次复验使用临时服务，不用于判定每日服务是否由定时器触发。
+
+首次安装用 [install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261222.1/install.py)，SHA-256 为 `2c65543920331881f4a1902c76298123f57ecf7254fa114a2186d4bf7fcc3d82`。参见[首次安装及跟随最新候选的步骤](tc02-download.md)。
+
 ### 社区 PR 准备范围
 
 基于 [rc16 的官方源码](https://github.com/ModelEngine-Group/unified-cache-management/tree/7c9da9bf6fa0b5ae01edb306c5cd82697a486ac2)核对后，个人 Fork 的候选构建只需移植以下三个新增文件。已在临时索引执行 `git apply --cached --check --whitespace=error`。未向社区提交 PR。
@@ -31,7 +53,7 @@
 |---|---|---|
 | rc10 / rc11 | 沿用根构建的主机内存注册开关。两个包的传输库都引用 V2 接口 | rc10 在现场走到注册失败。rc11 检查了二进制，未把它计作一次相同的现场失败 |
 | [诊断版 0.0.0rc121](https://github.com/xiaotangyuan528/unified-cache-management/commit/c40cdcfcc528cf5b9d751676171c3e21102a5b9e) | 在诊断分支修改了 KV Client C++，将锁页缓冲区的 V2 参数改成只做映射 | `91dd0b38-260d-4bd6-8d8e-306770fae5b4` 通过。该修改未作为正式出包前提 |
-| [0.1.0rc13](https://github.com/xiaotangyuan528/unified-cache-management/releases/tag/kvclient-ascend-0.1.0rc13) | 保留 rc11 对应的 UCM 内容，从同一个上游提交单独编译 KV Client，使用普通主机注册接口 | 本页第八轮实机通过。安装器的 `--pin-tested-wheel` 与本版手动脚本固定到此版本 |
+| [0.1.0rc13](https://github.com/xiaotangyuan528/unified-cache-management/releases/tag/kvclient-ascend-0.1.0rc13) | 保留 rc11 对应的 UCM 内容，从同一个上游提交单独编译 KV Client，使用普通主机注册接口 | 本页第八轮实机通过。安装器的 `--pin-tested-wheel` 与本版手动脚本默认使用此版本 |
 | [0.1.0rc14](https://github.com/xiaotangyuan528/unified-cache-management/releases/tag/kvclient-ascend-0.1.0rc14) | 去掉对 rc11 基础包的依赖，从新的一份官方源码构建 UCM 基础 Wheel 和独立 KV Client 库，最后生成一个候选 Wheel | ARM64 构建、制品检查、下载和按提交选包通过。还没有 rc14 的 A5 业务报告 |
 
 ### 第八轮的原始证据索引

@@ -1,3 +1,4 @@
+from contextlib import redirect_stdout
 import hashlib
 import io
 import json
@@ -460,6 +461,49 @@ class Nightly(unittest.TestCase):
             self.assertEqual(inspect()["localRecovery"], "unconfirmed")
             review["functionalEvidence"] = []
             self.assertEqual(inspect()["result"], "unconfirmed")
+
+    def test_service_report_requires_matching_journal_batch_and_invocation(self):
+        """Exercise the report entry and the actual journal parser with two distinct units."""
+        self.script_mode()
+        self.enable(["TC-02"])
+        drill = self.root / "batch.local"
+        drill.mkdir()
+        env = dict(self.env, UCM_DAILY_DRILL="1", INVOCATION_ID="c"*32, UCM_NOTIFY_WHEN="off")
+        self.assertEqual(nightly.batch(self.path, drill, env), 2)
+        self.assertEqual(nightly.finish_delivery(drill, 2, env), 2)
+        failed = nightly.document(drill / "summary.json")
+        failed["host"].update(os="Linux", architecture="aarch64")
+        nightly.save(drill / "summary.json", failed)
+        report, _ = self.acceptance_fixture()
+        scheduler = service_review.scheduler
+        logs = {(scheduler.DRILL, "c"*32): drill, (scheduler.SERVICE, "a"*32): self.folder}
+
+        def journal(cmd, **kwargs):
+            self.assertEqual(cmd[0], "journalctl")
+            fields = dict(v.split("=", 1) for v in cmd if v.startswith("_SYSTEMD_"))
+            folder = logs[fields["_SYSTEMD_UNIT"], fields["_SYSTEMD_INVOCATION_ID"]]
+            return f"BATCH_REPORT={folder / 'summary.json'}\n"
+
+        def review(expected):
+            output = io.StringIO()
+            args = Mock(action="report", batch=self.folder.name, verify=True, service=True)
+            with patch.object(scheduler.subprocess, "check_output", side_effect=journal), redirect_stdout(output):
+                self.assertEqual(batch_view.show(args, self.root), expected)
+            result = json.loads(output.getvalue())
+            self.assertEqual(result["status"], "verified")
+            return result["service"]
+
+        service = review(0)
+        self.assertTrue(service["timerJournal"])
+        self.assertEqual(service["localRecovery"], "confirmed")
+        report["host"].pop("triggerUnit")
+        nightly.save(self.folder / "summary.json", report)
+        self.assertFalse(review(0)["timerJournal"])
+        logs[scheduler.DRILL, "c"*32] = self.folder
+        self.assertEqual(review(0)["localRecovery"], "unconfirmed")
+        logs[scheduler.SERVICE, "a"*32] = drill
+        self.assertEqual(review(2), dict(result="unconfirmed", serviceJournal=False, timerJournal=False,
+                                         localRecovery="unconfirmed"))
 
     def test_replay_drill_does_not_claim_formal_acceptance_or_select_a_new_revision(self):
         self.script_mode()

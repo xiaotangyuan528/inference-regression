@@ -16,7 +16,20 @@
 - **出包边界**。个人 Fork 的 [KV Client 构建入口](https://github.com/xiaotangyuan528/unified-cache-management/commit/ff5988e3926da9a19cf25f8ce3437bd8525e273e) 使用干净的 `kv_semantics` CMake 默认值。Fork 主任务返回 Actions 禁用时，由[补构建工作流](../.github/workflows/kvclient-wheel-recovery.yml)核对标签和源码提交后出包。[rc16 构建记录](https://github.com/xiaotangyuan528/inference-regression/actions/runs/50956003950)与[下载页](https://github.com/xiaotangyuan528/unified-cache-management/releases/tag/kvclient-ascend-0.1.0rc16)对应上游 `7c9da9bf`。上游再次合入后，日常任务要求匹配新提交的包，显式复验仍按指定版本执行。
 - **部署和验收**。新装、升级、单次运行共用[可信清单目录](../config/wheel-replays.json)与[已验证基线](../config/trial-candidates.json)。[操作说明](tc02-download.md#站点验收与恢复)给出单次复验、故障演练、服务日志与定时证据核对。共享卡、固定包和关闭证书检查的批次均不用于正式放行。
 - **扩展验证**。[临时分组](../testcases/kvclient/groups.yaml)与[每日清单](../testcases/kvclient/suite.yaml)分开。已核对 rc16 对应的 vLLM 整块回调、SGLang Direct Linker 批量写和逐层读接口。镜像、权重和回读证据仍需实机验收。
-- **离线验证**。Linux 上执行 `bash scripts/check-daily-offline.sh --dsh`，383 项 Python、17 项 Node 测试通过。DSH 本地回环按 TC-02 和扩展示例分别执行 7 次和 10 次决策。未访问现场模型网关。操作指南和服务验证区分脚本与 DSH 证据。
+- **离线验证**。Linux 上执行 `bash scripts/check-daily-offline.sh --dsh`，384 项 Python、17 项 Node 测试通过，含[服务日志与调用身份核对](../tests/test_nightly.py)。DSH 本地回环按 TC-02 和扩展示例分别执行 7 次和 10 次决策。未访问现场模型网关。操作指南和服务验证区分脚本与 DSH 证据。
+
+### 部署包交付与复验
+
+[部署包 20261222.1](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261222.1) 对应框架 [10c654b](https://github.com/xiaotangyuan528/inference-regression/commit/10c654ba010931f49367d4d2a3ed650e210425ce)。它与候选 Wheel 各自版本化。安装器、手动脚本和升级器引用同一份框架代码。已从发布页匿名下载，8 个文件的摘要均一致，独立安装器 `--download-only` 拉取的归档和更新包内 Git bundle 也已核对。
+
+| 核对项 | 结果和边界 |
+|---|---|
+| 首次安装与手动入口 | A2、A5 配置均能选择 rc16 的真实清单和 Wheel，运行到 Docker 调用。验证使用隔离 Linux 和模拟系统服务、机器、设备与容器边界 |
+| 旧版升级 | 从 20261221.3 先只更新框架，模型路径、镜像、站点配置、原服务单元均保留。单次选 rc16 不改站点的 rc13。显式固定 rc16 后版本和摘要一起更新 |
+| 失败恢复 | 在隔离环境中调用 `daily.py drill`，预期失败后同配置服务成功，报告给出 `localRecovery=confirmed`。用例结果和系统日志使用测试数据。手动来源时 `timerJournal=false`，仅匹配触发字段和同批日志时为真。换成别的批次日志，报告拒绝确认服务成功 |
+| 现场剩余验证 | A5 对 rc16 做功能复验。另记真实定时服务的批次号、来源、使用的候选和演练后恢复结果。核对是否收件前不要把关闭通知算作送达 |
+
+现场操作见 [A5 复验入口](tc02-a5-trial.md#已安装站点一次复验) 和 [站点验收与恢复](tc02-download.md#站点验收与恢复)。本阶段不自动开定时器、不通知、不发布正式版本。
 
 ### 2026-12-21 晚间　A5 使用 rc13 通过，日常出包切换到独立 KV Client 构建
 
