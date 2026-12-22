@@ -2,7 +2,7 @@
 
 **适用范围**　A2、Linux ARM64、CPython 3.12、UCM Connector、KV Client FAKE。每日套件当前只启用 TC-02。出包端产出 Wheel，看护端只读下载、验包并在固定的推理镜像内验证。两边使用独立的仓库、权限和运行编号。
 
-**当前状态**　出包代码位于个人 Fork 的隔离分支，Actions 按现有决定暂停。看护端已经做过接口和离线回归。尚缺真实 ARM64 出包、匿名下载以及 A2 运行的同一轮证据。历史 A5 的 rc13、rc16 的历史构建和本次离线样包分别记录，不能替代本轮证据。
+**当前状态**　出包代码位于个人 Fork 的隔离分支，GitHub 平台暂停该 Fork 的工作流运行。看护部署包已公开并从下载页回下载核对。业务 Wheel 尚缺真实 ARM64 出包、匿名下载以及 A2 运行的同一轮证据。历史 A5 的 rc13、rc16 的历史构建和本次离线样包分别记录。
 
 ## 最短操作路径
 
@@ -76,6 +76,40 @@ OnCalendar=*-*-* 03:00:00 Asia/Shanghai
 3. [容器下载任务](../tasks/daily/download.py)复查已锁定的暂存内容。[安装任务](../tasks/daily/install.sh)核对实际导入的 UCM、版本和原生库，在 `output/runtime/nightly-install.json` 留证。归档复验重新从 Wheel 提取预期摘要逐项核对。缺证据时不能通过。
 4. TC-02 写入检查包含回答正确、无相关错误、KV Client 写入、逐层写入。回读检查包含回答正确、无相关错误、外部命中、KV Client 加载、逐层等待完成、读到本轮写入对象。两轮检查和实际运行记录必须属于同一批次。单有 HTTP 200 或命中率不能证明通过。
 5. 用 `python3 /opt/inference-regression/daily.py report --verify` 复核归档。定时验收另查定时器、服务日志、资源释放、故障后恢复和通知回执。手动触发不证明定时执行。共享卡、关闭通知的功能回归与正式验收分开记录。Nightly 渠道没有 RC 写权限。
+
+## 离线复核与公开下载记录
+
+复核于北京时间 2026-12-23。出包依据为上表的 [`9b191bc5`](https://github.com/xiaotangyuan528/unified-cache-management/commit/9b191bc58ee82d46c4866fe854189abb37169551)，看护依据为 [`6502427a`](https://github.com/xiaotangyuan528/inference-regression/commit/6502427a5fb2c31dbc98de7a5e50b7a1ef9a61a1)。两者均在独立分支。本节将出包侧测试、独立复核和现场结果分开记录。
+
+| 检查对象 | 结果与边界 |
+|---|---|
+| 触发与授权 | 出包侧报告 170 项离线测试、48 种 PR 状态组合通过。独立复核了 Workflow 语法、草稿和文件过滤、指定 PR 的权限、分支试包、跳过的依赖、同日占号、重跑及发布失败恢复。GitHub API 返回值由测试提供，出包提交没有真实 Actions run。 |
+| 官方源码和工具链 | 从官方 `1e3097a` 取源码，按镜像摘要核对 GCC 11.5.0、CANN 和 CPython 3.12 头文件。CMake 使用 fmt 11.2.0、spdlog 1.15.3、zlib 1.3.1、pybind11 3.0.1 的构建规则交叉生成计划。系统库查找使用本地占位，编译检查使用镜像内真实头文件。 |
+| 编译次数 | 146 条编译指令全部生成汇编，覆盖 131 个不同的源文件。KV Client 侧 50 条、UCM 侧 58 条和第三方 38 条。KV Client 侧含 `kv_client` 11 条、`kv_transport` 20 条、缓冲区运行时 3 条、两类指标各 1 条、`kv-test` 14 条。项目源文件没有重复编译，zlib 的 15 个源文件分别用于静态和动态目标。五个交付库各有一次链接计划、一次安装计划。 |
+| 编译选项 | 在普通用户下用 AArch64 编译器逐项生成汇编。四个 Python 扩展使用镜像默认 Python 路径和 pybind11 生成的可见性参数。AICPU 文件进入源码列表，但其实现受条件编译保护。检查 20 条传输指令只定义 FAKE 提供方。此项不包含最终链接与动态加载。 |
+| Python 打包与安装 | Linux x86_64、Python 3.12、setuptools 75.8.2、wheel 0.45.1，执行官方 PEP 517 入口。以已核对的历史 rc10 原生文件模拟 CMake 安装输出，实际运行 Workflow 的重打包和清单校验代码。检查 414 条 RECORD、五库路径、17 个 ELF 字节不变、`auditwheel show`、离线 `pip --target`、主机暂存及安装证据复核。样包只用于接口测试，未上传或执行其中的 ARM64 库。 |
+| 看护框架 | Linux 执行 `bash scripts/check-daily-offline.sh --dsh`，441 项 Python 和 17 项 Node 测试通过。DSH CLI 对本地模拟网关完成 TC-02 的 7 次决策与扩展示例的 12 次决策。新增测试见 [Nightly 取包](../tests/test_nightly_wheel.py)、[站点切换](../tests/test_tc02_site.py)和[安装入口](../tests/test_first_install.py)。 |
+| 公开下载 | [框架预发布](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261222.3)的 8 份附件均能匿名下载且与发布前的 SHA-256 一致。用回下载的安装器跨北京时间午夜分别查询 20261222 和 20261223。出包仓未提供这两个业务日的 Nightly，均返回 `NIGHTLY_DOWNLOAD=incomplete` 和退出码 2，无旧包回退。 |
+
+**部署包校验值**
+
+```text
+8b231dedfa087019af80e4853f85c220c543f8bc90239986c902a9457b09d1db  install.py
+951ffa984617e917e881404a439928f8c8e3709cbf78fa1493f0171ef794b51a  update-tc02.pyz
+a31f6729a479c1d6dafc99a69108eac4050f28706febda22f77f3ac93505df21  tc02-a2.tar
+```
+
+## 首个 Nightly 为什么还没有生成
+
+| 核对项 | 2026-12-23 现场状态 | 对下一步的影响 |
+|---|---|---|
+| 平台调度 | [Fork 的 Actions 页面](https://github.com/xiaotangyuan528/unified-cache-management/actions)提示因平台使用规模暂停该 Fork 的运行。仓库权限 API 同时返回 `enabled=true`，单项工作流可显示 `active`。 | 两项设置不足以证明任务会被调度。按已确认的范围保持暂停，本轮未更改任何开关。 |
+| 分支试包 | 最后提交含 `[skip actions]`，关联的工作流运行数为零。参见 [GitHub 跳过构建规则](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/skip-workflow-runs)。 | 恢复后需由维护者明确触发一次新的试包，核对 ARM64 构建日志和五库加载。历史提交不能作为已运行的证据。 |
+| 默认分支 | [Fork 的 develop 快照](https://github.com/xiaotangyuan528/unified-cache-management/tree/ac76caa44b63f38a6b37f03c0a276ac2d7119b07/.github/workflows)尚无本次新增文件。 | 要由定时入口触发，需先审核并接入允许发布的默认分支。分支试包只生成临时产物。 |
+| 旧任务隔离 | 默认分支有三份定时配置。`schedule-nightly.yml` 的自动入口限制在官方仓。另有 `release-operations.yml` 和 `ucm-pr-cleanup.yml`。 | 恢复整个 Fork 前须分别确认旧任务的启用范围和权限。 |
+| 发布变量 | 仓库级 `KVCLIENT_NIGHTLY_PUBLISH` 查询返回 404。 | 不能假设发布已启用。授权发布后还需核对实际生效的变量、成功 run 和三个公开附件。 |
+
+**转入正式仓前**　试包 Workflow 的仓库判断和分支试包条件限定在个人 Fork。转入社区前要核对允许发布的仓库、默认分支、试包触发条件及发布变量，并同步调整看护的可信来源。原样提交到其他仓库无法开启对应 Nightly 发布。A5 仍需单独确定镜像及注册选项，不能将 A2 的 PIN 配置直接视为 A5 已验。
 
 ## 真实联调还缺哪些证据
 
