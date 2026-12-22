@@ -30,7 +30,17 @@
 
 ### 部署包交付与复验
 
-当前独立分支的部署工具版本以[下载说明](tc02-download.md)为准。以下记录仅对应已验证的历史版本。
+[独立分支验证版 20261222.2](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261222.2) 固定框架提交 [31dc5e7](https://github.com/xiaotangyuan528/inference-regression/commit/31dc5e7973c2f760bd5e02599010b14af836bc58)。本次仅交付看护框架及其部署工具，Fork 出包流程由另一项工作维护。候选包源配置、选包和补构建入口、GitHub 工作流均与基线 `4a01688` 相同。每日仍只启用 TC-02，未启动定时器、发送通知或放行 RC。
+
+| 验证项 | 结果与边界 |
+|---|---|
+| 下载与一致性 | 两次从干净提交生成的 8 个文件逐字节一致。发布后匿名下载核对了全部附件。空目录执行 `install.py --download-only`、本地归档校验和升级器 `--verify-only` 均通过。安装、手动和升级入口使用同一份框架提交 |
+| 站点演练 | A2、A5 各验证新装、独立手动、旧版升级 3 条路径。手动入口默认使用已有 rc13，显式复验可使用 rc16。未固定版本的站点仍按上游提交选包。演练使用本地已有 Wheel 和模拟设备，故意在 Docker 调用边界停止，不能计为 NPU 推理通过 |
+| 现场待验 | 在目标机上核对启动、真实写入、重启回读和本轮报告。A5 共享预算按现场设备快照计算，历史实机成果见下文。真实定时触发、DSH 网关和通知收件各自验收 |
+
+[SHA256SUMS](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261222.2/SHA256SUMS) 文件本身的 SHA-256 为 `760ff0ecccae6f1c6681b2a98669e0d1f91c270b13a7c234516294c68cad1d48`。具体命令见[操作说明](tc02-download.md)。
+
+#### 历史部署包 20261222.1
 
 [部署包 20261222.1](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261222.1) 对应框架 [10c654b](https://github.com/xiaotangyuan528/inference-regression/commit/10c654ba010931f49367d4d2a3ed650e210425ce)。它与候选 Wheel 各自版本化。安装器、手动脚本和升级器引用同一份框架代码。已从发布页匿名下载，8 个文件的摘要均一致，独立安装器 `--download-only` 拉取的归档和更新包内 Git bundle 也已核对。
 
