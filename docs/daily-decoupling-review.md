@@ -1,6 +1,6 @@
 # 每日看护框架解耦审查与实施清单
 
-**2026-12-21 · 稳定版仅运行 TC-02，独立分支开展离线回归，尚未合入主线**
+**2026-12-22 · 首轮解耦已进入主线，默认清单仅运行 TC-02。** [主线快照](https://github.com/xiaotangyuan528/inference-regression/tree/85c9c6a381acb716ef156b0bdfb5ba98580974b3)包含首轮改造。本文保留原始审查和离线验证过程，后续选包、服务取证和分组试跑见[当前进展](daily-harness-design.md#01-目标与当前进展)。
 
 [审查基线 443767d](https://github.com/xiaotangyuan528/inference-regression/tree/443767de865b8b7ff4105def4c66b05961edb68d) · [总体设计](daily-harness-design.md) · [TC-02 操作说明](tc02-download.md) · [实施清单](#9-问题清单与实施顺序)
 

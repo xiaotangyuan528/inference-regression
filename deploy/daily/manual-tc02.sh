@@ -3,7 +3,7 @@
 set -euo pipefail
 umask 077
 repo=https://github.com/xiaotangyuan528/inference-regression
-release_tag=tc02-a2-20261221.3
+release_tag=tc02-a2-20261222.1
 rev=
 archive_sha=
 trial_version=
@@ -36,9 +36,9 @@ docker image inspect "$base" --format '{{.Id}} {{.Os}}/{{.Architecture}}' ||
   { echo "请传入本机已有的 $target 基础镜像或完整镜像 ID，未自动拉取镜像" >&2; exit 2; }
 work=$(mktemp -d "$parent/tc02-$target.XXXXXXXX")
 echo "TC02_WORK=$work"
-echo "TC-02 | $target | script | TP8 | W8A8 | $trial_version | 不通知、不发布"
+echo "TC-02 | $target | script | TP8 | W8A8 | ${TC02_WHEEL_VERSION-$trial_version} | 不通知、不发布"
 unset UCM_DSH_API_KEY UCM_DSH_MODEL UCM_DSH_UPSTREAM UCM_XIAOLUBAN_TOKEN UCM_XIAOLUBAN_RECEIVER GITHUB_TOKEN GH_TOKEN GIT_SSL_NO_VERIFY HARNESS_ALLOW_INSECURE_TLS UCM_DAILY_IMAGE UCM_KEEP_DAYS UCM_DAILY_DRILL UCM_INSTALL_SITE UCM_INSTALL_PUBLIC_PINS UCM_INSTALL_IMPORT_PROXY UCM_DAILY_INSECURE_DOWNLOADS
-unset UCM_SHARED_HBM_RESERVE_GIB UCM_DAILY_REPLAY_WHEEL UCM_CANDIDATE_MIRROR UCM_BUILD_TOKEN_FILE UCM_DAILY_WHEEL_MANIFEST_SHA256 UCM_DAILY_MOONCAKE_MANIFEST_SHA256 UCM_ARTIFACT_MIRROR UCM_DAILY_SOURCE_REF UCM_DAILY_WHEEL_BASE UCM_DAILY_FIXED_IMAGE
+unset UCM_INSTALL_PIN_WHEEL UCM_SHARED_HBM_RESERVE_GIB UCM_DAILY_REPLAY_WHEEL UCM_CANDIDATE_MIRROR UCM_BUILD_TOKEN_FILE UCM_DAILY_WHEEL_MANIFEST_SHA256 UCM_DAILY_MOONCAKE_MANIFEST_SHA256 UCM_ARTIFACT_MIRROR UCM_DAILY_SOURCE_REF UCM_DAILY_WHEEL_BASE UCM_DAILY_FIXED_IMAGE
 export UCM_INSTALL_MODE=script UCM_INSTALL_ENVIRONMENT=$target ENGINE_IMAGE=$base
 export UCM_INSTALL_WORK_ROOT=$work UCM_DOCKER_WORK_ROOT=$work UCM_DAILY_ARCHIVE="$work/reports/ucm-daily"
 export UCM_NOTIFY_WHEN=off UCM_RC_PUBLISH=0 UCM_AUTO_BUILD=0 GIT_TERMINAL_PROMPT=0 PYTHONDONTWRITEBYTECODE=1
@@ -86,6 +86,11 @@ git clone --quiet --no-local --single-branch --branch "$branch" "$kit/framework.
 cd "$work/app"
 test "$(git rev-parse HEAD)" = "$rev"
 echo "TC02_FRAMEWORK=$rev"
+if [[ -v TC02_WHEEL_VERSION ]]; then
+  trial_version=$TC02_WHEEL_VERSION
+  wheel_pin=$(python3 scripts/daily/wheel_catalog.py "$trial_version")
+  if [[ ${TC02_PINNED_TLS_EXCEPTION:-0} == 1 ]]; then export UCM_DAILY_WHEEL_MANIFEST_SHA256="$wheel_pin"; fi
+fi
 mkdir .daily-deps
 cp "$work/tc02-a2/pyyaml.zip" .daily-deps/
 export UCM_DAILY_TOOLS_DIR="$work/tc02-a2/tools"

@@ -26,14 +26,15 @@ def validate(case, name_pattern):
     if variant not in variants or set(variants) - FORMATS.keys():
         raise ValueError("Unsupported checkpoint variant")
     spec = case.get("checkpoint", {})
-    if not isinstance(spec, dict) or set(spec) - {"id", "directory", "num_hidden_layers"}:
+    if not isinstance(spec, dict) or set(spec) - {"id", "directory", "num_hidden_layers", "hidden_size", "text_model_type"}:
         raise ValueError("Invalid checkpoint fields")
-    for field in ("id", "directory"):
+    for field in ("id", "directory", "text_model_type"):
         if field in spec and not (isinstance(spec[field], str) and name_pattern.fullmatch(spec[field])):
             raise ValueError(f"Invalid checkpoint.{field}")
     layers = spec.get("num_hidden_layers")
-    if "num_hidden_layers" in spec and (type(layers) is not int or layers < 1):
-        raise ValueError("Invalid checkpoint.num_hidden_layers")
+    for key in ("num_hidden_layers", "hidden_size"):
+        if key in spec and (type(spec[key]) is not int or spec[key] < 1):
+            raise ValueError(f"Invalid checkpoint.{key}")
     fmt = FORMATS[variant]
     if fmt.validator and (not layers or not spec.get("directory") or case["quantization"] != fmt.quantization):
         raise ValueError(f"{variant} requires checkpoint.directory, num_hidden_layers and {fmt.quantization} quantization")
@@ -90,9 +91,16 @@ def validate_metadata(model, case, config, variant):
         result["quantization"] = None
     elif case.get("quantization") == "ascend" and method == "fp8":
         raise ValueError("For this FP8 checkpoint, set UCM_DAILY_MODEL_VARIANT=fp8")
-    elif case.get("checkpoint", {}).get("num_hidden_layers") is not None:
-        if config.get("num_hidden_layers") != case["checkpoint"]["num_hidden_layers"]:
-            raise ValueError("Unexpected checkpoint layer count")
+    if variant == "default":
+        spec = case.get("checkpoint", {})
+        # Multimodal checkpoints also include a vision stack. Validate the language stack only.
+        text = config.get("text_config", config)
+        if not isinstance(text, dict) or ("text_model_type" in spec and
+                                         text.get("model_type") != spec["text_model_type"]):
+            raise ValueError("Unexpected checkpoint text_config.model_type")
+        for key in ("num_hidden_layers", "hidden_size"):
+            if key in spec and (type(text.get(key)) is not int or text[key] != spec[key]):
+                raise ValueError(f"Expected checkpoint {key}={spec[key]}")
     return result
 
 

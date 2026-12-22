@@ -184,7 +184,9 @@ def inspect(row, name, env, archive, catalog=None):
         issues.append(f"镜像 {alias} 不可用（{reason}）。{hint}")
     if issues:
         raise Problems(issues)
-    return dict(weightBytes=size, **device_info, engine=case["engine"], image=image,
+    return dict(weightBytes=size, modelConfigSha256=case["model_config_sha256"],
+                checkpointQuantization=case["checkpoint_quantization"], imageRecipe=profile.get("image_recipe"),
+                **device_info, engine=case["engine"], image=image,
                 launchEnv=row.get("launch_env", {}), launchEnvSource=row.get("launch_env_source", {}),
                 modelSource=row.get("model_source", "legacy"),
                 limits=runtime_limits.describe(row) if "timeout_seconds" in row else {},

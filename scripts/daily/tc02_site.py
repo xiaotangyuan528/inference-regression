@@ -12,8 +12,9 @@ import tempfile
 from urllib.parse import urlsplit
 
 import public_downloads
+import wheel_catalog
 
-from host_paths import ENV_FILE, Problems, check_outputs, output_paths
+from host_paths import ENV_FILE, Problems, check_ca, check_outputs, output_paths
 import nightly
 import plans
 import images
@@ -235,12 +236,16 @@ def first_network_settings():
     values = {}
     if os.getenv("UCM_INSTALL_IMPORT_PROXY") == "1":
         values["https_proxy"] = imported_proxy()
+    version = os.getenv("UCM_INSTALL_PIN_WHEEL", "1")
+    selected = None if version == "1" else wheel_catalog.pin(version)
     raw = os.getenv("UCM_INSTALL_PUBLIC_PINS")
     if raw is not None:
         pins = json.loads(raw)
         if (not isinstance(pins, dict) or not pins or not set(pins) <= set(public_downloads.PINS)
                 or any(not isinstance(v, str) or not re.fullmatch("[a-f0-9]{64}", v) for v in pins.values())):
             raise ValueError("首次部署需有效的候选清单摘要")
+        if selected:
+            pins["wheel"] = selected
         values[public_downloads.SWITCH] = "1"
         values.update({public_downloads.PINS[k]: v for k, v in pins.items()})
     return values
@@ -272,12 +277,15 @@ def configure(target):
         values["UCM_XIAOLUBAN_TOKEN"] = getpass.getpass("小鲁班发送 Token  ").strip()
     elif policy == "off":
         print("小鲁班通知已关闭。启用时请在 daily.env 配置通知策略、接收人和 Token。")
-    if os.getenv("UCM_INSTALL_PIN_WHEEL") == "1":
+    if os.getenv("UCM_INSTALL_PIN_WHEEL"):
         cfg = plans.load(target.with_name("nightly.json"))
         enabled = nightly.matrix.enabled_cases(cfg)
         if len(enabled) != 1 or nightly.matrix.artifact(enabled[0], cfg["cases"][enabled[0]]) != "wheel":
             raise ValueError("固定 Wheel 仅支持已启用一个 Wheel 用例的站点")
         candidate = plans.read(plans.ROOT / "config/trial-candidates.json")["wheel"]
+        version = os.environ["UCM_INSTALL_PIN_WHEEL"]
+        if version != "1":
+            candidate = dict(version=version, manifest_sha256=wheel_catalog.pin(version))
         key = public_downloads.PINS["wheel"]
         if values.get(key, candidate["manifest_sha256"]) != candidate["manifest_sha256"]:
             raise ValueError("站点摘要与部署包的固定候选不一致")
@@ -322,6 +330,9 @@ def settings(target, *args):
     tls = parser.add_mutually_exclusive_group()
     tls.add_argument("--insecure-downloads", action="store_true", help="公开取包跳过证书检查，仍需可信清单摘要")
     tls.add_argument("--verify-downloads", action="store_true", help="恢复取包证书校验")
+    tls.add_argument("--follow-latest", action="store_true", help="解除固定 Wheel，恢复证书校验并按上游提交选包")
+    parser.add_argument("--ca-bundle", help="可信 PEM 证书文件绝对路径")
+    parser.add_argument("--pin-wheel", metavar="VERSION", help="固定到随包清单中的候选版本，仅用于联调")
     for kind in public_downloads.PINS:
         parser.add_argument(f"--{kind}-manifest-sha256", dest=kind)
     options = parser.parse_args(args)
@@ -331,20 +342,43 @@ def settings(target, *args):
         values["UCM_NOTIFY_WHEN"] = options.notify
     if options.import_https_proxy:
         values["https_proxy"] = imported_proxy()
-    if options.insecure_downloads or options.verify_downloads:
+    if options.ca_bundle is not None:
+        if not options.ca_bundle or options.insecure_downloads:
+            parser.error("--ca-bundle 需要有效路径，不能与 --insecure-downloads 同用")
+        check_ca({"UCM_CA_BUNDLE": options.ca_bundle})
+        values["UCM_CA_BUNDLE"] = options.ca_bundle
+    if options.pin_wheel is not None:
+        if options.follow_latest or options.wheel is not None:
+            parser.error("--pin-wheel 不能与 --follow-latest 或 --wheel-manifest-sha256 同用")
+        values["UCM_DAILY_REPLAY_WHEEL"] = options.pin_wheel
+        values[public_downloads.PINS["wheel"]] = wheel_catalog.pin(options.pin_wheel)
+    if options.follow_latest and any(getattr(options, kind) is not None for kind in public_downloads.PINS):
+        parser.error("--follow-latest 不接受固定清单摘要")
+    if options.insecure_downloads or options.verify_downloads or options.follow_latest:
         values[public_downloads.SWITCH] = "1" if options.insecure_downloads else "0"
     for kind, key in public_downloads.PINS.items():
         value = getattr(options, kind)
         if value is not None:
             if not re.fullmatch("[a-f0-9]{64}", value):
                 raise ValueError(f"{key} 需要 64 位小写 SHA-256")
+            if kind == "wheel":
+                # A raw digest must never silently retarget an installed replay.
+                versions = re.findall(rb"(?m)^[ \t]*UCM_DAILY_REPLAY_WHEEL[ \t]*=(.*)$", raw)
+                if versions:
+                    version = versions[0].strip().strip(b"\"'").decode("utf-8")
+                    if len(versions) != 1 or wheel_catalog.pin(version) != value:
+                        raise ValueError("已有固定 Wheel。请用 --pin-wheel VERSION 同时切换版本和清单，或 --follow-latest")
             values[key] = value
     if not values:
         parser.error("请指定要更新的配置项")
     # Explicit download settings supersede the old site-wide TLS exceptions. Remove
     # the assignments completely, since even an empty Git environment flag may apply.
     legacy = ("GIT_SSL_NO_VERIFY", "HARNESS_ALLOW_INSECURE_TLS") if public_downloads.SWITCH in values else ()
+    if options.follow_latest:
+        legacy += ("UCM_DAILY_REPLAY_WHEEL", public_downloads.PINS["wheel"])
     save_settings(target, raw, values, remove=legacy)
+    if options.follow_latest:
+        print("已解除站点固定 Wheel，下一轮按上游提交选包。请先运行 python3 daily.py check。")
     print(f"已更新 {target} 的 " + "、".join(values) + "。下一次预检和服务启动时生效。")
 
 

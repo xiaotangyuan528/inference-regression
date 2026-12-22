@@ -22,6 +22,8 @@ import releases
 import retention
 import audit
 import tc02_acceptance as acceptance
+import service_review
+import batch_view
 import tc02_site
 import w8a8_fixture
 from case_config import engine_args
@@ -346,6 +348,13 @@ class Nightly(unittest.TestCase):
             nightly.save(output / task / "test-report.json", dict(case_id=name, checks=checks,
                          checked=len(checks), passed=len(checks), failed=0, skipped=0))
         model = dict(model_type=case["model_type"])
+        shape = case.get("checkpoint", {})
+        if "hidden_size" in shape:
+            text = dict(num_hidden_layers=shape["num_hidden_layers"], hidden_size=shape["hidden_size"])
+            if "text_model_type" in shape:
+                model["text_config"] = dict(text, model_type=shape["text_model_type"])
+            else:
+                model.update(text)
         if env["UCM_DAILY_MODEL_VARIANT"] == "fp8":
             model.update(quantization_config=dict(quant_method="fp8"))
         if env["UCM_DAILY_MODEL_VARIANT"] == "w8a8":
@@ -411,6 +420,65 @@ class Nightly(unittest.TestCase):
                 path.write_bytes(original)
             nightly.save(self.path, dict(nightly.document(self.path), mode="dsh"))
             self.assertEqual(acceptance.check(self.root, self.path, seen)["status"], "incomplete")
+
+    def test_disabled_notification_drill_precedes_verified_service_but_not_formal_acceptance(self):
+        self.script_mode()
+        self.enable(["TC-02"])
+        earlier = self.root / "batch.no_notify"
+        earlier.mkdir()
+        before = time.time()
+        drill_env = dict(self.env, INVOCATION_ID="c"*32, UCM_NOTIFY_WHEN="off", UCM_DAILY_DRILL="1")
+        with (patch.object(nightly.trial_budget, "apply", side_effect=AssertionError("queried NPU")),
+              patch.object(delivery, "resolve", side_effect=AssertionError("network")),
+              patch.object(nightly.subprocess, "run", side_effect=AssertionError("notification or Docker"))):
+            self.assertEqual(nightly.batch(self.path, earlier, drill_env), 2)
+            self.assertEqual(nightly.finish_delivery(earlier, 2, drill_env), 2)
+        drill = nightly.document(earlier / "summary.json")
+        drill["host"].update(os="Linux", architecture="aarch64")
+        nightly.save(earlier / "summary.json", drill)
+        with patch.object(service_review.scheduler, "journal_matches", return_value=True):
+            rows = acceptance.history(self.root, include_trials=True)
+            result = service_review.check_drill(rows, self.path, before)
+            self.assertEqual(result["drill"], "expected-failure-confirmed")
+            self.assertEqual(acceptance.check_drill(self.root, self.path, before)["drill"], "incomplete")
+            self.assertEqual(service_review.check_drill(rows, self.path, time.time())["drill"], "incomplete")
+            report, _ = self.acceptance_fixture()
+            review = batch_view.review(self.folder, report)
+            self.assertEqual(review["status"], "verified")
+            self.assertEqual(review["runs"]["TC-02"]["version"], self.wheel["version"])
+            rows = [(report["started"], self.folder, report), (drill["started"], earlier, drill)]
+            inspect = lambda: service_review.inspect(self.folder, report, review, rows)
+            self.assertEqual(inspect()["localRecovery"], "confirmed")
+            self.assertTrue(inspect()["timerJournal"])
+            report["host"].pop("triggerUnit")
+            self.assertFalse(inspect()["timerJournal"])
+            self.assertEqual(inspect()["result"], "passed")
+            rows.insert(1, (before, self.folder, {}))
+            self.assertEqual(inspect()["localRecovery"], "unconfirmed")
+            rows.pop(1)
+            drill["host"]["invocationId"] = report["host"]["invocationId"]
+            self.assertEqual(inspect()["localRecovery"], "unconfirmed")
+            review["functionalEvidence"] = []
+            self.assertEqual(inspect()["result"], "unconfirmed")
+
+    def test_replay_drill_does_not_claim_formal_acceptance_or_select_a_new_revision(self):
+        self.script_mode()
+        self.enable(["TC-02"])
+        env = dict(self.env, UCM_DAILY_DRILL="1", UCM_NOTIFY_WHEN="off", INVOCATION_ID="c"*32,
+                   UCM_DAILY_REPLAY_WHEEL="0.1.0rc16", UCM_DAILY_WHEEL_MANIFEST_SHA256="1"*64)
+        self.assertEqual(nightly.batch(self.path, self.folder, env), 2)
+        nightly.finish_delivery(self.folder, 2, env)
+        report = nightly.document(self.folder / "summary.json")
+        report["host"].update(os="Linux", architecture="aarch64")
+        nightly.save(self.folder / "summary.json", report)
+        self.assertEqual(acceptance.history(self.root), [])
+        rows = acceptance.history(self.root, include_trials=True)
+        with patch.object(service_review.scheduler, "journal_matches", return_value=False):
+            self.assertFalse(service_review.drill_matches(self.folder, report))
+        with patch.object(service_review.scheduler, "journal_matches", return_value=True):
+            self.assertEqual(service_review.check_drill(rows, self.path, 1)["drill"], "expected-failure-confirmed")
+            report["notification"]["state"] = "unknown"
+            self.assertFalse(service_review.drill_matches(self.folder, report))
 
     def test_script_drill_stops_before_any_side_effect(self):
         self.script_mode()

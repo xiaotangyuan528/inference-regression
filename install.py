@@ -277,7 +277,9 @@ def main(argv=None):
     mode.add_argument("--verify-only", action="store_true", help="仅校验本地部署包，不联网")
     mode.add_argument("--check", action="store_true", help="仅检查首次安装输入或已有站点，不安装或启用服务")
     mode.add_argument("--run", action="store_true", help="安装和预检成功后手动启动一次服务，保持定时器原状")
-    parser.add_argument("--pin-tested-wheel", action="store_true",
+    wheel = parser.add_mutually_exclusive_group()
+    wheel.add_argument("--pin-wheel", metavar="VERSION", help="新装时固定到随包收录的指定候选版本，仅供联调")
+    wheel.add_argument("--pin-tested-wheel", action="store_true",
                         help="新装单组站点固定使用部署包中已验证的 Wheel，禁用自动选新及发布")
     parser.add_argument("--environment", help="首次安装选择 environments 下的配置名，默认 a2")
     parser.add_argument("--mode", choices=("script", "dsh"), help="首次安装的编排模式，A2 默认 script")
@@ -321,8 +323,11 @@ def run(args):
     deploying = not (args.download_only or args.verify_only)
     custom = any(value is not None for value in (args.mode, args.model, args.image, args.work_root, args.notify, args.site,
                                                       args.environment))
-    if args.pin_tested_wheel and (not deploying or args.check or args.site or (SITE / "nightly.json").exists()):
-        raise ValueError("--pin-tested-wheel 仅用于新装单组站点。已有站点请用 daily.py run --version 指定单次版本")
+    if args.pin_wheel is not None and not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+rc[0-9]+", args.pin_wheel):
+        raise ValueError("--pin-wheel 需要完整候选版本号")
+    pinned = args.pin_tested_wheel or args.pin_wheel is not None
+    if pinned and (not deploying or args.check or args.site or (SITE / "nightly.json").exists()):
+        raise ValueError("--pin-tested-wheel 和 --pin-wheel 仅用于新装单组站点。已有站点请用 daily.py replay 指定单次版本")
     source = local_archive(args.archive)
     if args.verify_only and source is None:
         raise ValueError("未找到本地包，请将 tc02-a2.tar 与脚本放在一起或指定 --archive")
@@ -346,7 +351,7 @@ def run(args):
     if args.notify and args.check:
         raise ValueError(f"--notify 只用于首次安装。已有站点请修改 {SITE}/daily.env 的 UCM_NOTIFY_WHEN")
     if deploying:
-        unattended = (args.pin_tested_wheel or args.run) and args.mode != "dsh" and args.notify in (None, "off")
+        unattended = (pinned or args.run) and args.mode != "dsh" and args.notify in (None, "off")
         if unattended:
             check_host(check_only=args.check, unattended=True)
         else:
@@ -392,8 +397,8 @@ def run(args):
                                          ("UCM_INSTALL_ENVIRONMENT", args.environment),
                                          ("UCM_INSTALL_NOTIFY", args.notify))
                        if v is not None}
-            if args.pin_tested_wheel:
-                options["UCM_INSTALL_PIN_WHEEL"] = "1"
+            if pinned:
+                options["UCM_INSTALL_PIN_WHEEL"] = args.pin_wheel or "1"
             if unattended:
                 options["UCM_INSTALL_UNATTENDED"] = "1"
                 if ca:

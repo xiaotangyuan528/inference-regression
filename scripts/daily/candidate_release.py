@@ -51,6 +51,23 @@ class Direct(urllib.request.HTTPRedirectHandler):
         return None
 
 
+class DispatchUnavailable(ValueError):
+    """GitHub explicitly refused to start the primary. No build was created."""
+
+
+def dispatch_reason(exc):
+    if exc.code != 422:
+        return None
+    try:
+        message = json.loads(exc.read(8192)).get("message")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return {
+        "Actions has been disabled for this repository.": "actions-disabled",
+        "Workflow does not have 'workflow_dispatch' trigger": "dispatch-not-registered",
+    }.get(message) if isinstance(message, str) else None
+
+
 class GitHub:
     """Allow only repo-local endpoints. Never forward authorization on an artifact redirect."""
     def __init__(self, credential):
@@ -80,6 +97,10 @@ class GitHub:
                 return json.loads(raw) if raw else {}
         except urllib.error.HTTPError as exc:
             with exc:
+                if repo == fork() and method == "POST" and path.endswith("/dispatches"):
+                    reason = dispatch_reason(exc)
+                    if reason:
+                        raise DispatchUnavailable(reason) from None
                 if missing and exc.code == 404:
                     return None
                 if exc.code != 302 or not path.endswith("/zip") or method != "GET":

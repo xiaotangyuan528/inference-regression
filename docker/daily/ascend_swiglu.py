@@ -49,7 +49,10 @@ def main():
     if spec is None:
         raise SystemExit("Expected vllm_ascend in the target image")
     directory, = spec.submodule_search_locations
-    apply(metadata.version("vllm-ascend"), directory)
+    version = metadata.version("vllm-ascend")
+    if version.split("+", 1)[0] != "0.30.0":
+        raise SystemExit("This A5 image recipe requires vllm-ascend 0.30.0")
+    apply(version, directory)
 
 
 if __name__ == "__main__":

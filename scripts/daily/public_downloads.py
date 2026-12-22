@@ -50,8 +50,11 @@ def public_get(url, *, limit=65536):
     """Read public refs and release manifests without changing any global HTTPS context."""
     from download import fetch
     parsed = urlsplit(url)
+    advertisement = (parsed.netloc == "github.com" and parsed.query == "service=git-upload-pack"
+                     and re.fullmatch(r"/[\w.-]+/[\w.-]+\.git/info/refs", parsed.path)
+                     and ".." not in parsed.path)
     if (parsed.scheme != "https" or parsed.netloc not in ("api.github.com", "github.com")
-            or parsed.query or parsed.fragment):
+            or parsed.fragment or (parsed.query and not advertisement)):
         raise ValueError("Unexpected public GitHub URL")
     return fetch(url, limit=limit, options={"context": ssl._create_unverified_context()})
 

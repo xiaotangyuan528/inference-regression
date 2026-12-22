@@ -133,6 +133,46 @@ class Recovery(unittest.TestCase):
             restarted.completed = False
             restarted.tick(self.record)
 
+    def test_missing_push_dispatches_existing_tag_only_once(self):
+        self.assertTrue(self.recovery.matches(VERSION, SOURCE))
+        self.recovery.supports_dispatch = True
+        with patch.object(self.recovery, "api", wraps=self.api) as api:
+            api.side_effect = lambda *a, **kw: {} if a[0] == cr.fork() and a[1].endswith("/dispatches") else self.api(*a, **kw)
+            self.recovery.tick(self.record)
+            self.recovery.tick(self.record)
+            attempts = [c.args for c in api.call_args_list if c.args[1].endswith("/dispatches")]
+            self.assertEqual(attempts, [(cr.fork(), "/actions/workflows/kvclient-ascend-candidate.yml/dispatches",
+                                         "POST", dict(ref=TAG, inputs=dict(build_sha=BUILD, sdk_sha=SOURCE)))])
+            self.assertEqual(self.record["primaryDispatch"], "accepted")
+            self.api.primary = [dict(event="workflow_dispatch", head_branch=TAG, head_sha=BUILD,
+                                     id=84, conclusion="cancelled")]
+            with self.assertRaisesRegex(ValueError, "failed"):
+                self.recovery.tick(self.record)
+            self.assertEqual(self.record["primaryEvent"], "workflow_dispatch")
+            self.assertEqual(self.api.dispatches, 0)
+
+    def test_explicit_422_is_classified_and_late_primary_blocks_duplicate_delivery(self):
+        def response(code, message):
+            return HTTPError("test", code, "", {}, io.BytesIO(json.dumps(dict(message=message)).encode()))
+        reason = "Actions has been disabled for this repository."
+        self.assertEqual(cr.dispatch_reason(response(422, reason)), "actions-disabled")
+        self.assertIsNone(cr.dispatch_reason(response(403, reason)))
+        self.assertIsNone(cr.dispatch_reason(response(422, "Invalid user input")))
+        self.assertTrue(self.recovery.matches(VERSION, SOURCE))
+        self.recovery.supports_dispatch = True
+        def disabled(*args, **kwargs):
+            if args[0] == cr.fork() and args[1].endswith("/dispatches"):
+                raise cr.DispatchUnavailable("actions-disabled")
+            return self.api(*args, **kwargs)
+        self.recovery.api = disabled
+        self.recovery.tick(self.record)
+        self.assertEqual((self.record["primaryUnavailable"], self.api.dispatches), ("actions-disabled", 1))
+        self.fill()
+        with patch.object(self.recovery, "primary", side_effect=[None, {"id": 13}]):
+            with self.assertRaisesRegex(ValueError, "primary workflow"):
+                self.recovery.tick(self.record)
+        self.assertEqual(self.api.uploads, 0)
+
     def test_pending_failed_or_cancelled_primary_never_dispatches_another_build(self):
         for conclusion in (None, "success", "failure", "cancelled"):
             self.api.primary = [dict(head_branch=TAG, head_sha=BUILD, id=83, conclusion=conclusion)]

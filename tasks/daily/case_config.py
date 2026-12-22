@@ -1,4 +1,5 @@
 """Resolve a named case into a validated per-run configuration."""
+import hashlib
 import json
 import os
 import re
@@ -27,11 +28,13 @@ def resolve(case_id, model, devices, visible_count=None, variant=None, profile=N
         raise ValueError(f"{case_id} requires {case['npu_count']} distinct NPUs")
     if case["tensor_parallel_size"] != len(cards):
         raise ValueError("TP must match the assigned NPU count")
-    model_config = json.loads((Path(model) / "config.json").read_text(encoding="utf-8"))
+    raw = (Path(model) / "config.json").read_bytes()
+    model_config = json.loads(raw)
     if variant is None:
         variant = case.get("variant", "default")
     metadata = checkpoints.validate_metadata(model, case, model_config, variant)
-    return {**case, **metadata, "model_path": model, "visible_devices": cards, "npu_selection": "explicit"}
+    return {**case, **metadata, "model_config_sha256": hashlib.sha256(raw).hexdigest(),
+            "model_path": model, "visible_devices": cards, "npu_selection": "explicit"}
 
 
 def main(argv):

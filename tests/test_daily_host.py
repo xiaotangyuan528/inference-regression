@@ -139,6 +139,9 @@ esac
             subprocess.run(cmd, env=dict(env, UCM_INSTALL_ENVIRONMENT=family),
                            check=True, capture_output=True, timeout=10)
             self.assertEqual("ASCEND_SWIGLU_FIX=1" in (self.root / "build").read_text(), family == "a5")
+        subprocess.run([*cmd, "plain"], env=dict(env, UCM_INSTALL_ENVIRONMENT="a5"),
+                       check=True, capture_output=True, timeout=10)
+        self.assertNotIn("ASCEND_SWIGLU_FIX", (self.root / "build").read_text())
         env["FIRST_LAYER"] = "other"
         bad = subprocess.run(cmd, env=env, capture_output=True, timeout=10)
         self.assertNotEqual(bad.returncode, 0)

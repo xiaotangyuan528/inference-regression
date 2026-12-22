@@ -42,7 +42,7 @@ unit=(systemd-run --wait --quiet --property="EnvironmentFile=$envfile" --propert
 case "$action" in
   settings)
     exec "$python" scripts/daily/tc02_site.py settings "$envfile" "$@" ;;
-  check|manual|drill)
+  check|manual|drill|drill-local)
     for name in kvclient-daily.service kvclient-daily.timer; do
       "$python" scripts/daily/site_layout.py verify "$name"
     done
@@ -69,18 +69,26 @@ case "$action" in
         systemctl start "$service" || rc=$?
         sleep 1
         exit "$rc" ;;
-      drill)
+      drill|drill-local)
         if systemctl is-active --quiet kvclient-daily.service; then echo '正式任务正在运行' >&2; exit 2; fi
-        echo '本次异常演练会发送一条配置异常通知。不会修改正式凭据、制作候选包或启动推理。'
+        drill_env=()
+        verify=--check-drill
+        if [[ $action == drill-local ]]; then
+          drill_env=(UCM_NOTIFY_WHEN=off)
+          verify=--check-local-drill
+          echo '本机演练会产生一次预期的配置失败，不取包、不占卡、不通知。'
+        else
+          echo '本次异常演练会发送一条配置异常通知。不会修改正式凭据、制作候选包或启动推理。'
+        fi
         # Stop this invocation before any downloads, container launches or resource cleanup in either mode.
         started=$("$python" -c 'import time; print(time.time())')
         rc=0
         "${unit[@]}" --unit=kvclient-daily-drill.service --collect /usr/bin/env \
-          UCM_DAILY_DRILL=1 UCM_AUTO_BUILD=0 UCM_RC_PUBLISH=0 UCM_KEEP_DAYS= "$python" scripts/daily/nightly.py "$config" || rc=$?
+          "${drill_env[@]}" UCM_DAILY_DRILL=1 UCM_AUTO_BUILD=0 UCM_RC_PUBLISH=0 UCM_KEEP_DAYS= "$python" scripts/daily/nightly.py "$config" || rc=$?
         [[ $rc == 2 ]] || { echo "演练进程退出码异常 $rc" >&2; exit 2; }
-        exec "${unit[@]}" --pipe "$python" scripts/daily/tc02_acceptance.py --check-drill "$started" ;;
+        exec "${unit[@]}" --pipe "$python" scripts/daily/tc02_acceptance.py "$verify" "$started" ;;
     esac ;;
   report)
     exec "${unit[@]}" --pipe "$python" scripts/daily/tc02_acceptance.py --record "$@" ;;
-  *) echo "Usage: bash deploy/daily/tc02.sh prepare|settings|check|manual|drill|report" >&2; exit 64 ;;
+  *) echo "Usage: bash deploy/daily/tc02.sh prepare|settings|check|manual|drill|drill-local|report" >&2; exit 64 ;;
 esac

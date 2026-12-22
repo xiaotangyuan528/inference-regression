@@ -3,6 +3,10 @@ engine: vllm_ascend
 connector: ucm
 model: DeepSeek-V4.1-Flash
 model_type: deepseek_v41
+checkpoint:
+  text_model_type: deepseek_v41_text
+  num_hidden_layers: 40
+  hidden_size: 5120
 image: vllm
 layerwise: false
 

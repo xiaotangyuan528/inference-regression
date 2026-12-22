@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT / "scripts/daily"))
 import nightly
 import run_options
 import tc02_site
+import wheel_catalog
 
 
 class InstalledReplay(unittest.TestCase):
@@ -50,6 +51,59 @@ class InstalledReplay(unittest.TestCase):
         for k, v in dict(self.pin, UCM_NOTIFY_WHEN="off", UCM_SHARED_HBM_RESERVE_GIB="8").items():
             self.assertIn(f"{k}='{v}'", first.decode().splitlines())
         self.assertEqual(self.target.stat().st_mode & 0o777, 0o600)
+
+    def test_kit_version_selection_and_explicit_return_to_latest_preserve_site(self):
+        env = dict(self.env, UCM_INSTALL_PIN_WHEEL="0.1.0rc16",
+                   UCM_INSTALL_PUBLIC_PINS=json.dumps({"wheel": self.candidate["manifest_sha256"]}))
+        with patch.dict(os.environ, env, clear=True):
+            tc02_site.configure(self.target)
+        text = self.target.read_text()
+        self.assertIn("UCM_DAILY_REPLAY_WHEEL='0.1.0rc16'", text)
+        self.assertIn(wheel_catalog.pin("0.1.0rc16"), text)
+        self.assertNotIn(self.candidate["manifest_sha256"], text)
+        self.assertIn("UCM_DAILY_INSECURE_DOWNLOADS='1'", text)
+        self.target.write_text(text + "https_proxy='http://example.invalid:8080'\nGIT_SSL_NO_VERIFY=true\n")
+        before = self.target.read_bytes()
+        with self.assertRaises(ValueError):
+            tc02_site.settings(self.target, "--follow-latest", "--ca-bundle", "missing.pem")
+        self.assertEqual(before, self.target.read_bytes())
+        tc02_site.settings(self.target, "--follow-latest")
+        remaining = self.target.read_text()
+        for key in (*self.pin, "GIT_SSL_NO_VERIFY"):
+            self.assertFalse(any(line.startswith(key + "=") for line in remaining.splitlines()))
+        for line in ("https_proxy='http://example.invalid:8080'", "UCM_NOTIFY_WHEN='off'",
+                     "UCM_DAILY_INSECURE_DOWNLOADS='0'"):
+            self.assertIn(line, remaining.splitlines())
+
+    def test_existing_pin_switch_is_atomic(self):
+        with patch.dict(os.environ, self.env, clear=True):
+            tc02_site.configure(self.target)
+        before = self.target.read_bytes()
+        with self.assertRaisesRegex(ValueError, "已有固定"):
+            tc02_site.settings(self.target, "--insecure-downloads", "--wheel-manifest-sha256", "a"*64)
+        self.assertEqual(before, self.target.read_bytes())
+        tc02_site.settings(self.target, "--insecure-downloads", "--pin-wheel", "0.1.0rc16")
+        self.assertIn("UCM_DAILY_REPLAY_WHEEL='0.1.0rc16'", self.target.read_text())
+        self.assertIn(wheel_catalog.pin("0.1.0rc16"), self.target.read_text())
+        self.assertNotIn(self.candidate["manifest_sha256"], self.target.read_text())
+
+    def test_old_duplicate_digest_cannot_override_pinned_version(self):
+        with patch.dict(os.environ, self.env, clear=True):
+            tc02_site.configure(self.target)
+        other = wheel_catalog.pin("0.1.0rc16")
+        self.target.write_text(f"UCM_DAILY_WHEEL_MANIFEST_SHA256='{other}'\n" + self.target.read_text())
+        before = self.target.read_bytes()
+        with self.assertRaisesRegex(ValueError, "已有固定"):
+            tc02_site.settings(self.target, "--wheel-manifest-sha256", other)
+        self.assertEqual(before, self.target.read_bytes())
+        tc02_site.settings(self.target, "--wheel-manifest-sha256", self.candidate["manifest_sha256"])
+        self.assertNotIn(other, self.target.read_text())
+
+    def test_unknown_kit_version_does_not_change_site(self):
+        with patch.dict(os.environ, dict(self.env, UCM_INSTALL_PIN_WHEEL="0.1.0rc99999"), clear=True):
+            with self.assertRaisesRegex(ValueError, "未收录"):
+                tc02_site.configure(self.target)
+        self.assertEqual(self.target.read_bytes(), tc02_site.TEMPLATE.read_bytes())
 
     def test_pin_mismatch_preserves_template(self):
         env = dict(self.env, UCM_INSTALL_PUBLIC_PINS=json.dumps({"wheel": "a"*64}))

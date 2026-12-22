@@ -101,12 +101,15 @@ def upgrade(root, target, data, *, site=None, model=None, bases=()):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="A2 代码更新。切换前核对本机权重，默认不触发推理。", allow_abbrev=False)
+    parser = argparse.ArgumentParser(description="昇腾 Docker 站点更新。切换前核对本机权重，默认不触发推理。", allow_abbrev=False)
     parser.add_argument("--verify-only", action="store_true", help="校验升级文件，不修改站点")
     parser.add_argument("--run", action="store_true", help="更新后手动启动同一正式服务，批次内完成预检")
     parser.add_argument("--notify", choices=("off",), help="仅显式指定 off 时关闭站点通知")
     parser.add_argument("--import-https-proxy", action="store_true")
     parser.add_argument("--insecure-downloads", action="store_true", help="仅限公开下载，固定清单摘要")
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--pin-wheel", metavar="VERSION", help="安装后固定随包收录的 Wheel，仅用于联调")
+    selection.add_argument("--follow-latest", action="store_true", help="取消固定 Wheel 并恢复证书校验")
     weights = parser.add_mutually_exclusive_group()
     weights.add_argument("--case-model", dest="by_case", action="append", metavar="ID=/path",
                          help="逐组指定宿主机模型目录，可重复指定不同用例编号")
@@ -123,14 +126,20 @@ def main(argv=None):
                 raise ValueError("--case-model 需要唯一的用例编号和绝对目录，例如 TC-02=/data/models/example")
             seen.add(name)
     if args.verify_only and (args.run or args.notify or args.model or args.by_case
-                             or args.import_https_proxy or args.insecure_downloads):
+                             or args.import_https_proxy or args.insecure_downloads
+                             or args.pin_wheel is not None or args.follow_latest):
         raise ValueError("--verify-only 仅校验更新包，请单独使用")
     pins, data = read_kit(Path(sys.argv[0]))
+    if args.pin_wheel is not None and (not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+rc[0-9]+", args.pin_wheel)
+            or args.pin_wheel not in pins.get("versions", [])):
+        raise ValueError("更新包未收录此 Wheel，保留站点原状")
+    if args.follow_latest and args.insecure_downloads:
+        raise ValueError("--follow-latest 需要证书校验，不接受 --insecure-downloads")
     print("更新目标", pins["target"], flush=True)
     if args.verify_only:
         return 0
     if platform.system() != "Linux" or platform.machine() != "aarch64" or os.geteuid() != 0:
-        raise ValueError("请在 A2 宿主机上以 root 运行")
+        raise ValueError("请在昇腾宿主机上以 root 运行")
     root = args.install_root or ROOT
     site = SITE
     marker = root / ".daily-deps/layout.json"
@@ -162,10 +171,16 @@ def main(argv=None):
         options += ["--notify", args.notify]
     if args.import_https_proxy:
         options.append("--import-https-proxy")
+    if args.pin_wheel:
+        options += ["--pin-wheel", args.pin_wheel]
+    if args.follow_latest:
+        options.append("--follow-latest")
     if args.insecure_downloads:
         if not pins.get("wheel"):
             raise ValueError("此更新包未提供可信 Wheel 清单摘要，需使用可信 CA")
-        options += ["--insecure-downloads", "--wheel-manifest-sha256", pins["wheel"]]
+        options.append("--insecure-downloads")
+        if not args.pin_wheel:
+            options += ["--wheel-manifest-sha256", pins["wheel"]]
         if pins.get("mooncake"):
             options += ["--mooncake-manifest-sha256", pins["mooncake"]]
     upgrade(root, pins["target"], data, site=site, model=args.by_case or args.model, bases=pins["bases"])

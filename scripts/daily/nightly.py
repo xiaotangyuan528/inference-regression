@@ -105,7 +105,7 @@ def collect(session, name, rc, lock, profile=None, *, mode="dsh"):
                 report=str(session / "daily-result.json"))
 
 
-def verify_runtime(session, name, row):
+def verify_runtime(session, name, row, resources=None):
     """Validate recorded Docker, hardware and model choices even when the RC gate is inactive."""
     if (session / "image-id.txt").read_text().strip() != row["image"]:
         raise ValueError("Running image differs from deployment configuration")
@@ -117,6 +117,9 @@ def verify_runtime(session, name, row):
     logical = ",".join(str(i) for i in range(len(row["devices"].split(","))))
     expected = resolve_case(name, row["model"], logical, variant=row.get("variant", "default"),
                             profile=row.get("profile"))
+    if (resources and "modelConfigSha256" in resources
+            and resources["modelConfigSha256"] != expected["model_config_sha256"]):
+        raise ValueError("Model config.json changed after preflight")
     expected["model_path"] = "/models/daily"
     if document(session / "case.json") != expected:
         raise ValueError("Running model profile differs from the selected case")
@@ -157,7 +160,7 @@ def execute(name, row, cmd, env, folder, entry, check, catalog=None):
     entry["phase"] = "report-validation"
     evidence = collect(session, name, actual, row["manifest_lock"], row.get("profile"), mode=mode)
     if not actual:
-        entry["frameworkCommit"] = verify_runtime(session, name, row)
+        entry["frameworkCommit"] = verify_runtime(session, name, row, entry.get("resources"))
         releases.verify_local(matrix.artifact(name, row), row["candidate"], session / evidence["runId"] / "output")
     entry.update(evidence)
     if actual:
@@ -276,6 +279,8 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
             raise ValueError("--all 仅用于预览和预检，不允许直接执行全部用例")
         options = options.site_selection(env)
         result.update(trial=options.trial, selection=options.describe())
+        if options.group:
+            result["trialGroup"] = options.group
         cfg = options.configure(config, raw)
         mode = plans.execution_mode(cfg)
         if check:
@@ -304,6 +309,10 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
         result["inactiveCases"] = sorted(set(matrix.catalog(cfg)) - set(enabled))
         result["artifacts"] = {}
         result["configured"] = sorted(set(enabled) & cfg["cases"].keys())
+        if not check and env.get("UCM_DAILY_DRILL") == "1":
+            # Exercise the real failure path without probing hardware or calling external services.
+            result["drill"] = "preflight"
+            raise ValueError(DRILL_REASON)
         rows = {}
         for name in enabled:
             if name not in cfg["cases"]:
@@ -336,9 +345,6 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
         result["downloadTlsVerified"] = not (pins or pin_errors or options.local)
         if pins or pin_errors:
             print("公开 GitHub 取包跳过证书校验，按站点可信清单摘要核对。该批次不用于 RC 发布。", flush=True)
-        if not check and env.get("UCM_DAILY_DRILL") == "1":
-            result["drill"] = "preflight"
-            raise ValueError(DRILL_REASON)
         problems = environment_issues(env, check_credentials=check, mode=mode, check_notification=check)
         if problems:
             result["issues"] = problems
@@ -495,6 +501,8 @@ def preview(config, *, shared=False, options=None, env=None):
     overview = dict(environment=cfg.get("environment", "legacy"), trial=options.trial, selection=options.describe(), mode=plans.execution_mode(cfg),
                     scheduledCases=cfg.get("scheduled_cases", list(selected)), enabledCases=list(selected), cases={},
                     **plans.identities(cfg, raw), **promotion.policy_snapshot(selected))
+    if options.group:
+        overview["trialGroup"] = options.group
     errors = {}
     for name in matrix.catalog(cfg):
         try:
@@ -510,7 +518,9 @@ def preview(config, *, shared=False, options=None, env=None):
             artifact_sources.spec(matrix.artifact(name, row))
             overview["cases"][name] = dict(
                 enabled=name in selected, scheduled=name in overview["scheduledCases"],
-                image=row["image"], imagePinConfigured=pinned, model=row["model"],
+                image=row["image"], imagePinConfigured=pinned, imageRecipe=profile.get("image_recipe"),
+                model=row["model"], checkpoint=profile.get("checkpoint", {}), modelType=profile["model_type"],
+                transferMode=profile.get("transfer_mode", "layerwise" if profile["layerwise"] else "block"),
                 devices=row.get("devices", cfg["defaults"]["devices"]),
                 exclusive=cfg["defaults"].get("exclusive", True),
                 minFreeHBMmb=row.get("min_free_hbm_mb", cfg["defaults"]["min_free_hbm_mb"]),

@@ -71,17 +71,26 @@ def verify_case(folder, name, row, candidate, *, kind, mode):
             or profile["id"] != name or profile["connector"] != expected["connector"]
             or any(profile.get(key) != expected.get(key)
                    for key in ("engine", "model", "layerwise", "transfer_mode", "workflow", "acceptance",
-                               "prompt", "verifier_sha256", "suite", "npu_policy", "checkpoint"))
+                               "prompt", "verifier_sha256", "suite", "npu_policy", "checkpoint", "image_recipe"))
             or not re.fullmatch("sha256:[0-9a-f]{64}", image)
             or (session / "image-id.txt").read_text().strip() != image):
         raise ValueError("Case or pinned image mismatch")
     checkpoints.verify(expected, profile)
+    resources = row["resources"]
+    if ("modelConfigSha256" in resources and
+            (not re.fullmatch("[0-9a-f]{64}", resources["modelConfigSha256"])
+             or resources["modelConfigSha256"] != profile.get("model_config_sha256")
+             or resources.get("checkpointQuantization") != profile.get("checkpoint_quantization")
+             or resources.get("imageRecipe") != profile.get("image_recipe"))):
+        raise ValueError("Host and container checkpoint or image recipe mismatch")
     if (("tensor_parallel_size" in expected and
             profile.get("tensor_parallel_size") != expected["tensor_parallel_size"])
             or profile.get("expert_parallel") != expected.get("expert_parallel")):
         raise ValueError("Engine parallelism mismatch")
     run = session / identifier
-    verify_engine_args(run, expected)
+    if "tpSize" in resources and profile.get("tensor_parallel_size") != resources["tpSize"]:
+        raise ValueError("Unexpected tensor parallel size")
+    verify_engine_args(run, dict(expected, tensor_parallel_size=profile["tensor_parallel_size"]))
     history = verify_run(run, name, expected, mode)
     if any(row.get(key) != value for key, value in history.items()):
         raise ValueError("Changed workflow history")

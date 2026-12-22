@@ -293,6 +293,25 @@ class ImageHandling(unittest.TestCase):
         return {"Config": {"Labels": {"kvclient.daily.node": "v24.22.3", "kvclient.daily.dsh": "0.2.2-rc.1",
                                       "kvclient.mooncake.commit": MC}}}
 
+    def test_environment_recipe_cannot_leak_to_other_cards_or_engines(self):
+        profiles = {key: images.matrix.plans.site_config(dict(version=2, environment=key))
+                    for key in ("a2", "a3", "a5")}
+        a5 = profiles["a5"]["cases"]["TC-02"]["profile"]
+        regular = [profiles[name]["cases"]["TC-02"]["profile"] for name in ("a2", "a3")]
+        regular += [profiles["a5"]["cases"][name]["profile"] for name in ("TC-01", "TC-05")]
+        tagged = self.fixed()
+        tagged["Config"]["Labels"]["kvclient.daily.swiglu_recipe"] = a5["image_recipe"]
+        with patch.object(images, "image_metadata", side_effect=[tagged, self.fixed()]), \
+                patch.object(images, "dependencies") as deps:
+            cache = images.Catalog()
+            cache.prepare("patched", None, a5, None)
+            for other in regular:
+                with self.assertRaisesRegex(ValueError, "镜像兼容层"):
+                    cache.prepare("patched", None, other, None)
+            with self.assertRaisesRegex(ValueError, "镜像兼容层"):
+                cache.prepare("plain", None, a5, None)
+            deps.assert_called_once()
+
     def test_missing_shared_image_fails_only_once(self):
         cache = images.Catalog()
         case = {"engine":"sglang", "connector":"ucm"}

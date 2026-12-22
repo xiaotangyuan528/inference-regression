@@ -71,6 +71,16 @@ class Upgrade(unittest.TestCase):
         self.assertEqual(commands, [["settings", "--notify", "off", "--import-https-proxy", "--insecure-downloads",
                                      "--wheel-manifest-sha256", "a"*64], ["manual"]])
 
+    def test_kit_switches_only_known_versions_and_latest_requires_tls(self):
+        self.write_kit(versions=["0.1.0rc16"])
+        self.assertEqual(self.invoke(["--pin-wheel", "0.1.0rc16", "--insecure-downloads", "--run"]),
+                         (True, [["settings", "--pin-wheel", "0.1.0rc16", "--insecure-downloads"], ["manual"]]))
+        self.assertEqual(self.invoke(["--follow-latest"]), (True, [["settings", "--follow-latest"]]))
+        for opts in (["--pin-wheel", "0.1.0rc17"], ["--follow-latest", "--insecure-downloads"],
+                     ["--verify-only", "--pin-wheel", "0.1.0rc16"]):
+            with self.assertRaises(ValueError):
+                self.invoke(opts)
+
     def test_two_pins_only_apply_to_explicit_public_downloads(self):
         self.write_kit(mooncake="c"*64)
         self.assertEqual(self.invoke([]), (True, []))

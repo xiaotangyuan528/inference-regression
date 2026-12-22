@@ -1,6 +1,5 @@
 """Prepare independent candidate tags from one official develop snapshot."""
 import argparse
-import json
 import os
 import re
 import stat
@@ -14,6 +13,7 @@ from download import fetch
 
 from artifact_sources import BRANCH, SOURCES, UPSTREAM, spec
 import plans
+import public_refs as anonymous_refs
 import artifact_specs
 
 SDK = UPSTREAM
@@ -63,8 +63,7 @@ def public_refs(repo, endpoint, *, get=None):
     path = repo.removeprefix("https://github.com/").removesuffix(".git")
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", path):
         raise ValueError("Expected a public GitHub repository")
-    url = f"https://api.github.com/repos/{path}/git/{endpoint}"
-    return json.loads((get or fetch)(url, limit=8 * 1024 * 1024))
+    return anonymous_refs.lookup(path, endpoint, get or fetch)
 
 
 def git_refs(repo, pattern):

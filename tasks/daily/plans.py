@@ -156,9 +156,13 @@ def compile_case(root, suite, name, defaults=None, *, environment=None):
             case["resource_profile"] = read(beneath(folder, tuning))
         settings = case["resource_profile"]
         if isinstance(settings, dict):
-            for key in ("engine_options", "expert_parallel"):
+            for key in ("engine_options", "expert_parallel", "image_recipe"):
                 if key in settings:
                     case[key] = settings.pop(key)
+            if "image_recipe" in case and (case["engine"] != "vllm_ascend"
+                    or not isinstance(case["image_recipe"], str)
+                    or not re.fullmatch("[0-9a-f]{40}", case["image_recipe"])):
+                raise ValueError("Invalid vLLM-Ascend image recipe revision")
     for key in ("image", "model", "model_type", "dataset", "scenario"):
         if not isinstance(case[key], str) or not NAME.fullmatch(case[key]):
             raise ValueError(f"Invalid {key}")
@@ -382,7 +386,7 @@ def identities(cfg, raw):
             case_hashes[name] = None
             continue
         profile = row["profile"]
-        case_hashes[name] = digest({k: v for k, v in profile.items() if k not in ("npu_policy", "runtime")})
+        case_hashes[name] = digest({k: v for k, v in profile.items() if k not in ("npu_policy", "runtime", "image_recipe")})
         launch = {**cfg["defaults"], **row}
         spec = connector_adapters.artifact(profile)
         service = connector_adapters.for_case(profile).master
@@ -392,6 +396,8 @@ def identities(cfg, raw):
         if "card_family" in launch:
             placement["card_family"] = launch["card_family"]
         placement.update(image=cfg["images"].get(row["image"]), npuPolicy=profile.get("npu_policy"))
+        if profile.get("image_recipe"):
+            placement["imageRecipe"] = profile["image_recipe"]
         if service:
             placement["service"] = row[service]
         if spec.interface:

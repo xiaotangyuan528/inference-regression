@@ -35,12 +35,41 @@ class Matrix(unittest.TestCase):
 
     def profile(self, n):
         kind = {1: "deepseek_v41", 3: "glm5_next", 4: "deepseek_v41", 5: "glm_moe_dsa"}[n]
-        (self.root / "config.json").write_text(json.dumps({"model_type": kind}))
+        config = {"model_type": kind}
+        if n == 1:
+            config["text_config"] = dict(model_type="deepseek_v41_text", num_hidden_layers=40, hidden_size=5120)
+        if n == 5:
+            config.update(num_hidden_layers=78, hidden_size=6144)
+        (self.root / "config.json").write_text(json.dumps(config))
         return case_config.resolve(f"TC-0{n}", str(self.root), "0,1", 2)
 
     def command(self, n):
         return launch_case.command(self.profile(n), self.root, "8080",
                                    {"kv_connector_extra_config": {"UCM_CONFIG_FILE": "ucm.yaml"}}, self.env)
+
+    def test_checkpoint_shape_is_bound_to_the_language_stack(self):
+        for n in (1, 5):
+            case = self.profile(n)
+            self.assertRegex(case["model_config_sha256"], "[a-f0-9]{64}")
+            path = self.root / "config.json"
+            data = json.loads(path.read_text())
+            text = data.get("text_config", data)
+            data["vision_config"] = dict(text)
+            text["num_hidden_layers"] -= 1
+            path.write_text(json.dumps(data))
+            with self.assertRaisesRegex(ValueError, "num_hidden_layers"):
+                case_config.resolve(case["id"], str(self.root), "0,1", 2)
+            text["num_hidden_layers"] += 1
+            text["hidden_size"] = 3
+            path.write_text(json.dumps(data))
+            with self.assertRaisesRegex(ValueError, "hidden_size"):
+                case_config.resolve(case["id"], str(self.root), "0,1", 2)
+        self.profile(1)
+        data = json.loads(path.read_text())
+        data["text_config"]["model_type"] = "deepseek_v41_vision"
+        path.write_text(json.dumps(data))
+        with self.assertRaisesRegex(ValueError, "text_config"):
+            case_config.resolve("TC-01", str(self.root), "0,1", 2)
 
     def test_launch_matrix(self):
         for n in (1, 3, 4, 5):

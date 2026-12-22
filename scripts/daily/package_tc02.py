@@ -15,6 +15,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts/daily"))
 import toolchain
+import wheel_catalog
 
 RELEASE_TAG = re.compile(r"tc02-a2-[0-9]{8}\.[1-9][0-9]*")
 PARSER_SHA = "a39839e08cdc76f859303c6eed20e83b44c83cf5b81e7b6cef71d91abf31a416"
@@ -130,7 +131,8 @@ def update_kit(output, bundle, commit, manifests):
         raise ValueError("Invalid upgrade base table")
     for base in set(bases.values()):
         git("merge-base", "--is-ancestor", base, commit)
-    pins = dict(target=commit, bundle=sha(bundle), bases=sorted(set(bases.values())), **manifests)
+    pins = dict(target=commit, bundle=sha(bundle), bases=sorted(set(bases.values())),
+                versions=sorted(wheel_catalog.catalog()), **manifests)
     def entry(name):
         member = ZipInfo(name)
         member.create_system = 3
@@ -159,6 +161,8 @@ def build(offline, output, manifest=None, *, tag, revision, branch=None, mooncak
     if commit != revision or git("rev-parse", "--is-shallow-repository").strip() != b"false":
         raise ValueError("Kit creation requires a complete checkout at the requested commit")
     version, manifests = trial_candidates(git("show", commit + ":config/trial-candidates.json"), manifests)
+    if wheel_catalog.pin(version) != manifests["wheel"]:
+        raise ValueError("Inconsistent packaged replay catalog")
     manual = git("show", commit + ":deploy/daily/manual-tc02.sh")
     template = framework_template(git("show", commit + ":install.py"))
     guide = release_text(git("show", commit + ":docs/tc02-download.md"), tag)
@@ -220,7 +224,7 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path, help="A new directory for release files")
     parser.add_argument("--wheel-manifest-sha256", help="Verified manifest pin for the optional A2 TLS exception")
     parser.add_argument("--mooncake-manifest-sha256", help="Verified plugin manifest pin for the optional A2 TLS exception")
-    parser.add_argument("--tag", required=True, help="Versioned kit tag, for example tc02-a2-20261221.3")
+    parser.add_argument("--tag", required=True, help="Versioned kit tag, for example tc02-a2-20261222.1")
     parser.add_argument("--commit", required=True, help="Expected full Git revision at HEAD")
     parser.add_argument("--branch", help="Require this checked-out branch (defaults to the current branch)")
     args = parser.parse_args()

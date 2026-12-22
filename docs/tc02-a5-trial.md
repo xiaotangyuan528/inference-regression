@@ -1,8 +1,27 @@
 # TC-02 在 A5 上的手动联调记录
 
-2026-12-21 · [总体设计](daily-harness-design.md) · [用例与断言](../testcases/kvclient/TC-02/README.md) · [A5 环境配置](../environments/a5.yaml)
+2026-12-22 · [总体设计](daily-harness-design.md) · [用例与断言](../testcases/kvclient/TC-02/README.md) · [A5 环境配置](../environments/a5.yaml)
 
 **A5 已用原始 KV Client 源码构建的 rc13 跑通 TC-02。** 取包、安装、首次启动、写入、重启、回读均成功。写入 4/4，回读 6/6，整批约 438 秒。A5 运行的是脚本模式、共享八卡，通知关闭。尚未验证安装后的定时触发、DSH、通知送达或正式发布。
+
+## 2026-12-22　系统服务和默认编译选项
+
+- 现场日志已出现 `{"TC-02": 0}`、`DAILY_STATUS=passed NOTIFICATION=disabled SERVICE_EXIT=0` 和 `kvclient-daily.service: Deactivated successfully`。这证明系统服务调用成功。摘要没有运行 ID、实际安装的 Wheel 或定时触发记录，需按[服务核对步骤](tc02-download.md#站点验收与恢复)补证。
+- [rc15](https://github.com/xiaotangyuan528/inference-regression/actions/runs/50953216194) 和 [rc16](https://github.com/xiaotangyuan528/inference-regression/actions/runs/50956003950) 均使用了明确记录的补构建。对 Fork 的直接调度返回 HTTP 422，GitHub 指明该仓库 Actions 被禁用。不能从标签存在推断出包任务正常运行。直接触发恢复后仍需要一次真实主路径验证。
+- [独立出包脚本](https://github.com/xiaotangyuan528/unified-cache-management/commit/ff5988e3926da9a19cf25f8ce3437bd8525e273e) 从 rc16 起不再外部指定 `ASCEND_SUPPORTS_REGISTER_PIN`，使用新的构建目录和 `kv_semantics` 的默认值。检查实际入包的共享库引用 `aclrtHostRegister`，不依赖 `aclrtHostRegisterV2`。保留符号和依赖检查，防止构建环境变化悄悄改变产物。此结论只适用于已核对的产物。
+- [rc16](https://github.com/xiaotangyuan528/unified-cache-management/releases/tag/kvclient-ascend-0.1.0rc16) 对应上游提交 `7c9da9bf6fa0b5ae01edb306c5cd82697a486ac2`。部署包记录清单摘要 `be30d098b762e0793ec3cfedc8dafb43bcb072a5b9e1814fd0d10bc0636f9a77`。Wheel SHA-256 为 `e4d34bc62858c6fb8fa424c97446b02ac97f2a6587de5d53ab2694111117738b`。单次复验使用 `python3 daily.py replay 0.1.0rc16 --case TC-02`，对照 rc13 写入 4 项、回读 6 项断言。
+
+### 社区 PR 准备范围
+
+基于 [rc16 的官方源码](https://github.com/ModelEngine-Group/unified-cache-management/tree/7c9da9bf6fa0b5ae01edb306c5cd82697a486ac2)核对后，个人 Fork 的候选构建只需移植以下三个新增文件。已在临时索引执行 `git apply --cached --check --whitespace=error`。未向社区提交 PR。
+
+| 文件 | 评审重点 |
+|---|---|
+| [kvclient-ascend-candidate.yml](https://github.com/xiaotangyuan528/unified-cache-management/blob/ff5988e3926da9a19cf25f8ce3437bd8525e273e/.github/workflows/kvclient-ascend-candidate.yml) | 候选标签、构建提交和官方源码提交一致，构建只读，仅预发布任务有写权限。Fork 模板的 `SDK_SHA` 由蓝区出包端在打标签前写入。移交前与社区确认标签权限和源码选择规则 |
+| [Dockerfile.ascend](https://github.com/xiaotangyuan528/unified-cache-management/blob/ff5988e3926da9a19cf25f8ce3437bd8525e273e/.github/kvclient/Dockerfile.ascend) | 构建镜像及依赖、ARM64 和 Python ABI、只导出候选及校验材料 |
+| [build_ascend.py](https://github.com/xiaotangyuan528/unified-cache-management/blob/ff5988e3926da9a19cf25f8ce3437bd8525e273e/.github/kvclient/build_ascend.py) | 从同一源码构建两部分，在独立目录编译 KV Client，检查入包库和适配层的符号是否相容 |
+
+[根目录 CMake](https://github.com/ModelEngine-Group/unified-cache-management/blob/7c9da9bf6fa0b5ae01edb306c5cd82697a486ac2/CMakeLists.txt#L21)默认打开注册优化。[KV Client 子目录](https://github.com/ModelEngine-Group/unified-cache-management/blob/7c9da9bf6fa0b5ae01edb306c5cd82697a486ac2/kv_semantics/src/common/runtime/ascend/CMakeLists.txt#L13-L15)仅在选项成立时定义宏，[源码](https://github.com/ModelEngine-Group/unified-cache-management/blob/7c9da9bf6fa0b5ae01edb306c5cd82697a486ac2/kv_semantics/src/common/runtime/ascend/ascend_buffer.cc#L74-L86)据此选择注册接口。单独编译需用干净目录。验证时分别对照普通 UCM Wheel 与候选 Wheel，保留原有 UCM 工作流、头文件和基础构建参数。框架仓的补构建、站点参数和 A5 环境适配留在本仓。
 
 ## 2026-12-21 晚间复盘
 
@@ -137,7 +156,7 @@ A5 批次 `feea54f9-5195-4bcc-9e2b-4e8be8835867` 使用脚本模式、TP8、W8A8
 
 - 基础镜像 `quay.io/ascend/vllm-ascend:v0.30.0-a5`，现场为 ARM64、Python 3.12.16。已确认模块版本和权重加载，拆分算子兼容性仍需实跑。
 - 模型为 MiniMax-M2.7 W8A8-QuaRot，TP8，UCM Connector 经 KV Client 访问 FAKE。沿用 TC-02 的逐层写入、引擎重启、外部命中、逐层加载与回答校验。
-- [当前手动入口](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261221.3/manual-tc02.sh)固定运行代码与候选 `0.1.0rc11`。早期 A5 现场记录使用 rc10，第六和第七次使用独立诊断包。离线 DSH 自检只检查镜像工具。实际批次从 `DAILY_MODE=script` 起算，关闭通知、定时和发布。`TC02_TOOLS_ARCHIVE` 可指定已有工具包，仍会核对摘要。
+- [当前手动入口](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261222.1/manual-tc02.sh)默认使用已验证的候选 `0.1.0rc13`。早期 A5 现场记录使用 rc10，第六和第七次使用独立诊断包。离线 DSH 自检只检查镜像工具。实际批次从 `DAILY_MODE=script` 起算，关闭通知、定时和发布。`TC02_TOOLS_ARCHIVE` 可指定已有工具包，仍会核对摘要。
 - A5 默认共享。程序只检查已分配的卡，按最小空闲值减去预留量，再向下取整到 GiB，最后以配置的比例为上限。现场 76,658 MiB 的样本可用 66 GiB，换算为 0.515625。启动前仍要求每张卡至少空闲 75,776 MiB。快照在本轮 `hbm.json`，其他进程仍可能改变实际可用量。
 - 首次排查建议固定原比例对照，后续使用自动预算。以下命令任选一条，不并行运行。
 

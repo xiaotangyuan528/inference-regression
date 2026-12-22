@@ -104,7 +104,7 @@ def tail(path, positions, lines):
 def review(folder, report):
     """Only use archived inputs. A successful consistency check never authorizes publication."""
     status = execution_archive.verify(folder, report)
-    checked, proof, released = [], [], []
+    checked, proof, released, executions = [], [], [], {}
     cases = report.get("cases")
     if not isinstance(cases, dict):
         status, cases = "incomplete", {}
@@ -132,7 +132,8 @@ def review(folder, report):
             candidate = report["candidates"][kind]
             if candidate["source_sha"] != report["source"]:
                 raise ValueError("Candidate revision mismatch")
-            verify_case(folder, name, row, candidate, kind=kind, mode=report["mode"])
+            identifier = verify_case(folder, name, row, candidate, kind=kind, mode=report["mode"])
+            executions[name] = dict(runId=identifier, version=candidate["version"], source=candidate["source_sha"])
             proof.append(name)
             if not verified_session_resources(row, plan, report["exclusive"]):
                 raise ValueError("Incomplete resource evidence")
@@ -140,6 +141,8 @@ def review(folder, report):
         except (OSError, ValueError, TypeError, RuntimeError, KeyError, IndexError, AttributeError):
             status = "incomplete"
     return dict(status=status, plans=checked, caseStatus=report.get("caseStatus", "unknown"),
+                mode=report.get("mode"), runs=executions, serviceExitCode=report.get("serviceExitCode"),
+                notification=(report.get("notification") or {}).get("state", "unavailable"),
                 functionalEvidence=proof, resourcesReleased=released,
                 resourcePolicy="exclusive" if report.get("exclusive") is True else "shared",
                 trial=report.get("trial", True), rc=report.get("rc", {}).get("status", "unavailable"))
@@ -150,8 +153,15 @@ def show(args, root):
     if args.action == "report":
         if getattr(args, "verify", False):
             verification = review(folder, report)
+            ok = verification["status"] == "verified"
+            if getattr(args, "service", False):
+                import service_review
+                import tc02_acceptance
+                history = tc02_acceptance.history(Path(root), include_trials=True)
+                verification["service"] = service_review.inspect(folder, report, verification, history)
+                ok = ok and verification["service"]["result"] == "passed"
             print(json.dumps({"batch": folder.name, **verification}, ensure_ascii=False, indent=2))
-            return 0 if verification["status"] == "verified" else 2
+            return 0 if ok else 2
         print(json.dumps(report, ensure_ascii=False, indent=2))
         return 0
     status(folder, report)

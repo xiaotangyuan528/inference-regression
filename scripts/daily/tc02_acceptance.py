@@ -32,7 +32,7 @@ def receipt(folder, report):
         return False
 
 
-def history(root):
+def history(root, *, include_trials=False):
     """Keep the most recent real run, even if incomplete. Never cherry-pick an older success."""
     rows = []
     for folder in root.glob("batch.*"):
@@ -40,7 +40,8 @@ def history(root):
             continue
         try:
             report = document(folder / "summary.json")
-            if report.get("mode") == "check" or report.get("trial") or report.get("replayWheel") is not None:
+            if report.get("mode") == "check" or (not include_trials and
+                    (report.get("trial") or report.get("replayWheel") is not None)):
                 continue
             if report["batch"] != folder.name or not isinstance(report["started"], (int, float)):
                 raise ValueError("Unidentified batch")
@@ -215,11 +216,16 @@ def main():
                         help="Only batch IDs actually received by the operator")
     parser.add_argument("--batch", help="Recheck a named batch, default: most recent non-check run")
     parser.add_argument("--record", action="store_true", help="Save a separate report on full acceptance only")
-    parser.add_argument("--check-drill", type=float, metavar="START_TIME")
+    drills = parser.add_mutually_exclusive_group()
+    drills.add_argument("--check-drill", type=float, metavar="START_TIME")
+    drills.add_argument("--check-local-drill", type=float, metavar="START_TIME")
     args = parser.parse_args()
     try:
         archive = args.archive.resolve(strict=True)
-        if args.check_drill is not None:
+        if args.check_local_drill is not None:
+            from service_review import check_drill as check_local
+            result = check_local(history(archive, include_trials=True), args.config, args.check_local_drill)
+        elif args.check_drill is not None:
             result = check_drill(archive, args.config, args.check_drill)
         else:
             result = check(archive, args.config, args.received, args.batch)

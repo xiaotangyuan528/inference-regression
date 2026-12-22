@@ -41,6 +41,36 @@ class Rollout(unittest.TestCase):
             self.assertEqual(daily.main(["plan", "--config", str(self.site), *options]), 0)
         return json.loads(stdout.getvalue())
 
+    def test_named_wheel_trials_preserve_tc02_and_keep_other_connectors_out(self):
+        plan = self.preview("--group", "kvclient/ucm-next", "--replay-wheel", "0.1.0rc16")
+        self.assertEqual(plan["enabledCases"], ["TC-01", "TC-05"])
+        self.assertEqual(plan["scheduledCases"], ["TC-02"])
+        self.assertTrue(plan["trial"])
+        self.assertEqual(plan["trialGroup"], "kvclient/ucm-next")
+        for name in plan["enabledCases"]:
+            self.assertEqual(plan["cases"][name]["artifact"], "wheel")
+            self.assertEqual(plan["cases"][name]["backend"], "FAKE")
+        self.assertEqual(plan["cases"]["TC-01"]["transferMode"], "block")
+        self.assertEqual(plan["cases"]["TC-05"]["transferMode"], "direct_batch_write_layer_load")
+        all_ucm = self.preview("--group", "kvclient/ucm")
+        self.assertEqual(all_ucm["enabledCases"], ["TC-02", "TC-01", "TC-05"])
+        self.assertEqual(self.site.read_bytes(), self.initial)
+        self.assertEqual(self.preview()["enabledCases"], ["TC-02"])
+
+    def test_group_names_and_members_are_validated_before_running(self):
+        for group in ("kvclient/missing", "kvclient/../a", "kvclient", "../ucm", "other/ucm"):
+            with self.assertRaises(ValueError):
+                Selection(group=group).configure(self.site, self.initial)
+        with self.assertRaises(ValueError):
+            Selection(group="kvclient/ucm", cases=("TC-02",)).configure(self.site, self.initial)
+        (self.base / "kvclient").mkdir()
+        (self.base / "kvclient" / "groups.yaml").touch()
+        for members in ([], ["TC-02", "TC-02"], ["TC-99"]):
+            with patch.object(plans, "read", return_value={"ucm": members}):
+                with self.assertRaises(ValueError):
+                    daily.run_options.group_cases(dict(test_root=str(self.base), suites=["kvclient"],
+                                                       catalog={"TC-02": "kvclient"}), "kvclient/ucm")
+
     def test_catalog_preview_keeps_the_scheduled_subset_and_image_evidence_separate(self):
         original = self.preview()
         self.assertEqual(original["scheduledCases"], ["TC-02"])

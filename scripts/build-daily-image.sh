@@ -27,8 +27,13 @@ pins=$(python3 scripts/daily/toolchain.py)
 read -r node_pin dsh_pin wrapt_pin <<<"$pins"
 build=(--build-arg NODE_VERSION="$node_pin" --build-arg DSH_VERSION="$dsh_pin"
        --build-arg WRAPT_VERSION="$wrapt_pin" --build-arg ENGINE_IMAGE="$base" --label "kvclient.daily.base=$ENGINE_IMAGE" -t "$OUTPUT_IMAGE")
-# Only the 950 vLLM site requests the reviewed v0.30.0 kernel compatibility fix.
-if [[ ${UCM_INSTALL_ENVIRONMENT:-} == a5 ]]; then
+# Only the 950 vLLM profile requests the reviewed v0.30.0 kernel compatibility fix.
+# Existing single-model installers use the site default. Other profiles can request a plain layer.
+case "${1:-site}" in
+  site|plain) ;;
+  *) echo 'Usage: bash scripts/build-daily-image.sh [site|plain]' >&2; exit 2 ;;
+esac
+if [[ ${1:-site} == site && ${UCM_INSTALL_ENVIRONMENT:-} == a5 ]]; then
   build+=(--build-arg ASCEND_SWIGLU_FIX=1 --label kvclient.daily.swiglu_recipe=06aac4532fc338f4db85c4cc71a0d84074de5f15)
 fi
 if [[ -n ${UCM_DAILY_TOOLS_DIR:-} ]]; then

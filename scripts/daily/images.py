@@ -37,6 +37,13 @@ missing += [name for name in ("bash", "git", "timeout", "curl", "sha256sum", "fl
 if missing:
     sys.exit("Missing dependencies: " + ", ".join(missing))
 """
+    if case.get("image_recipe"):
+        # The reviewed compatibility layer is specific to v0.30.0. A new base needs a new profile.
+        probe += """
+from importlib.metadata import version
+if version("vllm-ascend").split("+", 1)[0] != "0.30.0":
+    sys.exit("The selected A5 image profile requires vllm-ascend 0.30.0")
+"""
     # The base probe has no tool layer, device, mount or external network.
     check = 'exec python "$@"'
     if prepared:
@@ -117,13 +124,16 @@ class Catalog:
         if (not isinstance(labels, dict) or labels.get("kvclient.daily.node") != pins["node"]
                 or labels.get("kvclient.daily.dsh") != pins["dsh"]):
             raise ValueError("Expected a prepared daily image. Check the pinned Node and DSH labels.")
+        recipe = case.get("image_recipe")
+        if labels.get("kvclient.daily.swiglu_recipe") != recipe:
+            raise ValueError("镜像兼容层与当前环境和引擎不匹配，请核对 kvclient.daily.swiglu_recipe")
         spec = connector_adapters.artifact(case)
         if spec.image_label:
             if not interface or labels.get(spec.image_label) != interface:
                 raise ValueError("Image Mooncake revision mismatch")
         else:
             interface = None
-        key = ("deps", image, case["engine"], case["connector"], interface)
+        key = ("deps", image, case["engine"], case["connector"], interface, recipe)
         if not local_only:
             self.once(key, dependencies, image, case, interface)
         return image

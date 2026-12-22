@@ -92,6 +92,26 @@ class DailyEntry(unittest.TestCase):
             with self.assertRaises(ValueError):
                 releases.stage("wheel", item, self.fixture / "changed", "a"*40, None, staged=self.root)
 
+    def test_replay_uses_only_trusted_kit_digests_without_mutating_site(self):
+        with patch.object(daily.subprocess, "run") as start:
+            for version, digest in daily.wheel_catalog.catalog().items():
+                daily.main(["replay", version, "--case", "TC-02", "--check"])
+                args = start.call_args.args[0]
+                self.assertIn("UCM_DAILY_WHEEL_MANIFEST_SHA256=" + digest, args)
+                self.assertIn("UCM_RC_PUBLISH=0", args)
+                self.assertIn("UCM_NOTIFY_WHEN=off", args)
+                self.assertNotIn("UCM_DAILY_INSECURE_DOWNLOADS=1", args)
+                self.assertEqual(args[-7:], ["--check", "--replay-wheel", version,
+                                             "--manifest-sha256", digest, "--case", "TC-02"])
+            start.reset_mock()
+            with self.assertRaises(ValueError):
+                daily.main(["replay", "0.1.0rc99999"])
+            with self.assertRaises(ValueError):
+                daily.main(["report", "--service", "--verify", "--archive", str(self.root)])
+            start.assert_not_called()
+            daily.main(["drill"])
+            self.assertEqual(start.call_args.args[0][-1], "drill-local")
+
     def test_pinned_revision_no_api_no_release_and_dynamic_resource_recheck(self):
         config = self.root / "site.json"
         config.write_text(json.dumps(dict(version=2, mode="script", images={"minimax": "sha256:" + "a"*64})))

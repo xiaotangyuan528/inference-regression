@@ -130,6 +130,20 @@ class FirstInstall(unittest.TestCase):
             self.assertEqual(inputs["UCM_INSTALL_UNATTENDED"], "1")
             self.assertEqual(inputs["UCM_INSTALL_IMPORT_PROXY"], "1")
 
+    def test_versioned_pin_is_unattended_and_does_not_overwrite_a_site(self):
+        self.network.side_effect = self.serve
+        with patch.object(bootstrap, "check_host"), patch.object(bootstrap, "prepare", return_value=0) as prepare:
+            self.assertEqual(bootstrap.main(["--environment", "a5", "--mode", "script",
+                                             "--pin-wheel", "0.1.0rc16"]), 0)
+            self.assertEqual(prepare.call_args.kwargs["UCM_INSTALL_PIN_WHEEL"], "0.1.0rc16")
+            self.assertEqual(prepare.call_args.kwargs["UCM_INSTALL_UNATTENDED"], "1")
+            with self.assertRaises(ValueError):
+                bootstrap.main(["--pin-wheel", ""])
+        self.config.mkdir()
+        (self.config / "nightly.json").write_text("{}")
+        with self.assertRaisesRegex(ValueError, "已有站点"):
+            bootstrap.main(["--pin-wheel", "0.1.0rc16"])
+
     def test_install_pin_never_rewrites_an_existing_site(self):
         for extra in (["--check"], ["--verify-only"], ["--download-only"], ["--site", str(self.config)]):
             with self.assertRaisesRegex(ValueError, "新装"):

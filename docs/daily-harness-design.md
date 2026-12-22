@@ -7,8 +7,16 @@
 | 项目 | 汇报内容 |
 |---|---|
 | **目标** | 1. 每日使用最新源码对应的候选包验证 KV Client 核心功能，失败时可定位到版本、请求和步骤。<br>2. 在已有执行能力内，新增、停用或删除用例只改测试目录。不同环境复用同一套调度、执行、验收和归档机制。 |
-| **进展** | 1. 首批 5 组用例均已配置，当前只启用 TC-02。A5 950PR 共享八卡、脚本编排、MiniMax-M2.7 W8A8-QuaRot、UCM Connector 和 KV Client FAKE 已用 rc13 跑通逐层写入、重启回读。写入 4/4，回读 6/6。<br>2. 日常出包在个人 Fork 中单独编译 KV Client，不调整 UCM 根构建。新源码 rc14 已完成 ARM64 出包、下载和选包核验。 |
-| **下一步计划** | 1. 在 A5 新装站点复跑 rc13，再用同样的验收标准验证 rc14。A2 的 TC-02 仍待实机验收。<br>2. 长期站点恢复可信下载，确认独占窗口、调度、故障后恢复和通知收件。全流程通过后再接入蓝区飞书通知。<br>3. 其余四组独立验证，通过一组再加入一组。共享试跑不授权发布。 |
+| **进展** | 1. 每日清单只启用 TC-02。A5 950PR 八卡共享、脚本模式、MiniMax-M2.7 W8A8-QuaRot 通过 rc13 的逐层写入 4/4 及重启回读 6/6。另一次系统服务执行也返回成功，通知关闭。<br>2. 已从官方源码独立编译 KV Client 并和配套 UCM 组成候选 Wheel。rc16 完成 ARM64 出包、按提交选包和下载校验。 |
+| **下一步计划** | 1. 在现有站点复验 rc16，核对服务归档、定时来源和故障恢复。A2 的 TC-02 另需实测。<br>2. 长期站点用可信证书按源码提交选包，核实独占窗口、DSH 和通知收件。全流程通过后再接入蓝区飞书。<br>3. 先独立试跑 TC-01、TC-05，通过后逐组加入。Mooncake 两组暂缓。 |
+
+### 2026-12-22　候选包、系统服务与扩展用例
+
+- **实机进展**。A5 日志中 `kvclient-daily.service` 已正常退出，`TC-02=0`、`DAILY_STATUS=passed`、`NOTIFICATION=disabled`。该片段缺少包清单、批次号和触发来源，不能归入某一新版本或计作凌晨自动触发。
+- **出包边界**。个人 Fork 的 [KV Client 构建入口](https://github.com/xiaotangyuan528/unified-cache-management/commit/ff5988e3926da9a19cf25f8ce3437bd8525e273e) 使用干净的 `kv_semantics` CMake 默认值。Fork 主任务返回 Actions 禁用时，由[补构建工作流](../.github/workflows/kvclient-wheel-recovery.yml)核对标签和源码提交后出包。[rc16 构建记录](https://github.com/xiaotangyuan528/inference-regression/actions/runs/50956003950)与[下载页](https://github.com/xiaotangyuan528/unified-cache-management/releases/tag/kvclient-ascend-0.1.0rc16)对应上游 `7c9da9bf`。上游再次合入后，日常任务要求匹配新提交的包，显式复验仍按指定版本执行。
+- **部署和验收**。新装、升级、单次运行共用[可信清单目录](../config/wheel-replays.json)与[已验证基线](../config/trial-candidates.json)。[操作说明](tc02-download.md#站点验收与恢复)给出单次复验、故障演练、服务日志与定时证据核对。共享卡、固定包和关闭证书检查的批次均不用于正式放行。
+- **扩展验证**。[临时分组](../testcases/kvclient/groups.yaml)与[每日清单](../testcases/kvclient/suite.yaml)分开。已核对 rc16 对应的 vLLM 整块回调、SGLang Direct Linker 批量写和逐层读接口。镜像、权重和回读证据仍需实机验收。
+- **离线验证**。Linux 上执行 `bash scripts/check-daily-offline.sh --dsh`，383 项 Python、17 项 Node 测试通过。DSH 本地回环按 TC-02 和扩展示例分别执行 7 次和 10 次决策。未访问现场模型网关。操作指南和服务验证区分脚本与 DSH 证据。
 
 ### 2026-12-21 晚间　A5 使用 rc13 通过，日常出包切换到独立 KV Client 构建
 
@@ -54,7 +62,7 @@ A5 脚本试跑 `6e8c1aca-edb8-42b5-83d0-12cbb337ecb3` 已加载 54 个分片，
 
 ### 2026-12-21　统一部署入口
 
-本次打包用同一个 Git bundle 生成安装器、升级包和[手动试跑入口](tc02-download.md)。手动入口在新目录运行，不再单独向 GitHub 拉取框架源码。该入口固定使用脚本模式和 rc13。安装时也可明确固定同一版本，未固定时按站点选包。显式复跑可附加清单摘要。新装默认共享，已有站点沿用原策略。离线核对了版本、摘要、错误清单拦截和入口参数，未接入 A2、A5 真机。
+本次打包用同一个 Git bundle 生成安装器、升级包和[手动试跑入口](tc02-download.md)。手动入口在新目录运行，不再单独向 GitHub 拉取框架源码。该入口使用脚本模式，默认 rc13，可指定收录的候选版本。安装时也可明确固定同一版本，未固定时按站点选包。显式复跑可附加清单摘要。新装默认共享，已有站点沿用原策略。离线核对了版本、摘要、错误清单拦截和入口参数，未接入 A2、A5 真机。
 
 ### 2026-12-21　前版 A2 联调与独立分支
 
@@ -358,7 +366,7 @@ python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 
 ## 05 下一步计划
 
-**2026-12-21 框架审查已完成，代码改造尚未开始。** 基于 [443767d](https://github.com/xiaotangyuan528/inference-regression/commit/443767de865b8b7ff4105def4c66b05961edb68d) 记录了 8 项离线对照和 12 项待办，详见[解耦审查与实施清单](daily-decoupling-review.md#9-问题清单与实施顺序)。本次优先级仅用于后续重构。手动跑通 TC-02 并保留成功报告后即可开始对照，定时验收、通知送达和 RC 放行分别核对。
+已按[解耦审查与实施清单](daily-decoupling-review.md#9-问题清单与实施顺序)分离用例与环境、批次选包、镜像准备和结果验收。各项改造以离线回归和实机证据分开记录。当前优先核实 A5 新包与定时服务，A2 适配可独立推进。
 
 | 顺序 | 执行内容 | 完成依据 |
 |---|---|---|

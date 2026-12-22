@@ -7,6 +7,25 @@ import matrix
 import plans
 
 
+def group_cases(cfg, group):
+    """Resolve an explicit suite/group without evaluating other trial groups."""
+    suite, separator, name = group.partition("/")
+    if (not separator or not plans.NAME.fullmatch(suite) or not plans.NAME.fullmatch(name)
+            or suite not in cfg.get("suites", [])):
+        raise ValueError("--group 需要已配置的套件和分组，如 kvclient/ucm")
+    root = Path(cfg["test_root"])
+    path = plans.beneath(root, suite, "groups.yaml")
+    if not path.is_file():
+        raise ValueError(f"{suite} 缺少 groups.yaml")
+    mapping = plans.read(path)
+    if name not in mapping:
+        raise ValueError(f"{suite}/groups.yaml 未定义分组 {name}")
+    members = plans.names(mapping[name], plans.CASE_ID, group)
+    if any(cfg["catalog"].get(member) != suite for member in members):
+        raise ValueError(f"{group} 包含不在该套件中的用例")
+    return members
+
+
 @dataclass(frozen=True)
 class Selection:
     cases: tuple = ()
@@ -16,10 +35,11 @@ class Selection:
     shared: bool = False
     wheel_only: bool = False
     all_cases: bool = False
+    group: str = ""
 
     @property
     def trial(self):
-        return bool(self.cases or self.version or self.local or self.shared or self.all_cases)
+        return bool(self.cases or self.version or self.local or self.shared or self.all_cases or self.group)
 
     def site_selection(self, env):
         version = env.get("UCM_DAILY_REPLAY_WHEEL", "")
@@ -34,7 +54,9 @@ class Selection:
 
     def configure(self, config, raw):
         cfg = plans.load(config, raw, shared=self.shared)
-        if self.cases or self.all_cases:
+        if self.group and (self.cases or self.all_cases):
+            raise ValueError("--group 不能与 --case、--all 同用")
+        if self.cases or self.all_cases or self.group:
             cfg = dict(cfg, scheduled_cases=list(matrix.enabled_cases(cfg)))
         if self.all_cases:
             if self.cases:
@@ -42,6 +64,8 @@ class Selection:
             # Keep the regular order first. Disabled drafts never change the persistent rollout.
             active = cfg["scheduled_cases"]
             cfg = dict(cfg, enabled_cases=active + [name for name in matrix.catalog(cfg) if name not in active])
+        if self.group:
+            cfg = dict(cfg, enabled_cases=group_cases(cfg, self.group))
         if self.cases:
             cases = plans.names(list(self.cases), plans.CASE_ID, "cases")
             if not set(cases) <= set(matrix.catalog(cfg)):
@@ -74,6 +98,7 @@ def arguments(parser, *, allow_all=True):
     parser.add_argument("--shared", action="store_true", help="本轮允许共享已分配的卡，默认沿用站点策略")
     scope = parser.add_mutually_exclusive_group()
     scope.add_argument("--case", action="append", dest="case_ids", metavar="ID", help="本轮用例，可重复指定")
+    scope.add_argument("--group", help="临时选择套件下的分组，如 kvclient/ucm-next")
     if allow_all:
         scope.add_argument("--all", action="store_true", dest="all_cases", help="仅预览或预检全部用例，不修改每日清单")
     group = parser.add_mutually_exclusive_group()
@@ -84,9 +109,12 @@ def arguments(parser, *, allow_all=True):
 
 
 def parse(args):
+    group = getattr(args, "group", None)
+    if group is not None and not group.strip():
+        raise ValueError("--group 不能为空")
     for value in (args.version, args.replay_wheel, args.local, args.manifest_sha256):
         if value is not None and not value.strip():
             raise ValueError("候选包选项不能为空")
     return Selection(tuple(args.case_ids or ()), args.version or args.replay_wheel or "",
                      args.local or "", args.manifest_sha256 or "", args.shared, bool(args.replay_wheel),
-                     getattr(args, "all_cases", False))
+                     getattr(args, "all_cases", False), group or "")
