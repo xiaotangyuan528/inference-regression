@@ -18,22 +18,23 @@ vLLM-Ascend → UCM → KV Client → FAKE。缓存方式为非逐层（整 Bloc
 
 ## 独立试跑
 
-下载[试跑包 20261223.1](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc01-a5-20261223.1)并按发布说明核对 SHA-256。宿主机需要 Python 3.9 及以上、Git、Docker、昇腾驱动和 `npu-smi`。该版本需要 Docker 可拉取固定基础镜像或已在本地具备该镜像。以下以 A5 现场的嵌套权重目录为例。
+下载[试跑包 20261223.2](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc01-a5-20261223.2)并按发布说明核对 SHA-256。宿主机需要 Python 3.9 及以上、Git、Docker、昇腾驱动和 `npu-smi`。已有本地基础镜像时直接使用。以下示例适用于终端可联网、Docker 拉取超时的 A5。
 
 ```bash
-python3 run-tc01.pyz --model /home/models/DeepSeek-V4.1-Flash/deepseek-ai/DeepSeek-V4___1-Flash
+python3 run-tc01.pyz --image-cache /home/tc01-image-cache
 ```
 
 - `--plan` 只预览编排和用例，不访问网络、Docker 或 NPU。`--check` 准备镜像并做环境与当日包预检，不启动推理。默认直接运行用例，每次都创建新目录。
 - `--work-root` 可指定已有的工作盘父目录，默认 `/home`。已有本次生成的成品镜像时，传入 `--image sha256:完整镜像ID` 复用。`TRIAL_IMAGE` 对应本机 Docker 镜像库中的 `kvclient-daily:trial-…`，用 `docker image ls --no-trunc kvclient-daily` 查看。首次构建复用 [ARM64 工具归档](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261223.1)中的 Node、DSH、wrapt，支持用 `--tools-archive` 指定相同归档。只提取工具并核对摘要。
 
-以下为开发分支的本地改进，已发布的 `20261223.1` 试跑包尚未包含。
+`20261223.2` 增加模型目录识别和镜像续传。已发布的 `20261223.1` 入口没有 `--image-cache` 参数。
 
 - 现场若只有外层 `config.json`，内层为 `deepseek-ai/DeepSeek-V4___1-Flash` 和指向它的软链接，默认命令会选中内层。也可以直接指定 `--model /home/models/DeepSeek-V4.1-Flash/deepseek-ai/DeepSeek-V4___1-Flash`。
-- 若终端可以读取 Quay 而 Docker 拉取超时，使用 `python3 run-tc01.pyz --image-cache /home/tc01-image-cache`。同一缓存目录请勿并行写入。缓存目录由本人管理，父目录需存在。缺少本地基础镜像时，直接使用终端网络下载同一固定镜像。复跑指定同一目录可复用已核对的层并尝试续传。请预留约 9.3 GiB 下载空间以及 Docker 解包和构建空间。
+- 若已用 curl 下载了一部分，传入原有 `image-cache` 目录。同一缓存目录请勿并行写入。缓存目录由本人管理，父目录需存在。缺少本地基础镜像时，直接使用终端网络下载同一固定镜像。复跑指定同一目录可复用已核对的层并尝试续传。请预留约 9.3 GiB 下载空间以及 Docker 解包和构建空间。
+- 中断后保留文件名为 `摘要.part` 的断点，连接重置等临时错误最多尝试 12 轮。若代理拒绝 Range 请求，保留断点并退出。文件大小和 SHA-256 通过后再导入。
 - 优先使用系统证书或 `UCM_CA_BUNDLE`。仅在未指定 CA 且 curl 返回 60 时，对固定摘要的公开镜像文件重试，限定 HTTPS，下载后逐层核对 SHA-256。导入不改旧标签、Docker 代理或服务。启动前仍要验证固定镜像 ID、系统及架构。
 
-两种入口都使用以下运行规则。
+用例执行与验收
 
 - 使用北京时间当天最新有效的 A5 Nightly。当天没有包、证书例外下没有匹配的独立摘要、包身份或附件不匹配时停止。不会自动改用 A2 或历史 RC。
 - 入口依次调用 `nightly.py`、Docker 宿主机入口、容器内 Workflow。模式为 `script`，不使用真实 DSH 网关。镜像自检使用本地模拟响应。不安装系统服务、不通知、不发布、不改每日清单。

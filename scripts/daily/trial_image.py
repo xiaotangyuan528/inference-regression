@@ -8,10 +8,14 @@ import re
 import subprocess
 import sys
 import tarfile
+import time
 
 REGISTRY = "quay.io/ascend/vllm-ascend"
 ROOT = "https://quay.io/v2/ascend/vllm-ascend"
 MANIFEST = "application/vnd.docker.distribution.manifest.v2+json"
+# DNS, connect, short reads, timeouts, TLS handshakes and broken HTTP streams.
+TRANSIENT = {5, 6, 7, 18, 28, 35, 52, 55, 56, 92}
+MAX_ATTEMPTS = 12
 
 
 def matches(path, sha, size):
@@ -22,6 +26,40 @@ def matches(path, sha, size):
         for block in iter(lambda: stream.read(4 << 20), b""):
             digest.update(block)
     return digest.hexdigest() == sha
+
+
+def transfer(cmd, url, part, size, ca):
+    """Resume from the actual file size after a disconnect, including curl 56."""
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        offset = part.stat().st_size if part.exists() else 0
+        if size and offset >= size:
+            return  # fetch always checks size and digest before use
+        resume = bool(size and offset)
+        if resume:
+            print(f"断点续传 {part.name[:12]}，已下载 {offset} / {size} 字节")
+        result = subprocess.run([*cmd, "-o", str(part), *(["-C", "-"] if resume else []), url])
+        code = result.returncode
+        if code == 60 and not ca and "-k" not in cmd:
+            print("公开镜像证书不受信任，仅本次固定摘要下载跳过证书检查，仍逐层核对 SHA-256。")
+            cmd.append("-k")
+            if attempt < MAX_ATTEMPTS:
+                continue
+        if code == 33 and resume:
+            raise ValueError(f"服务器或代理拒绝续传，保留 {part}。请换用支持 Range 的网络后重试")
+        if code not in TRANSIENT:
+            result.check_returncode()
+        received = part.stat().st_size if part.exists() else 0
+        if size and received >= size:
+            return
+        if code == 0 and not size:
+            return
+        if code == 0 and received <= offset:
+            raise ValueError(f"镜像层没有新增数据，保留断点 {part}（{received} 字节）")
+        if attempt == MAX_ATTEMPTS:
+            raise ValueError(f"镜像下载中断，尝试 {attempt} 次后仍未完成，保留 {part}（{received} 字节）")
+        reason = f"curl {code}" if code else "文件未收全"
+        print(f"镜像下载中断（{reason}），将进行第 {attempt + 1}/{MAX_ATTEMPTS} 次尝试。")
+        time.sleep(min(2 ** attempt, 15))
 
 
 def fetch(cache, digest, size=None):
@@ -46,25 +84,13 @@ def fetch(cache, digest, size=None):
     progress = ["--progress-bar"] if sys.stderr.isatty() and size and size >= 1 << 20 else ["-sS"]
     cmd = ["curl", "-q", "-fL", *progress, "--proto", "=https", "--proto-redir", "=https",
            "--connect-timeout", "15", "--max-time", "7200", "--speed-time", "90",
-           "--speed-limit", "1024", "--retry", "2", "--max-filesize", str(size or (2 << 20)),
-           "-o", str(part)]
+           "--speed-limit", "1024", "--retry", "2", "--max-filesize", str(size or (2 << 20))]
     if size is None:
         cmd.extend(["-H", "Accept: " + MANIFEST])
     ca = os.getenv("UCM_CA_BUNDLE")
     if ca:
         cmd.extend(["--cacert", ca])
-    resume = part.exists() and part.stat().st_size > 0
-    while True:
-        result = subprocess.run([*cmd, *(["-C", "-"] if resume else []), url])
-        if result.returncode == 60 and not ca and "-k" not in cmd:
-            print("公开镜像证书不受信任，仅本次固定摘要下载跳过证书检查，仍逐层核对 SHA-256。")
-            cmd.append("-k")
-        elif result.returncode in (22, 33) and resume:
-            print("代理不支持续传或拒绝了分段请求，尝试从头下载本层。")
-            resume = False
-        else:
-            result.check_returncode()
-            break
+    transfer(cmd, url, part, size, ca)
     if not matches(part, sha, size):
         part.unlink(missing_ok=True)
         raise ValueError(f"镜像文件大小或摘要不符 {digest}，已阻止导入")

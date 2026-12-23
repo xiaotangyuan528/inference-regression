@@ -46,18 +46,57 @@ class TrialImage(unittest.TestCase):
             self.assertEqual(self.fetch().read_bytes(), self.layer)
             run.assert_not_called()
 
-    def test_range_failure_restarts_one_layer_and_pins_https(self):
-        self.part.write_bytes(b"test")
+    def test_broken_stream_resumes_at_last_written_byte(self):
+        offsets = []
+
         def transfer(cmd):
             self.assertEqual(cmd[-1], trial_image.ROOT + "/blobs/" + self.key)
             self.assertEqual(cmd[cmd.index("--proto-redir") + 1], "=https")
-            if "-C" in cmd:
-                return subprocess.CompletedProcess(cmd, 33)
-            self.part.write_bytes(self.layer)
-            return subprocess.CompletedProcess(cmd, 0)
-        with patch("subprocess.run", side_effect=transfer) as run:
+            self.assertEqual(Path(cmd[cmd.index("-o") + 1]), self.part)
+            offset = self.part.stat().st_size if self.part.exists() else 0
+            offsets.append(offset)
+            self.assertEqual("-C" in cmd, offset > 0)
+            if offset:
+                self.assertEqual(cmd[cmd.index("-C") + 1], "-")
+            with self.part.open("ab") as f:
+                f.write(self.layer[offset:offset + 3])
+            return subprocess.CompletedProcess(cmd, [56, 18, 0, 0][len(offsets) - 1])
+
+        with patch("subprocess.run", side_effect=transfer), patch("trial_image.time.sleep") as wait:
             self.assertEqual(self.fetch().read_bytes(), self.layer)
-            self.assertEqual(run.call_count, 2)
+        self.assertEqual(offsets, [0, 3, 6, 9])
+        self.assertEqual(wait.call_count, 3)
+        self.assertFalse(self.part.exists())
+
+    def test_rejected_range_does_not_erase_existing_data(self):
+        self.part.write_bytes(b"test")
+        for code, error in [(33, ValueError), (22, subprocess.CalledProcessError),
+                            (23, subprocess.CalledProcessError), (0, ValueError)]:
+            with self.subTest(code=code), patch("subprocess.run", return_value=subprocess.CompletedProcess([], code)) as run:
+                with self.assertRaises(error):
+                    self.fetch()
+                run.assert_called_once()
+                self.assertEqual(self.part.read_bytes(), b"test")
+                self.assertFalse(self.blob.exists())
+
+    def test_failure_limit_preserves_partial_for_next_run(self):
+        self.part.write_bytes(b"test")
+        with patch("subprocess.run", return_value=subprocess.CompletedProcess([], 56)) as run, \
+                patch("trial_image.time.sleep") as wait, patch("trial_image.MAX_ATTEMPTS", 3):
+            with self.assertRaisesRegex(ValueError, "尝试 3 次"):
+                self.fetch()
+            self.assertEqual((run.call_count, wait.call_count), (3, 2))
+        self.assertEqual(self.part.read_bytes(), b"test")
+        self.assertFalse(self.blob.exists())
+
+    def test_final_stream_error_is_accepted_only_with_complete_digest(self):
+        def finish(cmd):
+            self.part.write_bytes(self.layer)
+            return subprocess.CompletedProcess(cmd, 56)
+
+        with patch("subprocess.run", side_effect=finish) as run:
+            self.assertEqual(self.fetch().read_bytes(), self.layer)
+            run.assert_called_once()
 
     def test_tls_exception_cannot_bypass_digest_or_custom_ca(self):
         def transfer(cmd):
