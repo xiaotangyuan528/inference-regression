@@ -77,6 +77,15 @@ python3 -u run-tc04.pyz --image "$image"
 | TC-04 | 用 [B051 动态加载器](https://github.com/sgl-project/sglang/blob/2e4eebbc580228a41622b35b9e73b92d574b2714/python/sglang/srt/mem_cache/unified_cache/linker_factory.py)和 [Mooncake Direct Linker](https://github.com/sgl-project/sglang/blob/2e4eebbc580228a41622b35b9e73b92d574b2714/python/sglang/srt/mem_cache/storage/mooncake_store/mooncake_direct_linker.py) 的卸载与预取队列逻辑。无写入任务的进程返回成功未计有效写入。实际期望 176 字节时，176 通过，175 和空结果记录加载错误。 |
 | TC-05 | 用 B051 动态加载器及 23 日 Wheel 中的 `UcmDirectLinker` 和 `UcmDirectStoreAdapter` 校验配置、提交、等待。模拟 8 个 rank 各 1 次批量卸载、78 层加载，总计 632 条完成事件。等待抛错和空任务均未追加成功记录。 |
 
-已核对插件中 `libkv_transport.so` 的注册接口为 `aclrtHostRegister`。SGLang 基础镜像的清单、配置、Ubuntu 基础层、Mooncake 包层和 SGLang 源码层已按摘要核验。尚未完整构建 A5 成品镜像。三组仍需现场核对驱动、加载真实权重、实测读写和复跑。启动包不改每日清单，DSH 真网关不在本次验收范围内。
+### TC-03、TC-04 的 Mooncake 构建与插件复核
+
+| 检查项 | 2026-12-23 离线结果 |
+|---|---|
+| 镜像打包路径 | 按[构建脚本](../docker/mooncake/build-store.sh)的选项，在固定 Store 提交、pybind11 子模块和 yalantinglibs 源码上生成 Linux ARM64 目标，再运行 `ninja -n mooncake_master store engine`。脚本复制的 8 个二进制文件均有生成目标，另 3 个 Python 文件均存在。使用交叉配置和替代的 CANN、系统依赖，未执行编译和链接。 |
+| 插件接口 | 校验 rc4 归档摘要 `2312f8b693b417cab8f6e2dcd793a5265e9ab74401d994a078df6357d9c5f892`。按[固定头文件](https://github.com/nrj868/Mooncake/blob/80cfb69d8e04fc5a1c0c3ddcda628b95fbc1fb1c/mooncake-store/include/storage/external/external_store_plugin.h)核对 ARM64 插件入口和 11 个回调指针。仍需实际加载并执行读写。 |
+| 与 A5 已通过版本的关系 | rc4 插件和[TC-02 的 rc13 Wheel](tc02-a5-trial.md)均取自 KV Client 提交 `9ab97778`。两个包中 `libkv_client.so`、`libkv_metrics.so`、`libkv_transport.so` 的 `.text` 逐库一致，22 个 ACL 依赖相同，均使用 `aclrtHostRegister`。仅 metrics 库整文件相同。两组 Mooncake 仍需分别验证初始化。 |
+| 镜像依赖 | vLLM-Ascend 和 SGLang 两个锁定镜像的 Ubuntu 22.04 基础层均覆盖上述插件及配套库要求的 23 个系统运行库版本标记。SGLang 的镜像清单、配置、Ubuntu 基础层、Mooncake 包层和 SGLang 源码层已按摘要核验。 |
+
+尚未完整构建 A5 成品镜像。三组仍需现场核对驱动、加载真实权重、实测读写和复跑。启动包不改每日清单，DSH 真网关不在本次验收范围内。
 
 源码入口为 [打包](../scripts/daily/package_trial.py)、[单组入口](../scripts/daily/manual_trial.py)、[Mooncake 环境](../scripts/daily/trial_mooncake.py)、[引擎适配](../tasks/daily/engine_adapters.py)、[证据复核](../scripts/daily/case_evidence.py)。回归覆盖[用例与证据](../tests/test_a5_trials.py)和[镜像及临时服务](../tests/test_a5_trial_support.py)。
