@@ -110,6 +110,7 @@ def main(argv=None):
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--pin-wheel", metavar="VERSION", help="安装后固定随包收录的 Wheel，仅用于联调")
     selection.add_argument("--follow-latest", action="store_true", help="取消固定 Wheel 并恢复证书校验")
+    selection.add_argument("--nightly", action="store_true", help="按已安装站点的环境选取当天最新 Nightly")
     weights = parser.add_mutually_exclusive_group()
     weights.add_argument("--case-model", dest="by_case", action="append", metavar="ID=/path",
                          help="逐组指定宿主机模型目录，可重复指定不同用例编号")
@@ -127,14 +128,14 @@ def main(argv=None):
             seen.add(name)
     if args.verify_only and (args.run or args.notify or args.model or args.by_case
                              or args.import_https_proxy or args.insecure_downloads
-                             or args.pin_wheel is not None or args.follow_latest):
+                             or args.pin_wheel is not None or args.follow_latest or args.nightly):
         raise ValueError("--verify-only 仅校验更新包，请单独使用")
     pins, data = read_kit(Path(sys.argv[0]))
     if args.pin_wheel is not None and (not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+rc[0-9]+", args.pin_wheel)
             or args.pin_wheel not in pins.get("versions", [])):
         raise ValueError("更新包未收录此 Wheel，保留站点原状")
-    if args.follow_latest and args.insecure_downloads:
-        raise ValueError("--follow-latest 需要证书校验，不接受 --insecure-downloads")
+    if (args.follow_latest or args.nightly) and args.insecure_downloads:
+        raise ValueError("--follow-latest 和 --nightly 不接受 --insecure-downloads")
     print("更新目标", pins["target"], flush=True)
     if args.verify_only:
         return 0
@@ -175,6 +176,8 @@ def main(argv=None):
         options += ["--pin-wheel", args.pin_wheel]
     if args.follow_latest:
         options.append("--follow-latest")
+    if args.nightly:
+        options.append("--nightly")
     if args.insecure_downloads:
         if not pins.get("wheel"):
             raise ValueError("此更新包未提供可信 Wheel 清单摘要，需使用可信 CA")

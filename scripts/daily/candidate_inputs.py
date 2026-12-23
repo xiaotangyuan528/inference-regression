@@ -93,11 +93,12 @@ def stage(result, kinds, directory, interface, pins, options, mirror):
             continue
         try:
             item = result["candidates"][kind]
-            releases.stage(kind, item, directory / kind,
-                           result["source"], interface,
-                           **({"manifest_sha": pins[kind]} if pins else {}),
-                           **({"staged": Path(options.local)} if options.local else {}),
-                           **({"mirror": mirror} if mirror else {}))
+            verified = releases.stage(kind, item, directory / kind, result["source"], interface,
+                                      **({"manifest_sha": pins[kind]} if pins else {}),
+                                      **({"staged": Path(options.local)} if options.local else {}),
+                                      **({"mirror": mirror} if mirror else {}))
+            if "nightly" in item and verified is False:
+                result["downloadTlsVerified"] = False
             repo["download"] = "verified"
         except Exception as exc:
             message = delivery.problem(exc) if isinstance(exc, STAGE_ERRORS) else type(exc).__name__

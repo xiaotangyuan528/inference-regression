@@ -10,6 +10,15 @@
       "cann": "9.1.0",
       "builder_digest": "sha256:7f4a0c0454393a99b696b7b941ae855a97928a470a659b4c0159c25bc54aa00f",
       "runtime_digest": "sha256:7f4a0c0454393a99b696b7b941ae855a97928a470a659b4c0159c25bc54aa00f"
+    },
+    "a5": {
+      "variant": "a5",
+      "chip": "A5",
+      "cann": "9.1.0",
+      "builder_digest": "sha256:7f4a0c0454393a99b696b7b941ae855a97928a470a659b4c0159c25bc54aa00f",
+      "runtime_digest": "sha256:7f4a0c0454393a99b696b7b941ae855a97928a470a659b4c0159c25bc54aa00f",
+      "ucm_register_pin": true,
+      "kv_client_register_pin": false
     }
   }
 }

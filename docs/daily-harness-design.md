@@ -7,16 +7,14 @@
 | 项目 | 汇报内容 |
 |---|---|
 | **目标** | 1. 每日使用最新源码对应的候选包验证 KV Client 核心功能，失败时可定位到版本、请求和步骤。<br>2. 在已有执行能力内，新增、停用或删除用例只改测试目录。不同环境复用同一套调度、执行、验收和归档机制。 |
-| **进展** | 1. 每日清单只启用 TC-02。旧版框架在 A5 950PR 共享八卡上以脚本模式运行 MiniMax-M2.7 W8A8-QuaRot，rc13 的逐层写入通过 4/4 项检查，重启回读通过 6/6 项检查。另一次系统服务执行也返回成功，通知关闭。<br>2. rc16 已完成 ARM64 出包、按提交选包和下载校验。<br>3. [按站点组装用例的改造](daily-decoupling-review.md#本轮五项复核)已合入 `main`，完成离线验证，实机对照待补。 |
-| **下一步计划** | 1. 完成独立出包 Workflow 的 ARM64 构建和安装复核，取当天公开 Nightly，在 A2 以固定镜像验证 TC-02。<br>2. 用可信证书核对定时来源、服务归档、故障恢复、独占窗口、DSH 和通知收件。全流程通过后再接入蓝区飞书。<br>3. A5 按匹配的候选包单独复验。TC-01、TC-05 先独立试跑，通过后逐组加入。Mooncake 两组暂缓。 |
+| **进展** | 1. 当前每日清单只启用 TC-02。A5 950PR 共享八卡上，MiniMax-M2.7 W8A8-QuaRot 按脚本模式运行 rc13，逐层写入 4/4、重启回读 6/6 通过。另一次系统服务执行也返回成功，通知关闭。<br>2. 当日 A5 Nightly 已完成 ARM64 编译、干净容器安装、五库加载、公开下载与安装文件复核，详见[A5 联调方案](tc02-a5-nightly.md)。<br>3. [按站点组装用例](daily-decoupling-review.md#本轮五项复核)已合入 `main`，Nightly 取包扩展在独立分支。 |
+| **下一步计划** | 1. 使用 A5 的固定镜像与同一权重，在真实 950PR 上验证当日 Nightly 的 TC-02。<br>2. 确定长期出包目标与时间，分别复核实际定时来源、服务归档、故障恢复、独占窗口和通知。<br>3. 其他模型、真实 ASU 和 RC 发布单独验收。 |
 
 ### 2026-12-23　按发布记录读取当日 Nightly
 
-[出包审查与对接清单](nightly-wheel.md)记录了独立出包仓的 [`9b191bc5`](https://github.com/xiaotangyuan528/unified-cache-management/commit/9b191bc58ee82d46c4866fe854189abb37169551) 与官方源码基线。当前只接入 A2、CPython 3.12、ARM64、FAKE，默认套件仍只启用 TC-02。新站点可通过 `install.py --nightly` 选择渠道，`--verify-nightly` 独立验包。宿主机选包并锁定，容器离线安装，执行后复核安装库、版本、回读证据和资源释放。Script 与 DSH 使用同一份输入。
+[出包与看护审查](nightly-wheel.md)覆盖官方源码、独立 Workflow、发布附件和安装后的文件。个人 Fork 的 Actions 已恢复。[A2 构建](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51230180636)与[A5 构建](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51242292545)均取自官方 `eb325cc53909`，按环境独立编号。A5 保留 UCM 的 PIN，仅关闭 KV Client 运行库的 PIN。官方源码和缓存槽位数未修改。
 
-[部署预览版](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261222.3)绑定看护提交 [`6502427a`](https://github.com/xiaotangyuan528/inference-regression/commit/6502427a5fb2c31dbc98de7a5e50b7a1ef9a61a1)。公开回下载的 8 份附件摘要一致，新装和升级入口均通过包内校验。Linux 离线回归通过 441 项 Python 和 17 项 Node 测试。DSH 使用本地回环，详见[出包与看护复核记录](nightly-wheel.md#离线复核与公开下载记录)。
-
-北京时间 12 月 22 日和 23 日分别用公开安装器查询出包仓，两个业务日均无公开 KV Client Nightly，按预期返回未完成。出包 Fork 的 Actions 保持暂停。完整 ARM64 出包、业务 Wheel 的首次公开下载、A2 推理、定时恢复以及通知均待实测。下文 A5 的 rc13 通过记录属于历史候选包。
+A5 取包按北京时间查公开预发布，校验本轮工作流、目标和摘要，实测三份公开附件与构建原件一致。已复核 17 个原生库和导入入口。安装器和升级器均能选择 Nightly，脚本和 DSH 分别进行本地回环验证。真机手动联调、真实定时触发、DSH 网关和通知送达均需独立留证。
 
 ### 2026-12-22　Wheel 后端范围与启用条件
 

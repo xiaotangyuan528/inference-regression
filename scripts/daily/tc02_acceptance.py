@@ -181,7 +181,9 @@ def check(root, config, received=(), batch=None):
                 day = nightly_contract.business_date(report["started"])
                 proof = package.get("nightly", {})
                 if (kind != "wheel" or proof.get("business_date") != day or proof.get("environment") != environment
-                        or report.get("downloadTlsVerified") is not True
+                        or type(report.get("downloadTlsVerified")) is not bool
+                        or (not report["downloadTlsVerified"] and not nightly_wheel.pinned(
+                            proof.get("tag"), package.get("lock")))
                         or report.get("selection") != dict(source="nightly", businessDate=day)):
                     return dict(result, reason="candidate-mismatch", case=name)
                 provider, base = "nightly", nightly_contract.base(proof["tag"])

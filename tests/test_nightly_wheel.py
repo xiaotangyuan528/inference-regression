@@ -68,10 +68,11 @@ class Feed:
     def __init__(self):
         self.rows, self.replies, self.calls = [], {}, []
 
-    def add(self, n=1, day=DAY, *, change=None, edit=None, bundle=None):
+    def add(self, n=1, day=DAY, *, change=None, edit=None, bundle=None, a5=False):
         if bundle is None:
-            tag = "kvclient-nightly/develop-" + day + (f"-{n}" if n > 1 else "")
-            version = f"0.1.0.dev{day}{n:03d}+develop"
+            tag = ("kvclient-nightly/a5-develop-" if a5 else "kvclient-nightly/develop-")
+            tag += day + (f"-{n}" if n > 1 else "")
+            version = f"0.1.0.dev{day}{n:03d}+develop" + (".a5" if a5 else "")
             filename = f"uc_manager_kvclient_fake-{version}-cp312-cp312-linux_aarch64.whl"
             raw = pack(version, edit)
             data = dict(schema_version=2, distribution="uc-manager-kvclient-fake", version=version,
@@ -83,6 +84,8 @@ class Feed:
                         source_sha=SOURCE, workflow_sha=BUILD, workflow_repository=OWNER,
                         workflow_file=".github/workflows/kvclient-wheel.yml", run_id=3100+n, run_attempt=1,
                         builder_digest=IMAGE, runtime_digest=IMAGE)
+            if a5:
+                data.update(chip="A5", ucm_register_pin=True, kv_client_register_pin=False)
             if change:
                 change(data)
             blobs = {"wheel-result.json": json.dumps(data).encode(), filename: raw,
@@ -139,6 +142,50 @@ class NightlyTests(unittest.TestCase):
 
     def choose(self):
         return provider.resolve(DAY, "a2")["candidates"]["wheel"]
+
+    def test_a5_uses_its_own_stream_and_requires_separate_pin_flags(self):
+        self.feed.add(9)
+        with self.assertRaises(provider.NotReady):
+            provider.resolve(DAY, "a5")
+        self.feed.add(2, a5=True)
+        item = provider.resolve(DAY, "a5")["candidates"]["wheel"]
+        self.assertEqual(item["nightly"]["tag"], "kvclient-nightly/a5-develop-20261222-2")
+        self.assertEqual(item["version"], "0.1.0.dev20261222002+develop.a5")
+        self.assertEqual(self.choose()["nightly"]["sequence"], 9)
+        releases.stage("wheel", item, self.root / "out", SOURCE, "")
+        for n, key, flag in [(3, "kv_client_register_pin", True), (4, "ucm_register_pin", False)]:
+            self.feed.add(n, a5=True, change=lambda data: data.update({key: flag}))
+            with self.assertRaisesRegex(ValueError, key):
+                provider.resolve(DAY, "a5")
+
+    def test_untrusted_ca_can_only_select_the_independently_verified_current_manifest(self):
+        from urllib.error import URLError
+        import ssl
+
+        self.feed.add(a5=True)
+        original = provider.resolve(DAY, "a5")["candidates"]["wheel"]
+        def fetch(url, *, options=None, **kwargs):
+            if not options:
+                error = ssl.SSLCertVerificationError()
+                error.verify_code = 19
+                raise URLError(error)
+            self.assertEqual(options["context"].verify_mode, ssl.CERT_NONE)
+            return self.feed.get(url, **kwargs)
+
+        with patch.object(download, "fetch", side_effect=fetch), \
+                patch.object(contract, "CONFIG", self.root / "nightly-wheel.json"), \
+                patch.dict("os.environ", UCM_CA_BUNDLE=""):
+            with self.assertRaisesRegex(ValueError, "独立摘要"):
+                provider.resolve(DAY, "a5")
+            (self.root / "nightly-pins.json").write_text(json.dumps({original["nightly"]["tag"]: original["lock"]}))
+            result = provider.resolve(DAY, "a5")
+            self.assertIs(result["downloadTlsVerified"], False)
+            self.assertIs(releases.stage("wheel", original, self.root / "pinned", SOURCE, ""), False)
+            self.feed.add(2, a5=True)
+            with self.assertRaisesRegex(ValueError, "不会退回"):
+                provider.resolve(DAY, "a5")
+            with patch.dict("os.environ", UCM_CA_BUNDLE="explicit.pem"), self.assertRaises(URLError):
+                provider.resolve(DAY, "a5")
 
     def test_local_midnight_and_version_boundaries(self):
         self.assertEqual(contract.business_date(1797868799), "20261221")
@@ -348,31 +395,40 @@ class NightlyTests(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 provider.check_policy(dict(ENV, **{key: "1"}), "a2")
         with self.assertRaises(ValueError):
-            provider.check_policy(ENV, "a5")
+            provider.check_policy(ENV, "a3")
         with self.assertRaises(ValueError):
             Selection().site_selection(dict(ENV, UCM_DAILY_REPLAY_WHEEL="0.1.0rc13"))
         self.assertEqual(self.feed.calls, [])
 
-    def site(self, mode="script"):
+    def site(self, mode="script", environment="a2"):
         path = self.root / "nightly.json"
         cfg = json.loads((ROOT / "config/a2-site.json").read_bytes())
-        cfg.update(images={"minimax": "sha256:" + "1"*64}, mode=mode, resources={"exclusive": True})
+        cfg.update(images={"minimax": "sha256:" + "1"*64}, mode=mode, environment=environment,
+                   resources={"exclusive": True})
         path.write_text(json.dumps(cfg))
         return path
 
     def test_plan_does_not_contact_github(self):
-        for mode in ("script", "dsh"):
+        for mode, environment in (("script", "a2"), ("dsh", "a2"), ("script", "a5"), ("dsh", "a5")):
             out = io.StringIO()
             with redirect_stdout(out):
-                self.assertEqual(nightly.preview(self.site(mode), env=ENV), 0)
+                self.assertEqual(nightly.preview(self.site(mode, environment), env=ENV), 0)
             report = json.loads(out.getvalue())
+            self.assertEqual(report["environment"], environment)
             self.assertEqual(report["selection"]["source"], "nightly")
             self.assertEqual(report["enabledCases"], ["TC-02"])
             self.assertEqual(report["mode"], mode)
         self.assertEqual(self.feed.calls, [])
 
     def test_batch_passes_frozen_input_to_tc02_without_dispatch_or_promotion(self):
-        self.feed.add(day=contract.business_date(time.time()))
+        self.check_frozen_input("a2")
+
+    def test_minimax_a5_consumes_only_a5_even_with_higher_a2_sequence(self):
+        self.feed.add(7, day=contract.business_date(time.time()))
+        self.check_frozen_input("a5")
+
+    def check_frozen_input(self, environment):
+        self.feed.add(day=contract.business_date(time.time()), a5=environment == "a5")
         observed = []
 
         def execute(name, row, cmd, env, folder, entry, check, catalog):
@@ -390,7 +446,7 @@ class NightlyTests(unittest.TestCase):
                 patch.object(nightly.delivery, "resolve") as legacy, \
                 patch.object(nightly, "execute", side_effect=execute), \
                 patch.object(nightly.batch_cases, "complete", return_value=0):
-            code = nightly.batch(self.site(), self.root, dict(ENV))
+            code = nightly.batch(self.site(environment=environment), self.root, dict(ENV))
         report = json.loads((self.root / "summary.json").read_bytes())
         self.assertEqual(code, 0, (report.get("error"), report.get("cases"), report.get("repositories")))
         self.assertEqual(observed, [("TC-02", False, False)])
@@ -399,6 +455,7 @@ class NightlyTests(unittest.TestCase):
         self.assertEqual(report["rc"]["status"], "not-applicable")
         self.assertTrue(report["downloadTlsVerified"])
         self.assertEqual(report["candidates"]["wheel"]["nightly"]["run_id"], 3101)
+        self.assertEqual(report["candidates"]["wheel"]["nightly"]["environment"], environment)
         self.assertEqual(nightly.execution_archive.verify(self.root, report), "verified")
         self.assertFalse(list(self.root.glob("inputs.*")))
 
@@ -420,6 +477,27 @@ class NightlyTests(unittest.TestCase):
             provider.verify_public()
         subprocess.assert_not_called()
         self.assertEqual(len([u for u in self.feed.calls if u.endswith(".whl")]), 1)
+
+    def test_local_login_only_reads_metadata_and_keeps_all_asset_downloads_anonymous(self):
+        self.feed.add(2, day=contract.business_date(time.time()))
+        metadata = []
+
+        def get(url, *, limit):
+            metadata.append(url)
+            return self.feed.get(url, limit=limit)
+
+        with patch("nightly_github.metadata_reader", return_value=get) as reader:
+            provider.verify_public(github_user="operator")
+        reader.assert_called_once_with("operator", OWNER)
+        self.assertEqual(len(metadata), 3)
+        self.assertTrue(all(url.startswith(API + "/") for url in metadata))
+        self.assertEqual([url for url in self.feed.calls if url.startswith(API)], metadata)
+        self.assertEqual(len([url for url in self.feed.calls if url.endswith(".whl")]), 1)
+        with patch("nightly_github.metadata_reader", side_effect=ValueError("wrong login")):
+            self.feed.calls.clear()
+            with self.assertRaisesRegex(ValueError, "wrong login"):
+                provider.verify_public(github_user="other")
+            self.assertEqual(self.feed.calls, [])
 
     def test_only_timer_waits_for_publication(self):
         for timed, check, wait in ((True, False, 700), (False, False, 0), (True, True, 0)):

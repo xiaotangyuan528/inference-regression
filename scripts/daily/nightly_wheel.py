@@ -3,6 +3,7 @@ import hashlib
 import os
 from pathlib import Path
 import re
+import ssl
 import sys
 import tempfile
 import time
@@ -44,9 +45,39 @@ def api(path, get):
     return contract.decode(get(root + path, limit=8 * 1024**2))
 
 
-def latest(day, get):
+def pinned(tag, digest):
+    """A rollout snapshot may attest the current manifest. It never selects a release."""
+    path = contract.CONFIG.with_name("nightly-pins.json")
+    return (isinstance(tag, str) and isinstance(digest, str) and bool(re.fullmatch(contract.HEX, digest))
+            and path.is_file() and contract.decode(path.read_bytes()).get(tag) == digest)
+
+
+class PublicReads:
+    """Only retry anonymous reads. Metadata must later match a separately trusted manifest."""
+    def __init__(self):
+        self.verified = True
+
+    def __call__(self, url, **kwargs):
+        if self.verified:
+            try:
+                return download.fetch(url, **kwargs)
+            except OSError as exc:
+                error = getattr(exc, "reason", exc)
+                if (not isinstance(error, ssl.SSLCertVerificationError)
+                        or getattr(error, "verify_code", None) not in (18, 19, 20, 21)
+                        or os.environ.get("UCM_CA_BUNDLE")):
+                    raise
+                self.verified = False
+                print("公开下载证书不受信任，仅使用与部署包独立摘要一致的当日 Nightly。此轮不可放行。", flush=True)
+        repo = contract.repository()
+        require(url.startswith((f"https://api.github.com/repos/{repo}/",
+                                f"https://github.com/{repo}/releases/download/")), "不是允许的公开下载地址")
+        return download.fetch(url, options={"context": ssl._create_unverified_context()}, **kwargs)
+
+
+def latest(day, get, environment="a2"):
     """Check every page. Release order is unrelated to the integer build sequence."""
-    start = contract.prefix(day)
+    start = contract.prefix(day, environment)
     matches = {}
     for page in range(1, 26):
         releases = api(f"/releases?per_page={PAGE_SIZE}&page={page}", get)
@@ -62,7 +93,7 @@ def latest(day, get):
             match = re.fullmatch(re.escape(start) + r"(?:-([1-9][0-9]{0,2}))?", tag)
             require(match is not None, "当日标签格式错误")
             number = int(match[1] or 1)
-            require(number not in matches and tag == contract.identity(day, number)[0],
+            require(number not in matches and tag == contract.identity(day, number, environment)[0],
                     "当日编号重复或标签不规范")
             matches[number] = row
         if len(releases) < PAGE_SIZE:
@@ -143,11 +174,13 @@ def verify_run(row, data, get):
     return dict(event=run["event"], published_attempt=run["run_attempt"])
 
 
-def resolve(day, environment, *, get=None):
-    get = get or download.fetch
+def resolve(day, environment, *, get=None, metadata=None):
+    public = PublicReads() if get is None and metadata is None else None
+    get = get or public or download.fetch
+    metadata = metadata or get
     contract.target(environment)
-    n, row = latest(day, get)
-    tag, version = contract.identity(day, n)
+    n, row = latest(day, metadata, environment)
+    tag, version = contract.identity(day, n, environment)
     directory = contract.base(tag)
     assets = assets_for(row, contract.WHEEL.filename.format(version=version))
 
@@ -162,16 +195,22 @@ def resolve(day, environment, *, get=None):
     data = contract.validate(contract.decode(raw), directory, environment)
     verify_assets(assets, data)
     require(small(contract.SUMS) == contract.sums(data), "校验文件内容不匹配")
-    proof = verify_run(row, data, get)
+    proof = verify_run(row, data, metadata)
+    lock = assets[contract.WHEEL.manifest]["sha256"]
+    if public and not public.verified:
+        require(pinned(tag, lock), "最新 Nightly 缺少匹配的独立摘要，请配置可信 CA 或更新部署包。不会退回旧版")
     candidate = {k: data[k] for k in ("source_sha", "version", "filename", "sha256")}
-    candidate.update(base=directory, lock=assets[contract.WHEEL.manifest]["sha256"],
+    candidate.update(base=directory, lock=lock,
                      nightly=dict(release_id=row["id"], environment=environment, assets=assets,
                                   tag=tag, business_date=day, sequence=n, run_id=data["run_id"],
                                   run_attempt=data["run_attempt"], workflow_sha=data["workflow_sha"], **proof))
     print(f"NIGHTLY={tag} VERSION={version} SOURCE={data['source_sha']} "
           f"RELEASE_ID={row['id']} BUILD_RUN={data['run_id']} SHA256={data['sha256']}", flush=True)
-    return dict(source=data["source_sha"], candidates={"wheel": candidate},
-                repositories={"wheel": dict(status="ready", phase="nightly", version=version)})
+    result = dict(source=data["source_sha"], candidates={"wheel": candidate},
+                  repositories={"wheel": dict(status="ready", phase="nightly", version=version)})
+    if public and not public.verified:
+        result["downloadTlsVerified"] = False
+    return result
 
 
 def select(started, environment, *, wait=0, interval=300):
@@ -206,19 +245,20 @@ def verify_candidate(item, data):
 def stage(item, output, source):
     """Recheck the frozen URLs and digests. Never re-select after a batch starts."""
     proof = item["nightly"]
-    tag, version = contract.identity(proof["business_date"], proof["sequence"])
+    tag, version = contract.identity(proof["business_date"], proof["sequence"], proof["environment"])
     filename = contract.WHEEL.filename.format(version=version)
     require(item["base"] == contract.base(tag) and proof["tag"] == tag
             and item["version"] == version and item["filename"] == filename and item["source_sha"] == source,
             "锁定的包名、源码或标签异常")
     assets = proof["assets"]
     check_asset_index(assets, tag, filename)
+    public = PublicReads()
     output.mkdir()
     with tempfile.TemporaryDirectory(dir=output) as tmp:
         staged = Path(tmp)
         for name in (contract.WHEEL.manifest, contract.SUMS):
             entry = assets[name]
-            raw = download.fetch(entry["url"], limit=entry["size"])
+            raw = public(entry["url"], limit=entry["size"])
             require(len(raw) == entry["size"] and hashlib.sha256(raw).hexdigest() == entry["sha256"],
                     "选包后附件发生变化")
             (staged / name).write_bytes(raw)
@@ -226,26 +266,49 @@ def stage(item, output, source):
         verify_candidate(item, data)
         entry = assets[filename]
         wheel = staged / filename
-        digest = download.fetch(entry["url"], target=wheel, max_bytes=entry["size"])
+        digest = public(entry["url"], target=wheel, max_bytes=entry["size"])
+        if not public.verified:
+            require(pinned(tag, item["lock"]), "证书例外只允许取本次部署独立核对过的包")
         require(wheel.stat().st_size == entry["size"] and digest == item["sha256"], "Wheel 摘要或大小不符")
         download.download(item["base"], output, expected_source=source, lock=item["lock"],
                           staged=staged, allow_flat=True)
+    return public.verified
 
 
-def verify_public(environment="a2"):
+def verify_public(environment="a2", *, github_user=None):
     """No systemd, GPU, Docker, installation or posting. Exercise the production downloader."""
     import releases
     if os.getenv("UCM_CA_BUNDLE"):
         os.environ["SSL_CERT_FILE"] = os.environ["UCM_CA_BUNDLE"]
-    result = select(time.time(), environment)
+    if github_user is None:
+        result = select(time.time(), environment)
+    else:
+        from nightly_github import metadata_reader
+        day = contract.business_date(time.time())
+        reader = metadata_reader(github_user, contract.repository())
+        result = resolve(day, environment, metadata=reader)
     with tempfile.TemporaryDirectory() as tmp:
         releases.stage("wheel", result["candidates"]["wheel"], Path(tmp) / "wheel", result["source"], "")
     print("NIGHTLY_DOWNLOAD=verified 仅完成取包和静态核对，未启动推理。")
 
 
 if __name__ == "__main__":
+    import argparse
+    from urllib.error import HTTPError
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--github-user")
+    parser.add_argument("--environment", default="a2")
+    args = parser.parse_args()
     try:
-        verify_public()
+        verify_public(args.environment, github_user=args.github_user)
+    except HTTPError as exc:
+        limited = exc.code in (403, 429) and (exc.headers or {}).get("X-RateLimit-Remaining") == "0"
+        if limited and not args.github_user:
+            print("NIGHTLY_DOWNLOAD=incomplete GitHub 匿名 API 配额已用完。可稍后重试，"
+                  "或在已有 Git 登录的工作站使用 --verify-nightly --github-user 登录名。", file=sys.stderr)
+        else:
+            print(f"NIGHTLY_DOWNLOAD=incomplete HTTP {exc.code}", file=sys.stderr)
+        sys.exit(2)
     except (ValueError, KeyError, OSError, TypeError, RuntimeError) as exc:
         print(f"NIGHTLY_DOWNLOAD=incomplete {exc}", file=sys.stderr)
         sys.exit(2)

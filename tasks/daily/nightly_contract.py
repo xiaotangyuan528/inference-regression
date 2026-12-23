@@ -60,7 +60,13 @@ def policy():
 def target(environment):
     profile = policy()["targets"].get(environment)
     require(isinstance(profile, dict), f"未配置 {environment} 目标，检查 {CONFIG}")
-    require(set(profile) == {"chip", "cann", "builder_digest", "runtime_digest"} and
+    fields = {"chip", "cann", "builder_digest", "runtime_digest"}
+    if "variant" in profile:
+        fields.update(("variant", "ucm_register_pin", "kv_client_register_pin"))
+        require(re.fullmatch(r"[a-z][a-z0-9]*", profile["variant"])
+                and all(type(profile.get(field)) is bool for field in ("ucm_register_pin", "kv_client_register_pin")),
+                f"检查 {CONFIG} 中的构建变体和注册开关")
+    require(set(profile) == fields and
             all(re.fullmatch("sha256:" + HEX, profile[k]) for k in ("builder_digest", "runtime_digest"))
             and re.fullmatch(r"[A-Z][0-9]+", profile["chip"])
             and re.fullmatch(r"\d+\.\d+\.\d+", profile["cann"]), str(CONFIG))
@@ -75,16 +81,20 @@ def business_date(timestamp):
     return datetime.fromtimestamp(timestamp, CHINA).strftime("%Y%m%d")
 
 
-def prefix(day):
-    return f"{policy()['tag_prefix']}/{artifact_sources.BRANCH}-{day}"
+def prefix(day, environment="a2"):
+    variant = target(environment).get("variant")
+    label = variant + "-" if variant else ""
+    return f"{policy()['tag_prefix']}/{label}{artifact_sources.BRANCH}-{day}"
 
 
-def identity(day, sequence):
+def identity(day, sequence, environment="a2"):
     require(isinstance(day, str) and re.fullmatch("[0-9]{8}", day), "业务日期格式不符")
     datetime.strptime(day, "%Y%m%d")
     require(type(sequence) is int and 1 <= sequence <= 999, "当日序号必须在 1 到 999 之间")
-    tag = prefix(day) + (f"-{sequence}" if sequence != 1 else "")
+    tag = prefix(day, environment) + (f"-{sequence}" if sequence != 1 else "")
     version = f"{policy()['base_version']}.dev{day}{sequence:03d}+{artifact_sources.BRANCH}"
+    if variant := target(environment).get("variant"):
+        version += "." + variant
     return tag, version
 
 
@@ -104,11 +114,12 @@ def asset_url(url, tag, name):
 def validate(data, directory, environment=None):
     require(isinstance(data, dict), "清单需要 JSON 对象")
     cfg = policy()
-    tag, version = identity(data.get("business_date"), data.get("sequence"))
     # Docker receives only the files frozen by the host. Check the target again by chip.
     profiles = [env for env, value in cfg["targets"].items() if value["chip"] == data.get("chip")]
     require(environment is not None or len(profiles) == 1, "芯片型号未获准")
-    profile = target(environment if environment is not None else profiles[0])
+    selected = environment if environment is not None else profiles[0]
+    tag, version = identity(data.get("business_date"), data.get("sequence"), selected)
+    profile = {k: v for k, v in target(selected).items() if k != "variant"}
     expected = dict(schema_version=2, distribution=cfg["distribution"], version=version,
                     build_type="nightly", tag=tag, platform="linux_aarch64", python_abi="cp312",
                     source_repository=artifact_sources.SOURCES["upstream"]["repository"],

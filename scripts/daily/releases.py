@@ -124,9 +124,9 @@ def stage(kind, item, output, source, interface, *, manifest_sha=None, staged=No
     if "nightly" in item:
         if kind != "wheel" or mirror or manifest_sha or staged:
             raise ValueError("Nightly requires a trusted public Wheel")
-        nightly_wheel.stage(item, output, source)
+        tls_verified = nightly_wheel.stage(item, output, source)
         verify_local(kind, item, output)
-        return
+        return tls_verified
     expected = release_base(kind, item["version"])
     if mirror:
         if manifest_sha or staged or mirror != artifact_mirror.configured({artifact_mirror.KEY: mirror}):
