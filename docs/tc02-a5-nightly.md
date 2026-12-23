@@ -69,6 +69,7 @@ A5 宿主机查找当天最新 A5 包，选定后锁定版本及摘要
 | Wheel SHA-256 | `6beedf3335d9a395f53927978af194cffd730363ff2557b558f4057cbbd1dbdc` |
 | wheel-result.json SHA-256 | `d8ece2560cc9e83efee2124939580e4bdea6f4587da95f32550459ab61bcb759` |
 | 现场进度 | 当日 A5 Nightly 仍须在 950PR 上运行 TC-02。历史 rc13 报告不可替代本轮结果 |
+| 看护部署包 | [tc02-a2-20261223.1](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261223.1)，框架提交 [`0ef6d52`](https://github.com/xiaotangyuan528/inference-regression/tree/0ef6d52e8862cd89c53ec31eac5b2a77f3469a70)。八份附件已匿名下载并校验。公开版 `install.py` 选中上表 A5 包，返回 `NIGHTLY_DOWNLOAD=verified` |
 
 本轮有两项额外记录。看护端的 Linux 离线测试通过 450 项 Python、17 项 Node 及本地编排回环。出包仓的另一条 [Push Commit Checks](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51242192125) 有两项失败，[Black](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51242192125/job/158281080624) 要求调整原有 `.github/release/kvclient_wheel_plan.py` 的排版，[日志性能测试](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51242192125/job/158281080932) 的比值 1.13615 超出阈值 1.1。两项未通过的检查需另行跟踪。本轮使用预发布包做功能联调，不作为正式发布依据。
 
@@ -84,25 +85,50 @@ A5 宿主机查找当天最新 A5 包，选定后锁定版本及摘要
 | 工作盘 | 新装默认 `/home/kvclient-daily`。按实际站点配置检查空间，环境最低要求 30 GiB |
 | 下载 | 宿主机能访问看护仓与出包仓的 GitHub API、Releases 和附件下载地址。服务器无需仓库写权限 |
 
-从[本次看护部署包](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261223.1)取得入口。包名中的 `tc02-a2` 是历史部署包名，A5 由站点的 `environment` 指定。以下两种入口只选一种。下载后按可信渠道提供的 SHA-256 核对脚本。
+下列命令从[看护部署包](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261223.1)下载入口。包名里的 `tc02-a2` 是历史名称，按站点的 `environment` 选择 A5。**两套命令只选一套**，在宿主机 Bash 里粘贴整段。下载优先校验证书，仅在 `curl` 报错 60 时对该公开文件临时重试。脚本必须通过下方固定 SHA-256 校验才会执行。
+
+**运行日期**　按北京时间选取当日 A5 Nightly。本文实测包对应 2026 年 12 月 23 日。换日后需先确认当天有 A5 出包，且站点信任下载证书或持有新包的可信摘要。
 
 ### 已安装过每日服务
 
 若 `/etc/ucm-daily/nightly.json` 已存在，先确认本站环境为 `a5`、有效模式为 `script`、仅启用 TC-02。升级器支持的原始版本见[基线清单](../config/upgrade-bases.json)。在服务空闲、工作区无本地修改时使用 [update-tc02.pyz](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261223.1/update-tc02.pyz)。
 
+已对更新包支持的 10 个历史提交核对升级路径。另选 `394c645`、`10c654b`、`6502427` 三个旧版，在断网 Linux 环境用模拟的 A5 模型元数据和 systemd 演练。三次都保留原有镜像 ID、模型路径、代理、服务及定时器文件，清除固定的 rc13 版本与摘要，只调用一次启动命令。没有执行 NPU 推理。
+
 ```bash
+(
+set -eu
+cd "$(mktemp -d)"
+url=https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261223.1/update-tc02.pyz
+curl -q -fLsS --proto '=https' --proto-redir '=https' --retry 3 -o update-tc02.pyz "$url" || {
+  code=$?
+  [ "$code" -eq 60 ] || exit "$code"
+  curl -q -kfLsS --proto '=https' --proto-redir '=https' --retry 3 -o update-tc02.pyz "$url"
+}
+echo '075494bc48180d2f163ebc7fa19dab6680f030cb6662e88bea3568c94a877afd  update-tc02.pyz' | sha256sum -c -
 python3 update-tc02.pyz --nightly --notify off --run
+)
 ```
 
 它保留原有模型、固定镜像、编排设置和定时器，清除旧候选版本与下载源，选择 Nightly 并手动启动服务一次。已装本版且已切换到 Nightly 时，后续只需 `python3 /opt/inference-regression/daily.py run`。若原站点为 DSH，需先核对站点的 `mode` 或任务指派的 `strategy`，更新器不会擅自改变运行模式。
 
 ### 首次安装
 
-新站点使用 [install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261223.1/install.py)。第一行仅验包，可单独执行，第二行完成首次安装、预检和一次服务运行。
+新站点使用 [install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261223.1/install.py) 完成安装、预检和一次服务运行。若只想先检查公开包，下载校验后将本段最后的 Python 命令换成 `python3 install.py --verify-nightly --environment a5`。验包不启动模型。
 
 ```bash
-python3 install.py --verify-nightly --environment a5
+(
+set -eu
+cd "$(mktemp -d)"
+url=https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261223.1/install.py
+curl -q -fLsS --proto '=https' --proto-redir '=https' --retry 3 -o install.py "$url" || {
+  code=$?
+  [ "$code" -eq 60 ] || exit "$code"
+  curl -q -kfLsS --proto '=https' --proto-redir '=https' --retry 3 -o install.py "$url"
+}
+echo '58871a637d27f999fb837dd3013886aa1c4193d622245ca8f70ea1e6c5add3da  install.py' | sha256sum -c -
 python3 install.py --nightly --environment a5 --mode script --notify off --import-https-proxy-if-set --run
+)
 ```
 
 已经安装的站点不重复首装。独立验包、预检与正式运行各自查询当天版本。若期间又有发布，以实际运行的批次记录为准。手动选包缺失时立即停止，不会退回固定 RC 或其他目标。
@@ -164,10 +190,13 @@ python3 install.py --nightly --environment a5 --mode script --notify off --impor
 
 ### 查看进度和结果
 
-在另一个终端跟踪日志，完成后复核报告。查看日志时按 Ctrl+C 只停止查看。
+在另一个终端跟踪日志。按 Ctrl+C 只停止查看。完成后再独立执行报告核对。
 
 ```bash
 python3 /opt/inference-regression/daily.py logs --case TC-02 -f
+```
+
+```bash
 python3 /opt/inference-regression/daily.py report --verify
 ```
 

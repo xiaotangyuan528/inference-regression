@@ -16,6 +16,8 @@
 
 A5 取包按北京时间查公开预发布，校验本轮工作流、目标和摘要，实测三份公开附件与构建原件一致。已复核 17 个原生库和导入入口。安装器和升级器均能选择 Nightly，脚本和 DSH 分别进行本地回环验证。真机手动联调、真实定时触发、DSH 网关和通知送达均需独立留证。
 
+[联调工具包](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261223.1)已发布，八份附件的 SHA-256 均与本地原件一致。公开版安装器匿名下载 `0.1.0.dev20261223001+develop.a5` 并通过静态验包，三个旧版站点在隔离环境完成模拟升级，详见[操作与验收说明](tc02-a5-nightly.md#在-a5-上执行)。
+
 ### 2026-12-22　Wheel 后端范围与启用条件
 
 当前用官方 UCM `develop` 的候选 Wheel 验证 KV Client＋FAKE，蓝区每日清单仍只启用 TC-02。`feature_26A_kvclient` 的 HCCP 动态加载能力还在测试。等该能力合入官方 `develop` 后，再从合入后的提交构建同一份支持 FAKE 和真实 ASU 的 Wheel。
