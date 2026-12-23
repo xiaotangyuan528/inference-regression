@@ -16,6 +16,10 @@ MANIFEST = "application/vnd.docker.distribution.manifest.v2+json"
 # DNS, connect, short reads, timeouts, TLS handshakes and broken HTTP streams.
 TRANSIENT = {5, 6, 7, 18, 28, 35, 52, 55, 56, 92}
 MAX_ATTEMPTS = 12
+# With -L, some curl versions also enforce --max-filesize on redirect bodies.
+# A Quay redirect can be larger than a tiny layer. matches() still requires
+# the exact size and digest from the pinned manifest before promoting a blob.
+MIN_BLOB_TRANSFER_LIMIT = 64 * 1024
 
 
 def matches(path, sha, size):
@@ -81,10 +85,11 @@ def fetch(cache, digest, size=None):
         part.unlink(missing_ok=True)
     path = "manifests" if size is None else "blobs"
     url = f"{ROOT}/{path}/{digest}"
+    limit = (2 << 20) if size is None else max(size, MIN_BLOB_TRANSFER_LIMIT)
     progress = ["--progress-bar"] if sys.stderr.isatty() and size and size >= 1 << 20 else ["-sS"]
     cmd = ["curl", "-q", "-fL", *progress, "--proto", "=https", "--proto-redir", "=https",
            "--connect-timeout", "15", "--max-time", "7200", "--speed-time", "90",
-           "--speed-limit", "1024", "--retry", "2", "--max-filesize", str(size or (2 << 20))]
+           "--speed-limit", "1024", "--retry", "2", "--max-filesize", str(limit)]
     if size is None:
         cmd.extend(["-H", "Accept: " + MANIFEST])
     ca = os.getenv("UCM_CA_BUNDLE")
@@ -133,7 +138,20 @@ def load_public_base(cache, image, source):
         raise ValueError("基础镜像需要 linux/arm64")
     layers = []
     for i, layer in enumerate(data["layers"], 1):
-        print(f"镜像层 {i}/{len(data['layers'])}  {layer['size'] / 2**20:.1f} MiB  {layer['digest'][:19]}")
+        size = layer["size"]
+        label = f"{size} 字节" if size < 1 << 20 else f"{size / 2**20:.1f} MiB"
+        print(f"镜像层 {i}/{len(data['layers'])}  {label}  {layer['digest'][:19]}")
         layers.append(fetch(cache, layer["digest"], layer["size"]))
     print("镜像摘要全部通过，正在导入本机 Docker")
     docker_load(config, layers)
+
+
+if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(description="校验、续传并导入固定的 ARM64 基础镜像")
+    parser.add_argument("--cache", required=True, help="原有镜像缓存目录")
+    parser.add_argument("--image", required=True, help="完整镜像 ID，sha256:…")
+    parser.add_argument("--source", required=True, help="固定镜像来源，仓库名@sha256:…")
+    args = parser.parse_args()
+    load_public_base(args.cache, args.image, args.source)

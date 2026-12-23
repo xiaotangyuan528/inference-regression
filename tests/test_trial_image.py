@@ -46,6 +46,41 @@ class TrialImage(unittest.TestCase):
             self.assertEqual(self.fetch().read_bytes(), self.layer)
             run.assert_not_called()
 
+    def test_redirect_larger_than_tiny_blob_still_checks_exact_download(self):
+        layer = b"v" * 221
+        key = digest(layer)
+        final = self.root / key[7:]
+        part = final.with_suffix(".part")
+
+        def download(cmd):
+            # Some curl versions check the Quay redirect's Content-Length too.
+            limit = int(cmd[cmd.index("--max-filesize") + 1])
+            if limit < 1341:
+                return subprocess.CompletedProcess(cmd, 63)
+            self.assertLessEqual(limit, 64 * 1024)
+            part.write_bytes(response)
+            return subprocess.CompletedProcess(cmd, 0)
+
+        for response in (layer + b"x", b"z" * len(layer), layer):
+            with patch("subprocess.run", side_effect=download) as run:
+                if response == layer:
+                    self.assertEqual(trial_image.fetch(self.root, key, len(layer)).read_bytes(), layer)
+                    self.assertEqual(trial_image.fetch(self.root, key, len(layer)), final)
+                else:
+                    with self.assertRaisesRegex(ValueError, "大小或摘要不符"):
+                        trial_image.fetch(self.root, key, len(layer))
+                    self.assertFalse(final.exists())
+                self.assertFalse(part.exists())
+                run.assert_called_once()
+
+    def test_manifest_and_large_blob_keep_their_download_limits(self):
+        for size, expected in ((None, 2 << 20), (5817993838, 5817993838)):
+            with self.subTest(size=size), patch("trial_image.transfer", side_effect=OSError) as transfer:
+                with self.assertRaises(OSError):
+                    trial_image.fetch(self.root, self.key, size)
+                cmd = transfer.call_args.args[0]
+                self.assertEqual(cmd[cmd.index("--max-filesize") + 1], str(expected))
+
     def test_broken_stream_resumes_at_last_written_byte(self):
         offsets = []
 
