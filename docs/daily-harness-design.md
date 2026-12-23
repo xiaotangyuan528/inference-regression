@@ -462,6 +462,8 @@ python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 
 ## 05 下一步计划
 
+- [ ] **本周待办（2026-12-21 至 12-27）**　[`kvclient-wheel.yml`](https://github.com/xiaotangyuan528/unified-cache-management/blob/a346c5ce5d024f258504f04a65e91eec69fb8310/.github/workflows/kvclient-wheel.yml) 已有 998 行，维护成本较高。参考 UCM 的做法拆分为多个文件，具体方案待定。
+
 已按[解耦审查与实施清单](daily-decoupling-review.md#9-问题清单与实施顺序)分离用例与环境、批次选包、镜像准备和结果验收。各项改造以离线回归和实机证据分开记录。当前优先核实 A5 新包与定时服务，A2 适配可独立推进。
 
 ### A2 与 A5 能否共用一个 Wheel
