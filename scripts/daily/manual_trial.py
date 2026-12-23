@@ -11,6 +11,7 @@ import sys
 import tarfile
 
 import tc02_site as site
+import checkpoints
 import images
 import plans
 import preflight
@@ -99,6 +100,17 @@ def prepare_image(args, row, work, config):
     return images.pinned_spec(image)[0]
 
 
+def save_trial(path, spec, row, model, image=None):
+    # Only --case selects a trial. The scheduled scope still comes from the unmodified suite.
+    spec.pop("enabled_cases", None)
+    if model:
+        checkpoints.bind(spec, row["profile"], model)
+    if image:
+        spec["images"][row["image"]] = image
+    with path.open("x", encoding="utf-8") as stream:
+        json.dump(spec, stream, indent=2)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("case")
@@ -132,9 +144,7 @@ def main():
           f"TP{profile['tensor_parallel_size']} DP{profile.get('data_parallel_size', 1)} | 共享联调，不通知、不发布")
     command = [sys.executable, "-u", "scripts/daily/nightly.py", str(config), "--case", name, "--shared"]
     if args.plan:
-        if args.model:
-            site.checkpoints.bind(spec, profile, args.model)
-        config.write_text(json.dumps(spec), encoding="utf-8")
+        save_trial(config, spec, row, args.model, args.image)
         return subprocess.call([*command, "--plan"])
     for exe in ("docker", "npu-smi", "bash", "curl", "tar", "sha256sum"):
         if not shutil.which(exe):
@@ -144,7 +154,8 @@ def main():
     preflight.check_model(dict(row, model=str(model)), name, "请用 --model 指定完整权重目录")
     os.environ["UCM_MODEL"] = str(model)
     image = prepare_image(args, row, work, config)
-    site.init_tc02(config, image, str(model), "--shared")
+    images.Catalog().prepare(image, None, profile, None)
+    save_trial(config, spec, row, model, image)
     print(f"TRIAL_IMAGE={image}\nTRIAL_CONFIG={config}\nTRIAL_REPORT_ROOT={os.environ['UCM_DAILY_ARCHIVE']}")
     with (work / "plan.json").open("x", encoding="utf-8") as stream:
         subprocess.run([*command, "--plan"], stdout=stream, check=True)

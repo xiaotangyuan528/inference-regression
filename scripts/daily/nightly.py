@@ -458,7 +458,8 @@ def describe_check(folder, env):
                   if env.get("UCM_AUTO_BUILD") == "1" else "当前未启用自动出包。"))
         if entry.get("resources"):
             data = entry["resources"]
-            print(f"IMAGE={data['image']} MODEL={data['model']} TP={data['tpSize']} "
+            dp = f"DP={data['dpSize']} " if data.get("dpSize", 1) > 1 else ""
+            print(f"IMAGE={data['image']} MODEL={data['model']} TP={data['tpSize']} {dp}"
                   f"VARIANT={data.get('modelVariant', 'default')}")
             if data.get("modelPath"):
                 print(f"模型路径 {data['modelPath']}，权重 {data['weightBytes'] / 2**30:.2f} GiB")

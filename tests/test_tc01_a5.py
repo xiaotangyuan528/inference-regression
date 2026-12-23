@@ -20,6 +20,7 @@ import fake_store
 import images
 import matrix
 import plans
+import run_options
 import toolchain
 
 IMAGE = "sha256:" + "9" * 64
@@ -82,6 +83,16 @@ class DeepSeekA5(unittest.TestCase):
             self.assertIn(key, docker)
         self.assertEqual(config(shm_size="128g")["cases"]["TC-01"]["shm_size"], "128g")
         self.assertIn("TC-01", config(devices="0,1,2,3,4,5,6")["errors"])
+
+    def test_manual_scope_differs_from_the_unchanged_daily_suite(self):
+        site = self.tmp / "nightly.json"
+        data = dict(version=2, environment="a5", mode="script", enabled_cases=["TC-01"], images={})
+        manual_trial.save_trial(site, data, self.cfg["cases"]["TC-01"], self.row["model"], IMAGE)
+        self.assertNotIn("enabled_cases", json.loads(site.read_text()))
+        selected = run_options.Selection(cases=("TC-01",), shared=True).configure(site, site.read_bytes())
+        self.assertEqual(selected["enabled_cases"], ["TC-01"])
+        self.assertEqual(selected["scheduled_cases"], ["TC-02"])
+        self.assertEqual(selected["images"]["deepseek-v41"], IMAGE)
 
     def test_checkpoint_selection(self):
         self.assertEqual(manual_trial.checkpoint(self.tmp), self.model.resolve())

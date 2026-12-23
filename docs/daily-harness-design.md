@@ -15,7 +15,7 @@
 
 [独立入口与证据要求](../testcases/kvclient/TC-01/README.md#a5-单机准备)适用于 DeepSeek-V4.1-Flash。[环境配置](../environments/profiles/a5/profile.deepseek-v41-dp8.yaml)固定 vLLM-Ascend `v0.34.0rc1-a5` 的 ARM64 镜像和基础镜像 ID，使用 TP1、DP8 和专家并行。首次启动与重启各自保存引擎参数和 FA、WA 命名空间。读取当日 A5 Nightly，只使用 FAKE，保留原有业务断言。
 
-- **已核对**　候选包 `0.1.0.dev20261223001+develop.a5` 已公开下载，摘要和来源符合[构建记录](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51242292545)。脚本模式与 DSH 模式均做了离线计划核对。Linux 回归覆盖参数、设备、错误镜像拦截、两次启动的配置核对及 DSH 回环。
+- **已核对**　候选包 `0.1.0.dev20261223001+develop.a5` 已公开下载，摘要和来源符合[构建记录](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51242292545)。脚本模式与 DSH 模式均做了离线计划核对。Linux 回归覆盖参数、设备、错误镜像拦截、两次启动的配置核对及 DSH 回环。 独立试跑包用公开模型配置、模拟分片和 NPU 快照完成了预览和预检演练。使用实包演练到模拟 Docker 调用处主动中断，批次按预期记为 `incomplete`，不作为真机通过记录。
 - **待实机验证**　脚本模式单独运行 TC-01，检查驱动与 CANN 9.3.0、模型加载、宿主机 Engram 内存、实际缓存读写和回答。写入 5/5、回读 6/6，且批次通过后才评估 TC-02 升级。共享试跑不参与正式放行。真实 DSH 和定时触发另行验收。
 - **保持现状**　生产站点、原定时器与默认清单均保持原样。TC-02 沿用 v0.30.0、TP8 和已有兼容补丁。TC-01 独立目录、镜像和报告均不覆盖 TC-02。
 
