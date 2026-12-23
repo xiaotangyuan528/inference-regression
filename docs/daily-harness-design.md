@@ -11,6 +11,15 @@
 | **下一步计划** | 1. 使用 A5 的固定镜像与同一权重，在真实 950PR 上验证当日 Nightly 的 TC-02。<br>2. 确定长期出包目标与时间，分别复核实际定时来源、服务归档、故障恢复、独占窗口和通知。<br>3. 其他模型、真实 ASU 和 RC 发布单独验收。 |
 | **待决策** | [A2 与 A5 能否共用一个 Wheel](#a2-与-a5-能否共用一个-wheel)。建议先验证同包兼容性与性能，再决定是否统一。 |
 
+### 2026-12-23　A5 单次定时联调
+
+个人 Fork 的既有定时工作流在北京时间 02:00 触发。联调前确认 `KVCLIENT_NIGHTLY_PUBLISH=true`，本次将 `KVCLIENT_NIGHTLY_CHIP` 从未设置的默认 A2 切到 A5。此开关只选择一个目标，未修改工作流代码。A5 站点代码为 `0ef6d52e`，沿用已安装的 `kvclient-daily.service`、脚本模式、固定 Docker 镜像、TC-02 和关闭通知的站点配置。
+
+- [单次准备脚本](../deploy/daily/nightly_once.py)仅适用于已禁用且未运行的既有定时器。旧站点保留 01:00 模板，主机时间与可信时间相差约 8 小时。本次以可信 HTTPS 返回的 GitHub 时间计算距北京时间 12 月 24 日 03:00 的间隔，在 `/run` 下临时清空旧日历并设置 `OnActiveSec`。不调整主机时钟，不启用每日重复运行。主机重启会取消本次安排。
+- 使用独立可信来源确认的根证书 SHA-256 指纹。仅为站点配置 CA，保留原配置备份。预检用 23 日已发布的 A5 包核对下载路径与摘要，临时文件随即清理。实际运行按北京时间重新选择当日 A5 包。证书或包校验失败时停止。不得将证书、代理、凭据或站点配置提交仓库。
+- 离线验证覆盖 111 项 Nightly 测试和隔离 Linux 站点演练。演练使用归档的真实 Wheel，模拟 systemd、Docker、权重、时钟与网络。实际运行须核对出包事件 `schedule`、批次记录的 `host.triggerUnit`、业务日期、Wheel 摘要、写入 4/4 与回读 6/6。等待状态不能作为通过证据。此轮不验收 DSH、通知和 RC。
+- 本轮执行结束且定时器不再等待后，清理本次专用的 `/run/systemd/system/kvclient-daily.timer.d/90-nightly-once.conf` 并执行 `systemctl daemon-reload`。长期运行前先协调主机校时，再复核每日时间及目标。记录实际出包和现场结果后再更新本节。
+
 ### 2026-12-23　按发布记录读取当日 Nightly
 
 [出包与看护审查](nightly-wheel.md)覆盖官方源码、独立 Workflow、发布附件和安装后的文件。个人 Fork 的 Actions 已恢复。[A2 构建](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51230180636)与[A5 构建](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51242292545)均取自官方 `eb325cc53909`，按环境独立编号。A5 保留 UCM 的 PIN，仅关闭 KV Client 运行库的 PIN。官方源码和缓存槽位数未修改。
