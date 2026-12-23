@@ -483,7 +483,7 @@ python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 
 **出包与看护并行。** 出包侧负责构建和发布。看护侧按版本核对清单和摘要、安装并执行验证。TC-01、TC-02、TC-05 使用 UCM ＋ KV Client Wheel。TC-03、TC-04 使用 [Mooncake 插件与匹配的 Store](../config/trial-candidates.json)。[独立试跑](a5-trials.md)已按用例分别选择 A5 Nightly 或固定插件，临时 Master 随试跑启动、退出。混合批次的每日取包和放行需要单独验证。
 
-**2026-12-23 离线核对。** 在隔离的 Linux x86_64 环境运行 `bash scripts/check-daily-offline.sh --dsh`，494 项 Python、17 项 Node 通过，DSH 本地回环完成 12 次决策。三组 A5 试跑包均以 Script 通过六步模拟，复用了真实插件或 Wheel 作为输入，设备、Docker 和引擎由测试替身提供。此处没有真机运行 ID。A5 ARM64 成品镜像、权重加载和 KV Client 数据读写仍需实测。
+**2026-12-23 离线核对。** 在隔离的 Linux x86_64 环境运行 `bash scripts/check-daily-offline.sh --dsh`，494 项 Python、17 项 Node 通过，DSH 本地回环完成 12 次决策。三组 A5 试跑包均以 Script 通过六步模拟，复用了真实插件或 Wheel 作为输入，设备、Docker 和引擎由测试替身提供。此处没有真机运行 ID。A5 ARM64 成品镜像、权重加载和 KV Client 数据读写仍需实测。 [试跑包 tc03-05-a5-20261223.1](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc03-05-a5-20261223.1) 绑定框架 `29689ca8fc4d`，已回下载核对并复跑。详见[制品摘要和适配器检查](a5-trials.md#目前验证到哪一步)。
 
 ### 出包侧并行待办
 

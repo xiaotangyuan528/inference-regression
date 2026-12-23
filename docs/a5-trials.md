@@ -58,6 +58,25 @@ python3 -u run-tc04.pyz --image "$image"
 
 ## 目前验证到哪一步
 
-已核对公开模型元数据、镜像内的引擎代码、真正下载的插件或 Wheel 和离线执行报告。三组的设备、Docker、模型服务和缓存回调均做了模拟。真实 A5 构镜像、加载权重、跨进程回读和复跑仍需现场验证。三组独立启动包不改变生产清单，也没有验收 DSH 真网关。
+2026-12-23 发布[三份独立启动包](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc03-05-a5-20261223.1)，均来自[同一份框架代码](https://github.com/xiaotangyuan528/inference-regression/commit/29689ca8fc4ddb94ce0ad0443e2b0dd2997dc6b9)。下列值来自发布后匿名回下载的文件，已与打包记录和发布附件摘要逐个比对。
+
+| 文件 | SHA-256 |
+|---|---|
+| [run-tc03.pyz](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc03-05-a5-20261223.1/run-tc03.pyz) | `e05cfecb9feb154887b6fb295ef2506e979e70bd8469fc698a7aab90863eed1a` |
+| [run-tc04.pyz](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc03-05-a5-20261223.1/run-tc04.pyz) | `8b5ca0e78d9420196b24b8a8c60d1c3cb3b5360009ccb8bbfff5bb2fe4e45f52` |
+| [run-tc05.pyz](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc03-05-a5-20261223.1/run-tc05.pyz) | `9b82bb50f2f45a9b26c10d02cf9b421ee1316ccb9695815750886b7d65bf193d` |
+| [SHA256SUMS](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc03-05-a5-20261223.1/SHA256SUMS) | `56f05d813821cebf15c0d2345e64abe72ffe7df194ea56025258c8a43904a8bc` |
+
+隔离的 Linux x86_64 环境使用真实启动包、Git bundle、[Mooncake 插件 0.1.0rc4](https://github.com/xiaotangyuan528/Mooncake/releases/tag/kvclient-mooncake-0.1.0rc4)和 [A5 Nightly 20261223001](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51242292545)。三组分别完成计划、权重预检、成品镜像准备、现场预检和六步 Script 模拟执行。另跑一轮，把每组执行阶段的 Docker 命令替换成中断，三组都返回未完成。回下载附件后重跑 15 项正常路径，全部符合预期。设备、镜像构建、模型推理与存储 I/O 为模拟，不能计入真机通过。
+
+另外单独调用了下列版本中的 Python 方法，底层传输返回值由测试控制。用于核对框架是否读懂真实引擎输出。
+
+| 组别 | 代码和实测边界 |
+|---|---|
+| TC-03 | 从原生镜像提取 [vLLM-Ascend 分层读写和日志方法](https://github.com/vllm-project/vllm-ascend/blob/c09d3e20b9c45c80b34ae3781440d90904a44023/vllm_ascend/distributed/kv_transfer/kv_pool/ascend_store/kv_transfer.py)。正常写入及回读两种接受，读写各自的少传字节、负值、缺日志与保存提交失败共七种拒绝。 |
+| TC-04 | 用 [B051 动态加载器](https://github.com/sgl-project/sglang/blob/2e4eebbc580228a41622b35b9e73b92d574b2714/python/sglang/srt/mem_cache/unified_cache/linker_factory.py)和 [Mooncake Direct Linker](https://github.com/sgl-project/sglang/blob/2e4eebbc580228a41622b35b9e73b92d574b2714/python/sglang/srt/mem_cache/storage/mooncake_store/mooncake_direct_linker.py) 的卸载与预取队列逻辑。无写入任务的进程返回成功未计有效写入。实际期望 176 字节时，176 通过，175 和空结果记录加载错误。 |
+| TC-05 | 用 B051 动态加载器及 23 日 Wheel 中的 `UcmDirectLinker` 和 `UcmDirectStoreAdapter` 校验配置、提交、等待。模拟 8 个 rank 各 1 次批量卸载、78 层加载，总计 632 条完成事件。等待抛错和空任务均未追加成功记录。 |
+
+已核对插件中 `libkv_transport.so` 的注册接口为 `aclrtHostRegister`。SGLang 基础镜像的清单、配置、Ubuntu 基础层、Mooncake 包层和 SGLang 源码层已按摘要核验。尚未完整构建 A5 成品镜像。三组仍需现场核对驱动、加载真实权重、实测读写和复跑。启动包不改每日清单，DSH 真网关不在本次验收范围内。
 
 源码入口为 [打包](../scripts/daily/package_trial.py)、[单组入口](../scripts/daily/manual_trial.py)、[Mooncake 环境](../scripts/daily/trial_mooncake.py)、[引擎适配](../tasks/daily/engine_adapters.py)、[证据复核](../scripts/daily/case_evidence.py)。回归覆盖[用例与证据](../tests/test_a5_trials.py)和[镜像及临时服务](../tests/test_a5_trial_support.py)。
