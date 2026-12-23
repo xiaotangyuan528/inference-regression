@@ -11,11 +11,26 @@
 | **下一步计划** | 1. 先用 vLLM-Ascend 0.34.0rc1 在 A5 独立试跑 TC-01，验证整块写入和重启回读。通过后再评估 TC-02 升级，保留现有镜像。<br>2. 确定长期出包目标与时间，分别复核实际定时来源、服务归档、故障恢复、独占窗口和通知。<br>3. 其他模型、真实 ASU 和 RC 发布单独验收。 |
 | **待决策** | [A2 与 A5 能否共用一个 Wheel](#a2-与-a5-能否共用一个-wheel)。建议先验证同包兼容性与性能，再决定是否统一。 |
 
+### 2026-12-23　待讨论：A5 成品镜像由仓库统一交付
+
+**决策状态**　仅记录方案。暂缓建设镜像发布流程，未上传完整镜像，未更改默认用例、定时任务或 Nightly 出包流程。
+
+| 事项 | 记录 |
+| --- | --- |
+| 现场问题 | [已发布试跑包](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc01-a5-20261223.1)包含启动程序和框架。TC-01 首次部署仍需从 Quay 拉取约 9.29 GiB 的 ARM64 基础镜像，再在 A5 构建工具层。现场终端可取清单，Docker 拉取超时，TC-01 尚未进入推理。 |
+| 建议目标 | 在具备 ARM64 构建能力的环境中预制推理引擎和固定工具层，按版本发布成品镜像与校验清单。A5 首次部署或换版时下载、校验并导入，后续按完整镜像 ID 复用，无需现场构建或访问 Quay。 |
+| 更新边界 | 引擎、基础环境或工具版本变动时重建镜像。每日单独拉取并安装当天 A5 Nightly Wheel。模型权重由宿主机只读挂载，凭据和站点配置留在运行环境。 |
+| 存放位置待定 | 比较 [GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)、内网镜像库及 [Releases 分卷下载](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases)。Releases 单个附件须小于 2 GiB。看护仓为公开仓库，需先确认上游组件再分发许可、可见范围、目标机访问方式和存储成本。 |
+| 后续验收 | 新机器只依赖约定的分发入口即可导入固定镜像。核对版本、架构、分卷与整包摘要及镜像身份。第二次运行复用本地镜像，换版失败可回到原镜像。TC-01 在 A5 写入、重启、回读和答案校验通过后再评估 TC-02 升级。 |
+
 ### 2026-12-23　A5 新版引擎先单独验证 TC-01
 
 [独立入口与证据要求](../testcases/kvclient/TC-01/README.md#a5-单机准备)适用于 DeepSeek-V4.1-Flash。[环境配置](../environments/profiles/a5/profile.deepseek-v41-dp8.yaml)固定 vLLM-Ascend `v0.34.0rc1-a5` 的 ARM64 镜像和基础镜像 ID，使用 TP1、DP8 和专家并行。首次启动与重启各自保存引擎参数和 FA、WA 命名空间。读取当日 A5 Nightly，只使用 FAKE，保留原有业务断言。
 
-- **已核对**　候选包 `0.1.0.dev20261223001+develop.a5` 已公开下载，摘要和来源符合[构建记录](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51242292545)。脚本模式与 DSH 模式均做了离线计划核对。Linux 回归覆盖参数、设备、错误镜像拦截、两次启动的配置核对及 DSH 回环。 独立试跑包用公开模型配置、模拟分片和 NPU 快照完成了预览和预检演练。使用实包演练到模拟 Docker 调用处主动中断，批次按预期记为 `incomplete`，不作为真机通过记录。
+- **已核对**　候选包 `0.1.0.dev20261223001+develop.a5` 已公开下载，摘要和来源符合[构建记录](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51242292545)。脚本模式与 DSH 模式均做了离线计划核对。Linux 回归覆盖参数、设备、错误镜像拦截、两次启动的配置核对及 DSH 回环。独立试跑包用公开模型配置、模拟分片和 NPU 快照完成了预览和预检演练。使用实包演练到模拟 Docker 调用处主动中断，批次按预期记为 `incomplete`，不作为真机通过记录。
+- **现场定位**　A5 的外层目录只有配置和模板，实际分片和分词器在 `deepseek-ai/DeepSeek-V4___1-Flash`。首次试跑误选外层。显式指向内层后已通过模型文件预检，随后 Docker 拉取基础镜像时等待 Quay 响应超时。终端默认网络能读取清单，直连 DNS 超时。
+- **本地试跑入口修复（未发布）**　优先核对完整模型，外层不完整时再查两层子目录，不重复计算软链接。缺少基础镜像时默认由 Docker 拉取。独立入口支持在拉取失败后使用终端代理，也可直接指定 `--image-cache`。下载使用同一份固定清单，校验各层、系统、架构和完整镜像 ID，导入后再构建试跑镜像。实机的下载缓存和 Docker 本地镜像库分开存放，构建完成后记录 `TRIAL_IMAGE`，复跑可通过 `--image` 指定该 ID。
+- **验证范围**　Linux 离线回归通过 471 项 Python 测试、17 项 Node 测试和两组 DSH 回环。隔离环境以 Docker 18.09.0 客户端连接 29.5.2 传统镜像存储服务，验证三层小型样例的导入、ID、打标签和复用。当前测试机缺少旧版服务端要求的设备 cgroup，未复现完整 18.09.0 服务。Docker 29 的 containerd 镜像存储可能使用另一种 ID，额外演练中按固定 ID 校验被拦截。A5 现场使用 18.09.0 和 overlay2，需核实完整镜像。
 - **待实机验证**　脚本模式单独运行 TC-01，检查驱动与 CANN 9.3.0、模型加载、宿主机 Engram 内存、实际缓存读写和回答。写入 5/5、回读 6/6，且批次通过后才评估 TC-02 升级。共享试跑不参与正式放行。真实 DSH 和定时触发另行验收。
 - **保持现状**　生产站点、原定时器与默认清单均保持原样。TC-02 沿用 v0.30.0、TP8 和已有兼容补丁。TC-01 独立目录、镜像和报告均不覆盖 TC-02。
 
