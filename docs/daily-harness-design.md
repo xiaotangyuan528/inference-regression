@@ -17,7 +17,7 @@
 
 | 事项 | 记录 |
 | --- | --- |
-| 现场问题 | [已发布试跑包](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc01-a5-20261223.1)包含启动程序和框架。TC-01 首次部署仍需从 Quay 拉取约 9.29 GiB 的 ARM64 基础镜像，再在 A5 构建工具层。现场终端可取清单，Docker 拉取超时，TC-01 尚未进入推理。 |
+| 现场问题 | [已发布试跑包](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc01-a5-20261223.1)包含启动程序和框架。TC-01 首次部署仍需从 Quay 拉取约 9.29 GiB 的 ARM64 基础镜像，再在 A5 构建工具层。现场 Docker 直拉超时，后经终端代理下载并导入基础镜像，工具层构建和推理待验证。 |
 | 建议目标 | 在具备 ARM64 构建能力的环境中预制推理引擎和固定工具层，按版本发布成品镜像与校验清单。A5 首次部署或换版时下载、校验并导入，后续按完整镜像 ID 复用，无需现场构建或访问 Quay。 |
 | 更新边界 | 引擎、基础环境或工具版本变动时重建镜像。每日单独拉取并安装当天 A5 Nightly Wheel。模型权重由宿主机只读挂载，凭据和站点配置留在运行环境。 |
 | 存放位置待定 | 比较 [GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)、内网镜像库及 [Releases 分卷下载](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases)。Releases 单个附件须小于 2 GiB。看护仓为公开仓库，需先确认上游组件再分发许可、可见范围、目标机访问方式和存储成本。 |
@@ -28,10 +28,12 @@
 [独立入口与证据要求](../testcases/kvclient/TC-01/README.md#a5-单机准备)适用于 DeepSeek-V4.1-Flash。[环境配置](../environments/profiles/a5/profile.deepseek-v41-dp8.yaml)固定 vLLM-Ascend `v0.34.0rc1-a5` 的 ARM64 镜像和基础镜像 ID，使用 TP1、DP8 和专家并行。首次启动与重启各自保存引擎参数和 FA、WA 命名空间。读取当日 A5 Nightly，只使用 FAKE，保留原有业务断言。
 
 - **已核对**　候选包 `0.1.0.dev20261223001+develop.a5` 已公开下载，摘要和来源符合[构建记录](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51242292545)。脚本模式与 DSH 模式均做了离线计划核对。Linux 回归覆盖参数、设备、错误镜像拦截、两次启动的配置核对及 DSH 回环。独立试跑包用公开模型配置、模拟分片和 NPU 快照完成了预览和预检演练。使用实包演练到模拟 Docker 调用处主动中断，批次按预期记为 `incomplete`，不作为真机通过记录。
-- **现场定位**　A5 的外层目录只有配置和模板，实际分片和分词器在 `deepseek-ai/DeepSeek-V4___1-Flash`。首次试跑误选外层。显式指向内层后已通过模型文件预检，随后 Docker 拉取基础镜像时等待 Quay 响应超时。终端默认网络能读取清单，直连 DNS 超时。最大镜像层因 `curl 56` 中断，续传完成后 SHA-256 校验通过。完整镜像导入和推理尚待确认。
-- **小层下载**　A5 已复用前 5 层，第 6 层在 221 字节上限处报 `curl 63`。实测 Quay 跳转响应为 1,341 字节，最终层为 221 字节且摘要正确。小于 64 KiB 的层改用 64 KiB 传输上限，最终文件仍须满足清单大小和摘要。Linux 下 34 项相关测试通过，回环 HTTPS 验证了跳转、复用和断点续传，独立命令已导入三层样例。待在现场用原缓存继续，详见[试跑步骤](../testcases/kvclient/TC-01/README.md#独立试跑)。
+- **现场定位**　A5 的外层目录只有配置和模板，实际分片和分词器在 `deepseek-ai/DeepSeek-V4___1-Flash`。首次试跑误选外层。显式指向内层后已通过模型文件预检，随后 Docker 拉取基础镜像时等待 Quay 响应超时。终端默认网络能读取清单，直连 DNS 超时。最大镜像层因 `curl 56` 中断，续传完成后 SHA-256 校验通过。
+- **小层下载**　A5 已复用前 5 层，第 6 层在 221 字节上限处报 `curl 63`。实测 Quay 跳转响应为 1,341 字节，最终层为 221 字节且摘要正确。小于 64 KiB 的层改用 64 KiB 传输上限，最终文件仍须满足清单大小和摘要。Linux 下 34 项相关测试通过，回环 HTTPS 验证了跳转、复用和断点续传，独立命令已导入三层样例。现场已复用原缓存完成下载，详见[试跑步骤](../testcases/kvclient/TC-01/README.md#独立试跑)。
+- **实机导入成功**　A5 上 18 层均通过大小及 SHA-256 校验，Docker 返回 `sha256:271d905bf78e47dcc75affbb742b5b504d163709620ed52981b53e3972839e6e linux/arm64`。保留本机基础镜像，复跑直接按 ID 使用。`TRIAL_IMAGE` 指加装工具后的成品镜像，不能填这个基础镜像 ID。
+- **显存预检未完成**　`20261223.1` 试跑包（框架 `0f04d2b`）选择 Script 和共享八卡。8 张卡均有在运行的任务，每卡只剩 7,274～10,221 MB，低于每卡 50,000 MB 的预检下限。此轮在构建工具层前停止，没有启动引擎、生成运行 ID 或判定业务结果。待八卡显存满足预算后再运行原试跑包。
 - **[独立试跑脚本源码](https://github.com/xiaotangyuan528/inference-regression/blob/fdc86f7eaea339689f250df948450501c973fa4d/scripts/daily/manual_trial.py)**　优先核对完整模型，外层不完整时再查两层子目录，不重复计算软链接。缺少基础镜像时默认由 Docker 拉取。分支源码支持在拉取失败后使用终端代理，也可直接指定 `--image-cache`。现场已下载的 `20261223.1` 启动包需先用[续传脚本](../scripts/daily/trial_image.py)导入镜像。下载使用同一份固定清单，校验各层、系统、架构和完整镜像 ID，导入后再构建试跑镜像。实机的下载缓存和 Docker 本地镜像库分开存放，构建完成后记录 `TRIAL_IMAGE`，复跑可通过 `--image` 指定该 ID。 对 `curl 56` 等中断按实际文件长度重试，服务拒绝续传时保留断点。只交付启动包和摘要，成品镜像统一交付仍待讨论。
-- **验证范围**　Linux 离线回归通过 474 项 Python 测试、17 项 Node 测试和两组 DSH 回环。源站在中断位置附近和尾部均返回 HTTP 206。配置和三个公开小层已完成真实续传及校验。Linux 回环服务两次断流均触发 curl 56，恢复后文件与原始数据一致。隔离环境以 Docker 18.09.0 客户端连接 29.5.2 传统镜像存储服务，验证三层小型样例的导入、ID、打标签和复用。当前测试机缺少旧版服务端要求的设备 cgroup，未复现完整 18.09.0 服务。Docker 29 的 containerd 镜像存储可能使用另一种 ID，额外演练中按固定 ID 校验被拦截。A5 现场使用 18.09.0 和 overlay2，需核实完整镜像。
+- **验证范围**　Linux 离线回归通过 474 项 Python 测试、17 项 Node 测试和两组 DSH 回环。源站在中断位置附近和尾部均返回 HTTP 206。配置和三个公开小层已完成真实续传及校验。Linux 回环服务两次断流均触发 curl 56，恢复后文件与原始数据一致。隔离环境以 Docker 18.09.0 客户端连接 29.5.2 传统镜像存储服务，验证三层小型样例的导入、ID、打标签和复用。当前测试机缺少旧版服务端要求的设备 cgroup，未复现完整 18.09.0 服务。Docker 29 的 containerd 镜像存储可能使用另一种 ID，额外演练中按固定 ID 校验被拦截。A5 现场使用 18.09.0 和 overlay2，已确认导入后的完整镜像 ID 与固定值一致。
 - **待实机验证**　脚本模式单独运行 TC-01，检查驱动与 CANN 9.3.0、模型加载、宿主机 Engram 内存、实际缓存读写和回答。写入 5/5、回读 6/6，且批次通过后才评估 TC-02 升级。共享试跑不参与正式放行。真实 DSH 和定时触发另行验收。
 - **保持现状**　生产站点、原定时器与默认清单均保持原样。TC-02 沿用 v0.30.0、TP8 和已有兼容补丁。TC-01 独立目录、镜像和报告均不覆盖 TC-02。
 
@@ -469,7 +471,7 @@ python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 
 | 用例 | 引擎与 Connector | 模型 | 独立验证进度 | 固定镜像与每日接入 |
 |---|---|---|---|---|
-| TC-01 | vLLM-Ascend ＋ UCM | DeepSeek-V4.1-Flash | A5 模型预检和最大镜像层校验通过，待导入完整镜像并验证整 Block 写入与重启回读 | 待固定、待启用 |
+| TC-01 | vLLM-Ascend ＋ UCM | DeepSeek-V4.1-Flash | A5 模型文件预检通过，18 层基础镜像已校验并导入。待显存释放，验证整 Block 写入与重启回读 | 待固定、待启用 |
 | TC-02 | vLLM-Ascend ＋ UCM | MiniMax-M2.7 W8A8 | [A5 脚本模式 rc13](tc02-a5-trial.md)逐层写入 4/4、重启回读 6/6，需复核当前候选包 | 已启用，保留原镜像并复验 |
 | TC-03 | vLLM-Ascend ＋ Mooncake | GLM-5.3-Flash | 待实测逐层写入与重启回读 | 待固定、待启用 |
 | TC-04 | SGLang ＋ Mooncake | DeepSeek-V4.1-Flash | 待实测整 Block 写入与重启回读 | 待固定、待启用 |
