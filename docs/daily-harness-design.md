@@ -18,6 +18,7 @@
 - [单次准备脚本](../deploy/daily/nightly_once.py)仅适用于已禁用且未运行的既有定时器。旧站点保留 01:00 模板，主机时间与可信时间相差约 8 小时。本次以可信 HTTPS 返回的 GitHub 时间计算距北京时间 12 月 24 日 03:00 的间隔，在 `/run` 下临时清空旧日历并设置 `OnActiveSec`。不调整主机时钟，不启用每日重复运行。主机重启会取消本次安排。
 - 使用独立可信来源确认的根证书 SHA-256 指纹。仅为站点配置 CA，保留原配置备份。预检用 23 日已发布的 A5 包核对下载路径与摘要，临时文件随即清理。实际运行按北京时间重新选择当日 A5 包。证书或包校验失败时停止。不得将证书、代理、凭据或站点配置提交仓库。
 - 离线验证覆盖 111 项 Nightly 测试和隔离 Linux 站点演练。演练使用归档的真实 Wheel，模拟 systemd、Docker、权重、时钟与网络。实际运行须核对出包事件 `schedule`、批次记录的 `host.triggerUnit`、业务日期、Wheel 摘要、写入 4/4 与回读 6/6。等待状态不能作为通过证据。此轮不验收 DSH、通知和 RC。
+- **实机预检已通过**。A5 使用[单次准备脚本 69f3b73](https://github.com/xiaotangyuan528/inference-regression/blob/69f3b73ff730d5dce6b18457682126a6a02f6cb0/deploy/daily/nightly_once.py)，固定成品镜像 `sha256:c9f8dfcf1125ee958e45da9356365459c408f30eaa0b9c9458b57f07bc87e51c`，核对了 214.92 GiB 的模型权重。使用 23 日[手动发布的 A5 包](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51242292545)完成可信 HTTPS 下载及摘要校验。现场回显 `TLS_AND_WHEEL=verified` 和 `NIGHTLY_ONCE=waiting`。以 GitHub 时间计算等待 35,001 秒，目标北京时间 24 日 03:00，偏快的主机时钟显示 10:59:57。定时器仅启动一次，没有改动原始 01:00 模板。
 - 本轮执行结束且定时器不再等待后，清理本次专用的 `/run/systemd/system/kvclient-daily.timer.d/90-nightly-once.conf` 并执行 `systemctl daemon-reload`。长期运行前先协调主机校时，再复核每日时间及目标。记录实际出包和现场结果后再更新本节。
 
 ### 2026-12-23　按发布记录读取当日 Nightly
