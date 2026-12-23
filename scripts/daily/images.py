@@ -127,6 +127,10 @@ class Catalog:
         recipe = case.get("image_recipe")
         if labels.get("kvclient.daily.swiglu_recipe") != recipe:
             raise ValueError("镜像兼容层与当前环境和引擎不匹配，请核对 kvclient.daily.swiglu_recipe")
+        if "base_image" in case:
+            base, _ = pinned_spec(case["base_image"])
+            if labels.get("kvclient.daily.base") != base:
+                raise ValueError("成品镜像的基础镜像 ID 与当前引擎配置不符")
         spec = connector_adapters.artifact(case)
         if spec.image_label:
             if not interface or labels.get(spec.image_label) != interface:

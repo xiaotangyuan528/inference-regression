@@ -27,12 +27,16 @@ def prepare(source, target, profile, cache_dir):
     cfg = yaml.safe_load(Path(source).read_text(encoding="utf-8"))
     connector, = cfg["ucm_connectors"]
     store = connector["ucm_connector_config"]
-    check_store(store)
     if profile:
         case = json.loads(Path(profile).read_text(encoding="utf-8"))
         cfg["use_layerwise"] = case["layerwise"]
+        if "kv_ns_ids" in case:
+            from connector_adapters import validate
+            validate(case)
+            store["kv_ns_ids"] = case["kv_ns_ids"]
         if case.get("transfer_mode") == "direct_batch_write_layer_load":
             store["storage_backends"] = str(Path(target).parent / "direct-storage")
+    check_store(store)
     store["asu_fake_backend_path"] = cache_dir
     store["asu_fake_backend_complete_immediately"] = False
     Path(target).write_text(yaml.safe_dump(cfg), encoding="utf-8")

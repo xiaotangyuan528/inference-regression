@@ -1,0 +1,81 @@
+"""Entry point of a single-case, read-only Nightly trial (.pyz)."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+
+def unpack(package, work, settings):
+    for name in ("framework.bundle", "pyyaml.zip"):
+        payload = package.read(name)
+        if hashlib.sha256(payload).hexdigest() != settings["files"][name]:
+            raise ValueError("部署包校验失败 " + name)
+        (work / name).write_bytes(payload)
+    app = work / "app"
+    subprocess.run(["git", "clone", "--quiet", "--no-local", "--single-branch",
+                    "--branch", settings["branch"], str(work / "framework.bundle"), str(app)], check=True)
+    actual = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=app, text=True).strip()
+    if actual != settings["commit"]:
+        raise ValueError("运行代码版本与部署包不符")
+    (app / ".daily-deps").mkdir()
+    (work / "pyyaml.zip").rename(app / ".daily-deps/pyyaml.zip")
+    return app
+
+
+def main():
+    if sys.version_info < (3, 9):
+        raise ValueError("需要 Python 3.9 或以上版本")
+    parser = argparse.ArgumentParser(description="独立运行一个 Nightly 用例，不修改当前站点或定时器")
+    parser.add_argument("--work-root", type=Path, help="本次独立工作目录的父目录")
+    parser.add_argument("--model", type=Path, help="模型根目录或包含 config.json 的权重目录")
+    parser.add_argument("--tools-archive", type=Path, help="复用已下载的同版本工具归档，仍校验摘要")
+    parser.add_argument("--image", help="复用上次本用例生成的完整成品镜像 ID")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true", help="只做环境和取包预检，不启动推理")
+    mode.add_argument("--plan", action="store_true", help="只预览配置，不联网、不访问 Docker 或 NPU")
+    args = parser.parse_args()
+    if args.image and args.tools_archive:
+        parser.error("复用成品镜像无需指定工具归档")
+    os.umask(0o077)
+    for key in list(os.environ):
+        if ((key.startswith("UCM_") and key != "UCM_CA_BUNDLE") or key.startswith("GIT_")
+                or key in {"GH_TOKEN", "GITHUB_TOKEN", "HARNESS_ALLOW_INSECURE_TLS", "PYTHONPATH",
+                           "ENGINE_IMAGE", "OUTPUT_IMAGE"}):
+            os.environ.pop(key)
+    os.environ.update(GIT_TERMINAL_PROMPT="0", PYTHONDONTWRITEBYTECODE="1")
+    if not shutil.which("git"):
+        raise ValueError("缺少 git")
+    with zipfile.ZipFile(sys.argv[0]) as package:
+        settings = json.loads(package.read("trial.json"))
+        parent = args.work_root or Path(settings["parent"])
+        if not parent.is_absolute() or not parent.is_dir():
+            raise ValueError("请用 --work-root 指定已存在的绝对目录")
+        work = Path(tempfile.mkdtemp(dir=parent.resolve(), prefix=settings["prefix"] + "."))
+        print("TRIAL_WORK=" + str(work), flush=True)
+        app = unpack(package, work, settings)
+    params = [sys.executable, "-B", "-u", "scripts/daily/manual_trial.py",
+              settings["case"], settings["environment"]]
+    for flag, path in (("--model", args.model), ("--tools-archive", args.tools_archive)):
+        if path:
+            params.extend([flag, str(path.absolute())])
+    if args.image:
+        params.extend(["--image", args.image])
+    if args.plan or args.check:
+        params.append("--plan" if args.plan else "--check")
+    print("TRIAL_FRAMEWORK=" + settings["commit"], flush=True)
+    os.chdir(app)
+    os.execv(sys.executable, params)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, KeyError, zipfile.BadZipFile, subprocess.SubprocessError) as exc:
+        print("无法准备独立试跑目录", exc, file=sys.stderr)
+        sys.exit(2)

@@ -21,6 +21,17 @@ def command(case, session, port, transfer, env):
 if __name__ == "__main__":
     profile, folder, port, transfer, phase = sys.argv[1:]
     session = Path(folder)
-    args = command(json.loads(Path(profile).read_text()), session, port, json.loads(transfer), os.environ)
+    case = json.loads(Path(profile).read_text())
+    transfer = json.loads(transfer)
+    if "kv_ns_ids" in case:
+        # Preserve the exact file passed to each launch; restart regenerates ucm.yaml.
+        cfg = transfer["kv_connector_extra_config"]
+        original = session / "ucm.yaml"
+        if Path(cfg["UCM_CONFIG_FILE"]) != original:
+            raise ValueError("Unexpected UCM config file")
+        saved = session / f"{phase}-ucm.yaml"
+        saved.write_bytes(original.read_bytes())
+        cfg["UCM_CONFIG_FILE"] = str(saved)
+    args = command(case, session, port, transfer, os.environ)
     (session / f"{phase}-argv.json").write_text(json.dumps(args, indent=2))
     os.execvp(args[0], args)

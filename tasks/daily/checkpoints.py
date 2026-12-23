@@ -98,6 +98,13 @@ def validate_metadata(model, case, config, variant):
         if not isinstance(text, dict) or ("text_model_type" in spec and
                                          text.get("model_type") != spec["text_model_type"]):
             raise ValueError("Unexpected checkpoint text_config.model_type")
+        if case.get("quantization") == "deepseek_v4_fp8":
+            nested = text.get("quantization_config") or {}
+            if not isinstance(nested, dict) or not (method or nested.get("quant_method")) or any(
+                    value not in (None, "fp8", "deepseek_v4_fp8")
+                    for value in (method, nested.get("quant_method"))):
+                raise ValueError("Expected the DeepSeek V4 FP8 checkpoint")
+            result["checkpoint_quantization"] = method or nested.get("quant_method")
         for key in ("num_hidden_layers", "hidden_size"):
             if key in spec and (type(text.get(key)) is not int or text[key] != spec[key]):
                 raise ValueError(f"Expected checkpoint {key}={spec[key]}")

@@ -1,0 +1,33 @@
+# A5 single node. The pinned base includes upstream #19519. No local SwiGLU patch.
+image: deepseek-v41
+base_image:
+  id: sha256:271d905bf78e47dcc75affbb742b5b504d163709620ed52981b53e3972839e6e
+  source: quay.io/ascend/vllm-ascend@sha256:8daf572a9862165f7bc8b0978098bf8bbd0138b4dad57cf81fee872d0d8bdc11
+npu_count: 8
+tensor_parallel_size: 1
+data_parallel_size: 8
+expert_parallel: true
+gpu_memory_utilization: 0.90
+shm_size: 512g
+quantization: deepseek_v4_fp8
+reasoning_parser: deepseek_v41
+kv_ns_ids: {fa: "100", wa: "101"}
+engine_options:
+  block_size: 128
+  max_num_batched_tokens: 4096
+  tokenizer_mode: deepseek_v41
+  prefix_caching: false
+  engram_config: {cpu_offload: true, dp_shared_memory: true}
+  speculative_config: {method: dspark, num_speculative_tokens: 5, enforce_eager: true}
+launch_env:
+  VLLM_USE_V2_MODEL_RUNNER: "1"
+  OMP_PROC_BIND: "false"
+  OMP_NUM_THREADS: "10"
+  PYTORCH_NPU_ALLOC_CONF: "expandable_segments:True"
+  TASK_QUEUE_ENABLE: "1"
+  HCCL_OP_EXPANSION_MODE: CCU_SCHED
+  HCCL_BUFFSIZE: "1600"
+  HCCL_CONNECT_TIMEOUT: "1200"
+  HCCL_EXEC_TIMEOUT: "3600"
+  VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS: "3000"
+  VLLM_ENGINE_READY_TIMEOUT_S: "1800"

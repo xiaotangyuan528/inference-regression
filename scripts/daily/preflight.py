@@ -193,4 +193,5 @@ def inspect(row, name, env, archive, catalog=None):
                 modelSource=row.get("model_source", "legacy"),
                 limits=runtime_limits.describe(row) if "timeout_seconds" in row else {},
                 model=case["model"], modelPath=str(row["model"]), connector=case["connector"],
-                tpSize=case["tensor_parallel_size"], modelVariant=case["model_variant"], port=row["port"])
+                tpSize=case["tensor_parallel_size"], dpSize=case.get("data_parallel_size", 1),
+                modelVariant=case["model_variant"], port=row["port"])

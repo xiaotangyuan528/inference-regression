@@ -89,7 +89,13 @@ def contract(case):
 
 
 def validate(case):
-    contract(case)
+    proof = contract(case)
+    if "kv_ns_ids" in case:
+        ids = case["kv_ns_ids"]
+        if (proof.collector != "block" or not isinstance(ids, dict) or set(ids) != {"fa", "wa"}
+                or any(not isinstance(v, str) or not v.strip() or v.strip() != v for v in ids.values())
+                or ids["fa"] == ids["wa"]):
+            raise ValueError("FAWA requires distinct nonempty string kv_ns_ids for fa and wa")
 
 
 def native_layerwise(profile):

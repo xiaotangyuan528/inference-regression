@@ -112,6 +112,8 @@ def resources_released(entry, row):
     return (valid_observations(before, after, devices, profile.get("npu_policy", {}), row["min_free_hbm_mb"])
             and ("shared_hbm" not in row or set(before["totalHBMmb"].values()) == {row["shared_hbm"]["totalMiB"]})
             and len(devices) == len(set(devices)) == count and before["tpSize"] == parallel
+            and before.get("dpSize", 1) == profile.get("data_parallel_size", 1)
+            and parallel * profile.get("data_parallel_size", 1) == count
             and before.get("weightBytes", 0) > 0 and before["modelVariant"] == row.get("variant", "default")
             and all(before[key] == profile[key] for key in ("model", "connector", "engine"))
             and all(card_family_matches(data.get("cardModels", {}), row) for data in (before, after))

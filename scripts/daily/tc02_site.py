@@ -110,6 +110,8 @@ class BaseImage:
         if not re.fullmatch(r"sha256:[0-9a-f]{64} linux/arm64", raw.strip()):
             raise ValueError("需要本地 Linux ARM64 镜像")
         self.image_id = raw.split()[0]
+        if "base_image" in case and self.image_id != images.pinned_spec(case["base_image"])[0]:
+            raise ValueError("本机基础镜像 ID 与本次引擎配置不符")
         if not local_only:
             try:
                 images.dependencies(self.image_id, case, None, prepared=False)
