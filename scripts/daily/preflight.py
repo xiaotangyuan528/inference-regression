@@ -186,6 +186,8 @@ def inspect(row, name, env, archive, catalog=None):
         issues.append(f"镜像 {alias} 不可用（{reason}）。{hint}")
     if issues:
         raise Problems(issues)
+    if profile.get("weight_format") in ("modelslim", "w8a8_mxfp8"):
+        device_info["quantizationDescriptionSha256"] = case["quantization_description_sha256"]
     return dict(weightBytes=size, modelConfigSha256=case["model_config_sha256"],
                 checkpointQuantization=case["checkpoint_quantization"], imageRecipe=profile.get("image_recipe"),
                 **device_info, engine=case["engine"], image=image,

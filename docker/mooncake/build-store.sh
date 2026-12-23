@@ -5,15 +5,17 @@ if [[ -r /usr/local/Ascend/ascend-toolkit/set_env.sh ]]; then
   source /usr/local/Ascend/ascend-toolkit/set_env.sh
 fi
 set -u
-python -c 'import torch_npu, yaml, importlib.util; assert importlib.util.find_spec("mooncake")'
+# No device or host driver is mounted at build time. The engine initializes inside the trial.
+python -c 'import yaml, importlib.util as u; assert u.find_spec("torch_npu") and u.find_spec("mooncake")'
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 git init -q "$work/src"
 git -C "$work/src" remote add origin https://github.com/nrj868/Mooncake.git
-git -C "$work/src" fetch --depth=1 origin "$1"
+git -C "$work/src" -c http.version=HTTP/1.1 fetch --no-tags --depth=1 origin "$1"
 git -C "$work/src" checkout --detach FETCH_HEAD
 test "$(git -C "$work/src" rev-parse HEAD)" = "$1"
-git -C "$work/src" submodule update --init extern/pybind11
+git -C "$work/src" -c http.version=HTTP/1.1 submodule update --depth=1 --init extern/pybind11
+test "$(git -C "$work/src/extern/pybind11" rev-parse HEAD)" = "$(git -C "$work/src" rev-parse HEAD:extern/pybind11)"
 cmake -S "$work/src" -B "$work/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DBUILD_SHARED_LIBS=ON -DPython3_EXECUTABLE="$(command -v python)" \
   -DUSE_ASCEND_DIRECT=ON -DWITH_STORE_RUST=OFF -DUSE_TENT=OFF -DUSE_ETCD=OFF \
@@ -21,7 +23,7 @@ cmake -S "$work/src" -B "$work/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DBUILD_UNIT_TESTS=OFF -DBUILD_BENCHMARK=OFF -DBUILD_EXAMPLES=OFF \
   -DCMAKE_POLICY_DEFAULT_CMP0169=OLD -DCMAKE_POLICY_VERSION_MINIMUM=3.5
 cmake --build "$work/build" --target mooncake_master store engine --parallel 4
-dest=$(python -c 'import sysconfig; print(sysconfig.get_path("platlib") + "/mooncake")')
+dest=${MC_STAGE_DIR:-$(python -c 'import sysconfig; print(sysconfig.get_path("platlib") + "/mooncake")')}
 ext=$(python -c 'import sysconfig; print(sysconfig.get_config_var("EXT_SUFFIX"))')
 install -d "$dest/store"
 (

@@ -17,6 +17,8 @@ import plans
 import preflight
 import toolchain
 import trial_image
+import trial_budget
+import trial_mooncake
 
 ROOT = plans.ROOT
 # The signed-off ARM64 tools are independent of the older archive's framework and model.
@@ -108,7 +110,7 @@ def prepare_base(cache, image, source):
         raise ValueError(f"{exc}。可复用原命令并追加 --image-cache {cache} 续传") from exc
 
 
-def prepare_image(args, row, work, config):
+def prepare_image(args, row, work, config, store_sha=None):
     profile = row["profile"]
     base, source = images.pinned_spec(profile["base_image"])
     if args.image:
@@ -118,15 +120,20 @@ def prepare_image(args, row, work, config):
         print("检查 A5 基础镜像，缺少时按 ARM64 摘要拉取", source)
         prepare_base(args.image_cache, base, source)
         os.environ["ENGINE_IMAGE"] = base
-    site.inputs(config, "--shared")
+    if not args.prepare_image and not store_sha:
+        site.inputs(config, "--shared")
     if args.image:
         return pinned
     os.environ["UCM_DAILY_TOOLS_DIR"] = tools(work, args.tools_archive)
     output = "kvclient-daily:trial-" + work.name.lower()
     subprocess.run(["bash", "scripts/build-daily-image.sh", "plain"], check=True,
                    env=dict(os.environ, OUTPUT_IMAGE=output))
-    image = subprocess.check_output(["docker", "image", "inspect", output, "--format", "{{.Id}}"],
-                                    text=True, timeout=30).strip()
+    if store_sha:
+        print("构建匹配插件的 Mooncake Store 和 Master", store_sha)
+        image = trial_mooncake.build_store(output, output + "-mc", store_sha)
+    else:
+        image = subprocess.check_output(["docker", "image", "inspect", output, "--format", "{{.Id}}"],
+                                        text=True, timeout=30).strip()
     return images.pinned_spec(image)[0]
 
 
@@ -152,6 +159,8 @@ def main():
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--plan", action="store_true")
     action.add_argument("--check", action="store_true")
+    action.add_argument("--prepare-image", action="store_true")
+    action.add_argument("--inspect-model", action="store_true")
     args = parser.parse_args()
     work = ROOT.parent
     if (not re.fullmatch(r"[a-z0-9-]+\.[a-zA-Z0-9_-]+", work.name)
@@ -167,36 +176,72 @@ def main():
     os.environ["UCM_SHARED_HBM_RESERVE_GIB"] = str(defaults["shared_hbm_reserve_gib"])
     spec = site.site_template("--shared")
     name, cfg, row = site.bootstrap_case(spec)
-    site.validate_wheel_scope(cfg)
     profile = row["profile"]
+    plugin = plans.ARTIFACT[profile["connector"]] == "mooncake"
+    pin = None
+    if plugin:
+        pin = trial_mooncake.candidate(cfg)
+        os.environ.pop("UCM_DAILY_WHEEL_CHANNEL", None)
+        os.environ.pop("UCM_INSTALL_NIGHTLY", None)
+    else:
+        site.validate_wheel_scope(cfg)
     if name != args.case or "base_image" not in profile or profile.get("image_recipe"):
         raise ValueError("本入口只支持已固定原生基础镜像的单用例")
-    print(f"{name} | {cfg['environment']} | script | Nightly | {profile['model']} | "
+    channel = "Mooncake " + pin["version"] if plugin else "Nightly"
+    print(f"{name} | {cfg['environment']} | script | {channel} | {profile['model']} | "
           f"TP{profile['tensor_parallel_size']} DP{profile.get('data_parallel_size', 1)} | 共享联调，不通知、不发布")
     command = [sys.executable, "-u", "scripts/daily/nightly.py", str(config), "--case", name, "--shared"]
+    if plugin:
+        command.extend(["--version", pin["version"], "--manifest-sha256", pin["manifest_sha256"]])
+        spec["mooncake"] = str(work / "mooncake.json")
     if args.plan:
         save_trial(config, spec, row, args.model, args.image)
         return subprocess.call([*command, "--plan"])
-    for exe in ("docker", "npu-smi", "bash", "curl", "tar", "sha256sum"):
+    store_sha = pin["store_sha"] if plugin else None
+    if not args.prepare_image:
+        model = checkpoint(args.model or row["model"], row)
+        print("已核对权重与分词器", model)
+        if args.inspect_model:
+            print("TRIAL_MODEL=" + str(model))
+            return 0
+        os.environ["UCM_MODEL"] = str(model)
+    for exe in ("docker", "bash", "curl", "tar", "sha256sum"):
         if not shutil.which(exe):
             raise ValueError("缺少宿主机命令 " + exe)
-    model = checkpoint(args.model or row["model"], row)
-    print("已核对权重与分词器", model)
-    os.environ["UCM_MODEL"] = str(model)
-    image = prepare_image(args, row, work, config)
-    images.Catalog().prepare(image, None, profile, None)
+    if not args.prepare_image:
+        if not shutil.which("npu-smi"):
+            raise ValueError("缺少宿主机命令 npu-smi")
+        if plugin:
+            # Master and final Store image do not exist yet. Recheck them inside nightly.py.
+            resources = {**cfg["defaults"], **row, "site": str(config)}
+            archive = Path(os.environ["UCM_DAILY_ARCHIVE"])
+            archive.mkdir(mode=0o700, parents=True, exist_ok=True)
+            preflight.hardware(trial_budget.allocate(resources, os.environ), archive)
+    image = prepare_image(args, row, work, config, store_sha)
+    images.Catalog().prepare(image, None, profile, store_sha)
+    if args.prepare_image:
+        print(f"TRIAL_IMAGE={image}\nIMAGE_READY=1 仅准备成品镜像，未执行模型或用例。")
+        return 0
+    if plugin:
+        master = trial_mooncake.configure(work, spec, row.get("port", cfg["defaults"]["port"]))
     save_trial(config, spec, row, model, image)
     print(f"TRIAL_IMAGE={image}\nTRIAL_CONFIG={config}\nTRIAL_REPORT_ROOT={os.environ['UCM_DAILY_ARCHIVE']}")
     with (work / "plan.json").open("x", encoding="utf-8") as stream:
         subprocess.run([*command, "--plan"], stdout=stream, check=True)
     plan = plans.read(work / "plan.json")
     case = plan["cases"][name]
+    selected = plan["selection"]
+    correct = (selected == {"source": "version", "version": pin["version"]} if plugin
+               else selected.get("source") == "nightly")
     if not (plan["enabledCases"] == [name] and plan["mode"] == "script"
-            and plan["selection"]["source"] == "nightly" and plan["environment"] == args.environment
+            and correct and plan["environment"] == args.environment
             and case["model"] == str(model) and not case["exclusive"] and case["imagePinConfigured"]):
-        raise ValueError("预览计划与单用例 Nightly 配置不符")
+        raise ValueError("预览计划与单用例试跑配置不符")
     if args.check:
         command.append("--check")
+    if plugin:
+        with trial_mooncake.master(image, master):
+            return subprocess.call(command)
     os.execv(sys.executable, command)
 
 

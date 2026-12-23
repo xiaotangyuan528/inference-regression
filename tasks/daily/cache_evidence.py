@@ -1,5 +1,6 @@
 """Collect request-scoped evidence in an exclusive Linux Docker run."""
 import ctypes
+import json
 import os
 import re
 import struct
@@ -23,7 +24,9 @@ LAYERWISE_CONNECTOR = re.compile(
 
 
 METRICS = (EXTERNAL, PREFETCH)
-MC_ERROR = re.compile(r"KVClient (?:load|store|entry).*fail|failed to register buffer", re.I)
+MC_ERROR = re.compile(r"KVClient (?:load|store|entry).*fail|failed to register buffer|"
+                      r"Mooncake (?:prefetch load batch|offload) failed", re.I)
+PREFETCH_ERRORS = ("prefetch-save-error", "prefetch-load-error")
 
 
 class FileReads:
@@ -82,13 +85,14 @@ class FileReads:
             self.fd = None
 
 
-def complete_direct_load(events, tp_size=1):
+def complete_direct_load(events, tp_size=1, expected_layers=None):
     workers = {}
     for event in events:
         match = re.fullmatch(r"direct-load:(\d+):(\d+):(\d+)", event)
         if match:
             rank, count, layer = map(int, match.groups())
-            if count < 2 or layer >= count or rank >= tp_size:
+            if (count < 2 or layer >= count or rank >= tp_size
+                    or (expected_layers is not None and count != expected_layers)):
                 return False
             workers.setdefault((rank, count), set()).add(layer)
     return (len(workers) == tp_size and len({count for _, count in workers}) == 1
@@ -119,6 +123,63 @@ def native(phase, deltas, logs, objects, cache, proof=None):
     return checks, missing
 
 
+def range_events(raw):
+    """Normalize only the current request's vLLM-Ascend range and commit records."""
+    events = []
+    for line in raw.splitlines():
+        _, marker, body = line.partition("[KVPOOL_RANGE_DEBUG]")
+        if not marker:
+            continue
+        try:
+            row, _ = json.JSONDecoder().raw_decode(body.lstrip())
+            if row["event"] not in ("range", "commit"):
+                continue
+            layer, count, results = row["layer_id"], row["key_count"], row["results"]
+            if (type(layer) is not int or layer < 0 or type(count) is not int or count < 1
+                    or not isinstance(results, list) or len(results) != count
+                    or any(type(value) is not int for value in results)):
+                raise ValueError("Invalid range result")
+            if row["event"] == "commit":
+                events.append("range-commit" if not any(results) else "range-error")
+            else:
+                direction, sizes = row["direction"], row["requested_bytes"]
+                if (direction not in ("save", "load") or not isinstance(sizes, list) or len(sizes) != count
+                        or any(type(size) is not int or size <= 0 for size in sizes)):
+                    raise ValueError("Invalid range size")
+                events.append(f"range-{direction}:{layer}" if results == sizes else "range-error")
+        except (TypeError, KeyError, ValueError):
+            events.append("range-unreadable")
+    return events
+
+
+def callback_error(case, phase, events):
+    """Reject the same missing completion at request time and when replaying archived IO."""
+    collector = contract(case).collector
+    write = phase == "write"
+    if not isinstance(events, list) or any(not isinstance(x, str) for x in events):
+        return "Invalid callback list"
+    if collector == "ranges":
+        direction = "save" if write else "load"
+        layers = {event for event in events if re.fullmatch(rf"range-{direction}:[0-9]+", event)}
+        if ("range-error" in events or "range-unreadable" in events or len(layers) < 2
+                or (write and "range-commit" not in events)):
+            return "Incomplete Mooncake per-layer transfers or commit"
+    elif collector in ("layer", "block", "direct_prefetch"):
+        if collector == "direct_prefetch" and any(x in events for x in PREFETCH_ERRORS):
+            return "Mooncake transfer did not complete successfully"
+        prefix = "prefetch" if collector == "direct_prefetch" else collector
+        event = prefix + ("-save" if write else "-load")
+        if event not in events:
+            return event
+    elif collector == "direct":
+        if write and "direct-save" not in events:
+            return "SGLang Direct Linker offload completion"
+        layers = case.get("checkpoint", {}).get("num_hidden_layers") if case.get("weight_format") else None
+        if not write and not complete_direct_load(events, case["tensor_parallel_size"], layers):
+            return "SGLang per-layer load evidence unavailable"
+    return None
+
+
 def assess(case, phase, deltas, logs, events, objects, cache):
     write = phase == "write"
     try:
@@ -140,15 +201,17 @@ def assess(case, phase, deltas, logs, events, objects, cache):
     elif not fake_configured(logs, cache):
         missing.append("ASU Store FAKE path")
     required = proof.metrics(phase)
-    if proof.collector in ("layer", "block"):
-        event = proof.collector + ("-save" if write else "-load")
-        if event not in events:
-            missing.append(event)
-    elif proof.collector == "direct":
-        if write and "direct-save" not in events:
-            missing.append("SGLang Direct Linker offload completion")
-        if not write and not complete_direct_load(events, case["tensor_parallel_size"]):
-            missing.append("SGLang per-layer load evidence unavailable")
+    if proof.collector in ("layer", "block", "direct", "direct_prefetch", "ranges"):
+        problem = callback_error(case, phase, events)
+        if problem:
+            missing.append(problem)
+        if proof.collector == "ranges" and isinstance(events, list) and "range-error" in events:
+            checks["no_cache_errors"] = False
+        if proof.collector == "direct_prefetch":
+            if isinstance(events, list) and any(x in events for x in PREFETCH_ERRORS):
+                checks["no_cache_errors"] = False
+            if not write:
+                checks["external_prefetch_observed"] = not problem
     elif proof.collector == "hicache":
         if not re.search(r"hicache_mem_layout\s*[=:]\s*['\"]?page_first\b", logs):
             missing.append("HiCache page_first runtime layout")

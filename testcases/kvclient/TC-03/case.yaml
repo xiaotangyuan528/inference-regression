@@ -3,6 +3,12 @@ engine: vllm_ascend
 connector: mooncake
 model: GLM-5.3-Flash
 model_type: glm5_next
+checkpoint:
+  text_model_type: glm5_next_text
+  num_hidden_layers: 45
+  hidden_size: 4096
+dataset: local
+max_model_len: 16384
 layerwise: true
 
 # 两阶段的附加证据。公共要求和执行步骤继承 suite.yaml 指定的场景。

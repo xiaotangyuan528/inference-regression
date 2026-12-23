@@ -133,9 +133,11 @@ def launch_binding(case, bindings, env):
     selected = None
     fields = {"model", "variant", "tensor_parallel_size"}
     for entry in variants:
-        keys(entry, fields | {"image", "expert_parallel", "profile"}, "environment binding")
-        if not (fields <= set(entry) or set(entry) == {"model", "profile"}):
+        keys(entry, fields | {"image", "expert_parallel", "profile", "connector"}, "environment binding")
+        if not (fields <= set(entry) or set(entry) - {"connector"} == {"model", "profile"}):
             raise ValueError("Incomplete environment binding")
+        if "connector" in entry and entry["connector"] != case["connector"]:
+            continue
         if all(case.get(field) == entry.get(field) for field in fields):
             if selected is not None:
                 raise ValueError("Ambiguous environment binding")
@@ -184,9 +186,11 @@ def compile_case(root, suite, name, defaults=None, *, environment=None, bindings
         if isinstance(settings, dict):
             for key in ("engine_options", "expert_parallel", "image_recipe", "image", "base_image",
                         "npu_count", "tensor_parallel_size", "data_parallel_size", "quantization",
-                        "reasoning_parser", "kv_ns_ids"):
+                        "reasoning_parser", "kv_ns_ids", "weight_format", "transfer_mode"):
                 if key in settings:
                     case[key] = settings.pop(key)
+            if "checkpoint_directory" in settings:
+                case["checkpoint"] = {**case.get("checkpoint", {}), "directory": settings.pop("checkpoint_directory")}
             if "image_recipe" in case and (case["engine"] != "vllm_ascend"
                     or not isinstance(case["image_recipe"], str)
                     or not re.fullmatch("[0-9a-f]{40}", case["image_recipe"])):

@@ -1,4 +1,4 @@
-"""Entry point of a single-case, read-only Nightly trial (.pyz)."""
+"""Isolated single-case trial of a read-only Wheel or Mooncake candidate (.pyz)."""
 import argparse
 import hashlib
 import json
@@ -31,7 +31,7 @@ def unpack(package, work, settings):
 def main():
     if sys.version_info < (3, 9):
         raise ValueError("需要 Python 3.9 或以上版本")
-    parser = argparse.ArgumentParser(description="独立运行一个 Nightly 用例，不修改当前站点或定时器")
+    parser = argparse.ArgumentParser(description="独立运行一个 Docker 用例，不修改当前站点或定时器")
     parser.add_argument("--work-root", type=Path, help="本次独立工作目录的父目录")
     parser.add_argument("--model", type=Path, help="模型根目录或包含 config.json 的权重目录")
     parser.add_argument("--tools-archive", type=Path, help="复用已下载的同版本工具归档，仍校验摘要")
@@ -40,6 +40,8 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true", help="只做环境和取包预检，不启动推理")
     mode.add_argument("--plan", action="store_true", help="只预览配置，不联网、不访问 Docker 或 NPU")
+    mode.add_argument("--prepare-image", action="store_true", help="只准备或核验成品镜像，不读权重、不占卡")
+    mode.add_argument("--inspect-model", action="store_true", help="只核对权重和分词器，不联网、不启动容器")
     args = parser.parse_args()
     if args.image and (args.tools_archive or args.image_cache):
         parser.error("复用成品镜像无需指定工具归档或镜像缓存")
@@ -68,8 +70,9 @@ def main():
             params.extend([flag, str(path.absolute())])
     if args.image:
         params.extend(["--image", args.image])
-    if args.plan or args.check:
-        params.append("--plan" if args.plan else "--check")
+    for action in ("plan", "check", "prepare_image", "inspect_model"):
+        if getattr(args, action):
+            params.append("--" + action.replace("_", "-"))
     print("TRIAL_FRAMEWORK=" + settings["commit"], flush=True)
     os.chdir(app)
     os.execv(sys.executable, params)

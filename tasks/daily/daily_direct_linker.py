@@ -29,7 +29,7 @@ class DailyDirectLinker(UcmDirectLinker):
         def complete(tasks):
             event = getattr(tasks, "event", None) if tasks else None
             result = wait(tasks)
-            if event:
+            if event and result is not False:
                 with open(path, "a", encoding="ascii") as stream:
                     print(event, file=stream)
             return result

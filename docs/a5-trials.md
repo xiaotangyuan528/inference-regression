@@ -1,0 +1,63 @@
+# A5 单机试跑 TC-03、TC-04 和 TC-05
+
+每个启动包只运行一组用例。默认每日清单仍只有 TC-02。试跑采用 Script、8 卡共享、关闭通知和发布。三组都需要 KV Client 和 FAKE。用例通过后再固定成品镜像并申请接入每日看护。
+
+## 选哪一组
+
+| 启动包 | 组合与缓存验证 | 默认权重目录 | 试跑制品 |
+|---|---|---|---|
+| [TC-04](../testcases/kvclient/TC-04/README.md) · `run-tc04.pyz` | SGLang B051、Mooncake、DeepSeek-V4.1-Flash，整 Block 卸载和重启预取 | `/home/models/DeepSeek-V4.1-Flash`，FP8 | Mooncake 插件 0.1.0rc4 |
+| [TC-03](../testcases/kvclient/TC-03/README.md) · `run-tc03.pyz` | vLLM-Ascend 0.30.0-a5、Mooncake、GLM-5.3-Flash，逐层写入和重启加载 | `/home/models/GLM-5.3-Flash-w8a8-mxfp8` | Mooncake 插件 0.1.0rc4 |
+| [TC-05](../testcases/kvclient/TC-05/README.md) · `run-tc05.pyz` | SGLang B051、UCM、GLM-5.3，集中写入和重启后逐层加载 | `/home/models/GLM-5.3-w8a8`，ModelSlim | 当天公开的 A5 Nightly Wheel |
+
+建议先试 TC-04，可以沿用 TC-01 已核对的权重。两组 GLM 目录为建议值，尚未核对现场文件。两组 Mooncake 使用[同一插件清单](../config/trial-candidates.json)，匹配 [Mooncake Store 源码](https://github.com/nrj868/Mooncake/tree/80cfb69d8e04fc5a1c0c3ddcda628b95fbc1fb1c)并启动本机临时 Master。它们的结论只覆盖该插件。TC-05 以启动时的宿主机时钟折算北京时间选择当天 A5 包，机器时钟跨日偏差会影响选包。缺包、摘要或来源不符时本轮未完成。
+
+## 下载和试跑
+
+在有权使用 Docker 的 Linux ARM64 宿主机上操作。需要 Python 3.9 及以上、Git、Bash、curl、tar、sha256sum、昇腾驱动和 npu-smi。模型权重从宿主机只读挂载。下载[试跑附件](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc03-05-a5-20261223.1)时核对发布页的 SHA-256。需要公司网关证书时，先将 `UCM_CA_BUNDLE` 指向可信 PEM 文件，并让下载命令通过 `--cacert` 使用同一文件。保留终端已有代理即可，无需读取站点密钥。
+
+以下示例假设已下载并核对 `run-tc04.pyz`。使用其他用例时替换文件名和权重目录。各模式独立，只有最后一步启动模型。
+
+```bash
+python3 -u run-tc04.pyz --plan
+python3 -u run-tc04.pyz --inspect-model
+python3 -u run-tc04.pyz --prepare-image --image-cache /home/kvclient-image-cache
+```
+
+- `--plan` 仅展开本组计划。核对 `enabledCases`、`selection` 和 `mode`。
+- `--inspect-model` 仅检查本地模型。默认目录下会查找两级子目录。实际目录不同或存在多份有效权重时，用 `--model` 直接指定包含 `config.json` 的目录。后续执行也使用同一参数。
+- `--prepare-image` 不读权重、不分配 NPU。缺少基础镜像时按 ARM64 摘要获取，镜像层中断可指向同一个 `--image-cache` 目录续传。缓存目录应由本人独占，避免并发写入。工具层首次构建还需下载工具归档，已有同版归档可传 `--tools-archive`。Mooncake 需要构建机能访问 Ubuntu 软件源和 GitHub，包括 pybind11 子模块。
+- 保存输出中的完整 `TRIAL_IMAGE=sha256:...`。同一套 SGLang 基础镜像下，TC-04 成品含额外的 Mooncake Store，TC-05 使用单独成品。不要将基础镜像 ID 或 TC-02 的专用镜像传给其他用例。
+
+```bash
+read -r -p '粘贴 TRIAL_IMAGE 等号后的完整 ID ' image
+python3 -u run-tc04.pyz --image "$image" --check &&
+python3 -u run-tc04.pyz --image "$image"
+```
+
+`--check` 可能构建镜像、启动临时 Master、检查设备和制品，预检不执行推理。资源有余量时可以直接运行 `python3 -u run-tc04.pyz --image-cache /home/kvclient-image-cache`。每次调用创建独立的 `TRIAL_WORK`，不覆盖 `/etc/ucm-daily`、系统服务或已有定时器。试跑期间避免与定时任务竞争设备。不要同时试跑多组。
+
+## 显存和启动风险
+
+1. vLLM 按总显存设置利用率上限。SGLang B051 的静态预算按可用显存估算，若最少空闲量低于最多空闲量的 90%，在预检阶段提示。两种方式均按最紧张的卡计算并默认预留 8 GiB。预算和设备快照会进入复核，启动时的通信和临时分配仍可能导致显存不足。
+2. TC-03 对照 [GLM-5.3-Flash W8A8_MXFP8](https://www.modelscope.cn/models/Eco-Tech/GLM-5.3-Flash-w8a8-mxfp8) 的嵌套模型配置和量化描述核对。使用原生 A5 引擎，未启用 MiniMax 专用补丁。
+3. TC-04 的注意力 DP8 和 EP8 复用同一组 8 卡。相同权重在 vLLM 通过检查，并不代表 SGLang 的模型加载或 Mooncake 预取已通过。
+4. TC-05 参考 [GLM-5.3 W8A8](https://www.modelscope.cn/models/Eco-Tech/GLM-5.3-w8a8) 的 182 个分片，约 711.57 GiB，八卡均分约 89 GiB。按静态预算上限 0.85 估算，每卡至少需约 105 GiB 可用显存才能通过预算检查。[SGLang 参考部署](https://github.com/sgl-project/sglang/blob/2e4eebbc580228a41622b35b9e73b92d574b2714/docs/docs/hardware-platforms/ascend-npus/model-deployment/tutorials/glm_5_3.mdx#L177-L218) 使用 TP16。本组按单机 TP8 试验，权重分配不均、通信和 KV 缓存还会增加实际开销。
+
+## 验收和记录
+
+从 `BATCH_REPORT` 进入批次报告，按 `DAILY_RUN` 和 `RUN_ID` 找到本轮目录。核对下载、安装、首次启动、写入、重启、回读均成功。两次最终答案均需符合参考答案，必须在重启后实际读取本轮 FAKE 新文件，并且无相关读写错误。保留 `output/write` 和 `output/readback` 的业务报告、原始证据及两阶段引擎日志。
+
+| 组别 | 必查证据 |
+|---|---|
+| TC-03 | 两个以上不同层的保存、提交成功、外部前缀命中增量和逐层加载。按本次请求对应的 AscendStore 日志核验请求字节数与返回字节数。 |
+| TC-04 | Direct Linker 卸载计数实际增加、卸载完成、预取完成并读到本轮 FAKE 文件。提交任务、仅命中本地缓存均不足以通过。 |
+| TC-05 | 两次启动的 `*-argv.json` 和 `*-ucm.yaml` 都匹配本轮缓存路径。检查集中卸载和 8 个 rank 各 78 层加载完成。 |
+
+只有两阶段业务报告、运行及批次复核全部成功后，再记录用例 ID、运行 ID、模型路径与版本、镜像 ID、引擎及插件或 Wheel 版本和摘要。复用同一成品镜像复跑后再更新站点指派。共享联调不用于 RC 放行。
+
+## 目前验证到哪一步
+
+已核对公开模型元数据、镜像内的引擎代码、真正下载的插件或 Wheel 和离线执行报告。三组的设备、Docker、模型服务和缓存回调均做了模拟。真实 A5 构镜像、加载权重、跨进程回读和复跑仍需现场验证。三组独立启动包不改变生产清单，也没有验收 DSH 真网关。
+
+源码入口为 [打包](../scripts/daily/package_trial.py)、[单组入口](../scripts/daily/manual_trial.py)、[Mooncake 环境](../scripts/daily/trial_mooncake.py)、[引擎适配](../tasks/daily/engine_adapters.py)、[证据复核](../scripts/daily/case_evidence.py)。回归覆盖[用例与证据](../tests/test_a5_trials.py)和[镜像及临时服务](../tests/test_a5_trial_support.py)。

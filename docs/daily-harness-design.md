@@ -473,15 +473,17 @@ python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 |---|---|---|---|---|
 | TC-01 | vLLM-Ascend ＋ UCM | DeepSeek-V4.1-Flash | A5 模型文件预检通过，18 层基础镜像已校验并导入。待显存释放，验证整 Block 写入与重启回读 | 待固定、待启用 |
 | TC-02 | vLLM-Ascend ＋ UCM | MiniMax-M2.7 W8A8 | [A5 脚本模式 rc13](tc02-a5-trial.md)逐层写入 4/4、重启回读 6/6，需复核当前候选包 | 已启用，保留原镜像并复验 |
-| TC-03 | vLLM-Ascend ＋ Mooncake | GLM-5.3-Flash | 待实测逐层写入与重启回读 | 待固定、待启用 |
-| TC-04 | SGLang ＋ Mooncake | DeepSeek-V4.1-Flash | 待实测整 Block 写入与重启回读 | 待固定、待启用 |
-| TC-05 | SGLang ＋ UCM | GLM-5.3 | 待实测集中写入、重启后逐层加载 | 待固定、待启用 |
+| TC-03 | vLLM-Ascend ＋ Mooncake | GLM-5.3-Flash | [A5 试跑包](a5-trials.md)已通过离线演练，待核对 Flash 权重、实测逐层读写 | 待固定、待启用 |
+| TC-04 | SGLang ＋ Mooncake | DeepSeek-V4.1-Flash | [A5 试跑包](a5-trials.md)已通过离线演练，待实测整 Block 写入和重启预取 | 待固定、待启用 |
+| TC-05 | SGLang ＋ UCM | GLM-5.3 | [A5 试跑包](a5-trials.md)已通过离线演练，待核对 W8A8 权重、实测集中写入与逐层加载 | 待固定、待启用 |
 
 - [ ] **逐组跑通。** 五组均须实际经过 KV Client 和 FAKE，核对两次回答、缓存写入、重启后外部命中和加载证据。每组保留运行 ID、制品版本、配置及报告。预检通过不计入功能通过。
 - [ ] **固定镜像。** 记录各组验证通过的 Docker 成品镜像完整 ID、引擎和运行依赖版本，复用同一镜像复跑。兼容且已验证的组合可共用镜像。模型权重由宿主机挂载，候选包独立更新。
 - [ ] **接入每日看护。** 通过套件或站点配置接入其余四组，核对定时执行、逐组报告和批次汇总。五组都有通过记录后，才能报告五组看护全部通过。
 
-**出包与看护并行。** 出包侧负责构建和发布，看护侧按版本取包、核对清单和摘要、安装并执行验证。TC-01、TC-02、TC-05 使用 UCM ＋ KV Client Wheel。TC-03、TC-04 需要 Mooncake 插件及匹配的 Store 和 Master。当前 A5 试跑分支的 [Nightly 取包入口](https://github.com/xiaotangyuan528/inference-regression/blob/fdc86f7eaea339689f250df948450501c973fa4d/scripts/daily/candidate_inputs.py#L43-L55)只提供 Wheel，接入 TC-03、TC-04 前须验证插件取包路径。下载位置、版本规则、清单或运行依赖变更时，双方共同验证兼容性。
+**出包与看护并行。** 出包侧负责构建和发布。看护侧按版本核对清单和摘要、安装并执行验证。TC-01、TC-02、TC-05 使用 UCM ＋ KV Client Wheel。TC-03、TC-04 使用 [Mooncake 插件与匹配的 Store](../config/trial-candidates.json)。[独立试跑](a5-trials.md)已按用例分别选择 A5 Nightly 或固定插件，临时 Master 随试跑启动、退出。混合批次的每日取包和放行需要单独验证。
+
+**2026-12-23 离线核对。** 在隔离的 Linux x86_64 环境运行 `bash scripts/check-daily-offline.sh --dsh`，494 项 Python、17 项 Node 通过，DSH 本地回环完成 12 次决策。三组 A5 试跑包均以 Script 通过六步模拟，复用了真实插件或 Wheel 作为输入，设备、Docker 和引擎由测试替身提供。此处没有真机运行 ID。A5 ARM64 成品镜像、权重加载和 KV Client 数据读写仍需实测。
 
 ### 出包侧并行待办
 
@@ -497,7 +499,7 @@ python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 | 如何验证统一 | 优先评估 UCM 开启 PIN、KV Client 关闭 PIN 的组合。先在 A5 跑 TC-02，保留 Wheel、SHA-256、运行环境和报告。A2 恢复可用后，在独立试验中用同一文件复测，与 A2 原配置做同机对照。当前 Nightly 按芯片校验，跨机型试验单独安排，保留日常错包保护。 |
 | 如何决策 | 确认目标机型、性能指标和允许回退幅度。核对推理答案、实际写入、重启回读、进程清理，再比较缓存读写耗时、吞吐和内存占用。达标后再统一版本、清单和选包规则。出现兼容或性能问题时继续分包。A3 若纳入范围，另补同包实测。 |
 
-**本轮范围**　A2 暂无可用机器。当前在 A5 独立验证 [TC-01 的 DeepSeek 适配](../testcases/kvclient/TC-01/README.md#a5-单机准备)，TC-02 继续沿用现有镜像。离线预览确认 TC-01、TC-02、TC-05 使用 UCM Wheel，TC-03、TC-04 依赖独立 Mooncake 插件。当前每日仍只启用 TC-02，出包目标、定时器和发布门禁保持原状。机型统一与[FAKE 和真实 ASU 共包](kvclient-wheel-backends.md)分开评审。
+**本轮范围**　A2 暂无可用机器。当前在 A5 独立验证 [TC-01 的 DeepSeek 适配](../testcases/kvclient/TC-01/README.md#a5-单机准备)，TC-02 继续沿用现有镜像。其余三组按[独立试跑说明](a5-trials.md)逐组验收。离线预览确认 TC-01、TC-02、TC-05 使用 UCM Wheel，TC-03、TC-04 依赖独立 Mooncake 插件。当前每日仍只启用 TC-02，出包目标、定时器和发布门禁保持原状。机型统一与[FAKE 和真实 ASU 共包](kvclient-wheel-backends.md)分开评审。
 
 ### 站点部署与发布验收
 

@@ -1,4 +1,4 @@
-"""Calculate shared vLLM memory for one run without changing the site configuration."""
+"""Calculate the shared engine memory ceiling for one run without changing the site configuration."""
 import json
 import math
 from pathlib import Path
@@ -9,6 +9,7 @@ import sys
 # This module is also a standalone manual launcher with no environment bootstrap.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tasks/daily"))
 import ascend_devices
+import npu_policy
 
 
 def choose(info, row, reserve_gib):
@@ -16,8 +17,8 @@ def choose(info, row, reserve_gib):
     profile = row["profile"]
     policy = profile.get("npu_policy", {})
     if (row.get("exclusive") is not False or policy.get("exclusive") is not False
-            or profile["engine"] != "vllm_ascend"):
-        raise ValueError("自动显存预算仅用于共享 vLLM 试跑")
+            or profile["engine"] not in npu_policy.BUDGETS):
+        raise ValueError("自动显存预算仅用于已配置引擎的共享试跑")
     if type(reserve_gib) is not int or reserve_gib < 1:
         raise ValueError("TC02_HBM_RESERVE_GIB 需为正整数")
     # The configured fraction is a ceiling for this observation, not an admission
@@ -35,7 +36,7 @@ def calculate(row, total, free, reserve):
     policy = row["profile"]["npu_policy"]
     ids = row["devices"].split(",")
     if (row.get("exclusive") is not False or policy.get("exclusive") is not False
-            or row["profile"]["engine"] != "vllm_ascend"
+            or row["profile"]["engine"] not in npu_policy.BUDGETS
             or type(total) is not int or total <= 0 or type(reserve) is not int
             or reserve <= 0 or reserve % 1024 or not isinstance(free, dict)
             or set(ids) != set(free) or len(ids) != len(free)
@@ -43,21 +44,33 @@ def calculate(row, total, free, reserve):
         raise ValueError("Invalid shared HBM allocation inputs")
     limiting = min(ids, key=free.get)
     target = (free[limiting] - reserve) // 1024 * 1024
-    cap = policy["gpu_memory_utilization"]
-    # Round down before converting to the engine flag. Never round up into the reserve.
-    fraction = min(cap, (target * 1_000_000 // total) / 1_000_000)
-    budget = math.ceil(total * fraction)
+    field, _ = npu_policy.BUDGETS[row["profile"]["engine"]]
+    cap = policy[field]
+    # B051 samples free memory after communication initializes. Use the least free
+    # device as the host estimate. vLLM instead sizes its budget against total HBM.
+    ascend_devices.check_balance(free, policy)
+    available = field == "mem_fraction_static"
+    basis = free[limiting] if available else total
+    fraction = min(cap, (target * 1_000_000 // basis) / 1_000_000)
+    budget = math.floor(basis * fraction / 1024) * 1024 if available else math.ceil(total * fraction)
     floor = row["min_free_hbm_mb"]
     if budget < floor or budget + reserve > free[limiting]:
         raise ValueError(f"NPU {limiting} 剩余 {free[limiting]} MiB，预留 {reserve} MiB 后"
                          f"可用预算低于用例下限 {floor} MiB。请等显存释放后重试")
+    minimum = budget + reserve
+    if available:
+        # Require enough free HBM for both the estimated static pool and its headroom
+        # even if the free-memory check is repeated after a long image build.
+        minimum = max(minimum, math.ceil(round(budget / fraction, 7)),
+                      math.ceil(round(reserve / (1 - fraction), 7)))
     return dict(limitingDevice=limiting, totalMiB=total, freeMiB=free, reserveMiB=reserve,
-                budgetMiB=budget, minFreeMiB=budget + reserve, utilization=fraction, cap=cap)
+                budgetMiB=budget, minFreeMiB=minimum, utilization=fraction, cap=cap)
 
 
 def reserve_gib(row, env):
     reserve = env.get("UCM_SHARED_HBM_RESERVE_GIB")
-    if not reserve or row.get("exclusive", True) or row["profile"]["engine"] != "vllm_ascend":
+    profile = row["profile"]
+    if not reserve or row.get("exclusive", True) or "npu_policy" not in profile:
         return None
     if not re.fullmatch(r"[1-9][0-9]{0,4}", reserve):
         raise ValueError("UCM_SHARED_HBM_RESERVE_GIB 需填写正整数")
@@ -65,9 +78,10 @@ def reserve_gib(row, env):
 
 
 def bind(row, result):
-    policy = dict(row["profile"]["npu_policy"], gpu_memory_utilization=result["utilization"])
-    return dict(row, profile=dict(row["profile"], npu_policy=policy), shared_hbm=result,
-                min_free_hbm_mb=result["minFreeMiB"], gpu_memory_utilization=result["utilization"])
+    field, _ = npu_policy.BUDGETS[row["profile"]["engine"]]
+    policy = {**row["profile"]["npu_policy"], field: result["utilization"]}
+    return {**row, "profile": dict(row["profile"], npu_policy=policy), "shared_hbm": result,
+            "min_free_hbm_mb": result["minFreeMiB"], field: result["utilization"]}
 
 
 def replay(row, observed):

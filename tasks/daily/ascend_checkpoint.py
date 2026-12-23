@@ -4,6 +4,27 @@ import json
 from pathlib import Path
 
 
+def modelslim(folder, profile, method, nested):
+    """Only accept the main quantized tensors, never just a model/parent directory name."""
+    root = Path(folder).resolve()
+    desc = root / "quant_model_description.json"
+    if (desc.resolve().parent != root or not desc.is_file()
+            or not 0 < desc.stat().st_size <= 128 * 1024 * 1024):
+        raise ValueError("需要模型目录内有效的 quant_model_description.json")
+    allowed = {"w8a8_mxfp8": {"W8A8_MXFP8"}, "modelslim": {"W8A8", "W8A8_DYNAMIC"}}[profile]
+    if method not in (None, "ascend", "modelslim") or nested not in (None, "ascend", "modelslim"):
+        raise ValueError(f"量化配置与 {profile} 不符，请检查 config.json")
+    raw = desc.read_bytes()
+    data = json.loads(raw)
+    if not isinstance(data, dict) or data.get("model_quant_type") not in allowed:
+        raise ValueError(f"quant_model_description.json 中的 model_quant_type 与 {profile} 不符")
+    weights = [v for k, v in data.items() if k.endswith(".weight")]
+    if (not any(isinstance(v, str) and v in allowed for v in weights)
+            or any(not isinstance(v, str) or v not in allowed | {"FLOAT"} for v in weights)):
+        raise ValueError(f"缺少 {profile} 权重或量化类型混用")
+    return hashlib.sha256(raw).hexdigest()
+
+
 def w8a8(folder, case, config, method):
     root = Path(folder).resolve()
     layers = case["checkpoint"]["num_hidden_layers"]

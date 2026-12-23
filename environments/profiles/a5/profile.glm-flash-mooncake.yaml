@@ -1,0 +1,27 @@
+# vLLM-Ascend v0.30.0-a5. This is the original engine, without the MiniMax patch.
+base_image:
+  id: sha256:b2270f65059ed8d55189e4bcbd73780641901b3f730db381fd646780c50c7dec
+  source: quay.io/ascend/vllm-ascend@sha256:5d6ce41217e2b8010f77efa7cb3fe7c364ab93ce435a70a8f0e839db0b9e24f8
+checkpoint_directory: GLM-5.3-Flash-w8a8-mxfp8
+weight_format: w8a8_mxfp8
+transfer_mode: layerwise_ranges
+npu_count: 8
+tensor_parallel_size: 8
+data_parallel_size: 1
+expert_parallel: true
+gpu_memory_utilization: 0.90
+shm_size: 128g
+quantization: ascend
+reasoning_parser: glm47
+engine_options:
+  kv_cache_dtype: fp8
+  prefix_caching: false
+  max_num_batched_tokens: 8192
+  limit_mm_per_prompt: {image: 1, video: 0}
+  speculative_config: {method: deepseek_mtp, num_speculative_tokens: 3, enforce_eager: true}
+launch_env:
+  VLLM_USE_V2_MODEL_RUNNER: "0"
+  HCCL_OP_EXPANSION_MODE: AIV
+  HCCL_BUFFSIZE: "1024"
+  PYTHONHASHSEED: "0"
+  PYTORCH_NPU_ALLOC_CONF: "expandable_segments:True"

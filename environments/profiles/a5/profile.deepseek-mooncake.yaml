@@ -1,0 +1,34 @@
+# SGLang B051 (2e4eebbc). Attention DP and EP share the eight TP ranks.
+image: sglang-mooncake
+base_image:
+  id: sha256:8c6571e456b5d9a174084287307f428d8c3a2878603f7016f49fb777d39e9885
+  source: swr.cn-southwest-2.myhuaweicloud.com/base_image/dockerhub/lmsysorg/sglang@sha256:748d736fba0a72c64e3fa5cf93f8e076a6aa42411b87da555feab2ea0da0ca7c
+npu_count: 8
+tensor_parallel_size: 8
+shm_size: 512g
+weight_format: deepseek_fp8
+transfer_mode: direct_prefetch
+mem_fraction_static: 0.80
+engine_options:
+  attention_backend: dsv4
+  attn_dp_size: 8
+  ep_size: 8
+  moe_a2a_backend: deepep
+  enable_dp_lm_head: true
+  disable_multimodal: true
+  kv_cache_dtype: fp8_e4m3
+  page_size: 128
+  chunked_prefill_size: 8192
+  max_prefill_tokens: 8192
+  max_running_requests: 4
+  speculative_algorithm: DSPARK
+  speculative_draft_attention_backend: ascend
+  speculative_dspark_block_size: 5
+  speculative_num_draft_tokens: 6
+  watchdog_timeout: 1800
+launch_env:
+  SGLANG_RAGGED_VERIFY_MODE: static
+  SGLANG_HICACHE_MOONCAKE_REUSE_TE: "0"
+  ASCEND_USE_FIA: "1"
+  HCCL_BUFFSIZE: "256"
+  PYTORCH_NPU_ALLOC_CONF: "expandable_segments:True"

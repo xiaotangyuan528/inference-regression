@@ -23,7 +23,7 @@ if __name__ == "__main__":
     session = Path(folder)
     case = json.loads(Path(profile).read_text())
     transfer = json.loads(transfer)
-    if "kv_ns_ids" in case:
+    if "kv_ns_ids" in case or (case.get("weight_format") and case["connector"] == "ucm"):
         # Preserve the exact file passed to each launch; restart regenerates ucm.yaml.
         cfg = transfer["kv_connector_extra_config"]
         original = session / "ucm.yaml"

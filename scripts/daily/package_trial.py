@@ -1,4 +1,4 @@
-"""Build a small, commit-pinned Nightly trial using the existing offline framework format."""
+"""Build a commit-pinned Wheel or Mooncake trial from the existing offline framework."""
 import argparse
 import json
 from pathlib import Path
@@ -6,6 +6,7 @@ import tempfile
 from zipfile import ZipFile, ZipInfo
 
 from package_tc02 import ROOT, PARSER_SHA, git, plans, sha
+import trial_mooncake
 
 
 def build(name, environment, parser, output):
@@ -15,9 +16,10 @@ def build(name, environment, parser, output):
         raise ValueError("需要干净的完整 Git 分支")
     cfg = plans.site_config(dict(version=2, mode="script", environment=environment))
     profile = cfg["cases"][name]["profile"]
-    if ("base_image" not in profile or profile.get("image_recipe")
-            or plans.ARTIFACT[profile["connector"]] != "wheel"):
-        raise ValueError("目标用例没有固定的原生 Wheel 镜像")
+    if "base_image" not in profile or profile.get("image_recipe"):
+        raise ValueError("目标用例没有固定的原生基础镜像")
+    if plans.ARTIFACT[profile["connector"]] == "mooncake":
+        trial_mooncake.candidate(cfg)
     if sha(parser) != PARSER_SHA:
         raise ValueError("PyYAML 摘要不符")
     parent = plans.read(ROOT / "config/install-defaults.json")[environment]["manual_parent"]
