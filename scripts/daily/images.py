@@ -76,7 +76,7 @@ def pinned_spec(spec):
     return image, source
 
 
-def image_metadata(image, source):
+def image_metadata(image, source, *, pull=None):
     if not re.fullmatch(r"sha256:[0-9a-f]{64}", image):
         raise ValueError("Pin the complete local Docker image ID")
     command = ["docker", "image", "inspect", image]
@@ -86,8 +86,12 @@ def image_metadata(image, source):
         if not source or b"no such" not in (error.stderr or b"").lower():
             raise ValueError("Cannot inspect pinned Docker image. Check local ID and daemon.") from error
         image_spec({"id": image, "source": source})
-        subprocess.run(["docker", "pull", source], timeout=1800, check=True, stdout=sys.stderr)
-        raw = subprocess.check_output(["docker", "image", "inspect", source], timeout=30)
+        if pull is None:
+            subprocess.run(["docker", "pull", source], timeout=1800, check=True, stdout=sys.stderr)
+            command = ["docker", "image", "inspect", source]
+        else:
+            pull(image, source)
+        raw = subprocess.check_output(command, timeout=30)
     metadata = json.loads(raw)[0]
     if not isinstance(metadata, dict) or not isinstance(metadata.get("Config"), dict):
         raise ValueError("Invalid Docker inspect result")

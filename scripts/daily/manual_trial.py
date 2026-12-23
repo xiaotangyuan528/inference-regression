@@ -16,6 +16,7 @@ import images
 import plans
 import preflight
 import toolchain
+import trial_image
 
 ROOT = plans.ROOT
 # The signed-off ARM64 tools are independent of the older archive's framework and model.
@@ -24,22 +25,36 @@ TOOLS_URL = ("https://github.com/xiaotangyuan528/inference-regression/releases/d
 TOOLS_SHA = "a275d40ded5ff1ab916a68bc73137affa4188c38731e282b2ffed89db080ea01"
 
 
-def checkpoint(directory):
-    """Accept the model root or a single vendor snapshot, never search outside its tree."""
-    directory = Path(directory).resolve()
-    if not directory.is_dir():
-        raise ValueError(f"模型目录 {directory} 不存在。请用 --model 指定权重目录")
-    if (directory / "config.json").is_file():
-        return directory
-    found = set()
-    for pattern in ("*/config.json", "*/*/config.json"):
-        for config in directory.glob(pattern):
-            if (config.is_file() and directory in config.resolve().parents
-                    and any(config.parent.glob("*.safetensors*"))):
-                found.add(config.resolve().parent)
-    if len(found) != 1:
-        raise ValueError(f"{directory} 找到 {len(found)} 份候选权重。请用 --model 指定含 config.json 的唯一目录")
-    return found.pop()
+def checkpoint(directory, row):
+    """Prefer a complete root, then a unique valid snapshot up to two levels below it."""
+    root = Path(directory).resolve()
+    hint = "请用 --model 指定完整权重目录"
+    if not root.is_dir() or root == root.parent:
+        raise ValueError(f"模型目录 {root} 不存在或不可用。{hint}")
+    found, errors = [], []
+    # Walk canonical directories only. A vendor alias and its real folder count once.
+    pending = [root]
+    for depth in range(3):
+        children = []
+        for folder in pending:
+            if (folder / "config.json").is_file():
+                try:
+                    preflight.check_model(dict(row, model=str(folder)), row["profile"]["id"], hint)
+                except preflight.Problems as exc:
+                    errors.append(str(exc))
+                else:
+                    if folder == root:
+                        return root
+                    found.append(folder)
+            if depth < 2:
+                children.extend(path for path in folder.iterdir()
+                                if not path.is_symlink() and path.is_dir())
+        pending = sorted(children)
+    if not found:
+        raise ValueError("\n".join(errors) or f"{root} 及两级子目录中未找到 config.json。{hint}")
+    if len(found) > 1:
+        raise ValueError(f"找到 {len(found)} 份可用权重（{'、'.join(map(str, found))}）。{hint}")
+    return found[0]
 
 
 def tools(work, archive):
@@ -78,6 +93,21 @@ def tools(work, archive):
     return str(target)
 
 
+def prepare_base(cache, image, source):
+    if cache is None:
+        try:
+            return images.image_metadata(image, source)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+            if exc.cmd[:2] != ["docker", "pull"]:
+                raise
+            cache = ROOT.parent / "image-cache"
+            print("Docker 拉取失败，改用终端网络下载同一镜像。")
+    try:
+        return images.image_metadata(image, source, pull=lambda i, s: trial_image.load_public_base(cache, i, s))
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        raise ValueError(f"{exc}。可复用原命令并追加 --image-cache {cache} 续传") from exc
+
+
 def prepare_image(args, row, work, config):
     profile = row["profile"]
     base, source = images.pinned_spec(profile["base_image"])
@@ -86,7 +116,7 @@ def prepare_image(args, row, work, config):
         os.environ["UCM_DAILY_IMAGE"] = pinned
     else:
         print("检查 A5 基础镜像，缺少时按 ARM64 摘要拉取", source)
-        images.image_metadata(base, source)
+        prepare_base(args.image_cache, base, source)
         os.environ["ENGINE_IMAGE"] = base
     site.inputs(config, "--shared")
     if args.image:
@@ -118,6 +148,7 @@ def main():
     parser.add_argument("--model", type=Path)
     parser.add_argument("--tools-archive", type=Path)
     parser.add_argument("--image")
+    parser.add_argument("--image-cache", type=Path)
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--plan", action="store_true")
     action.add_argument("--check", action="store_true")
@@ -149,9 +180,8 @@ def main():
     for exe in ("docker", "npu-smi", "bash", "curl", "tar", "sha256sum"):
         if not shutil.which(exe):
             raise ValueError("缺少宿主机命令 " + exe)
-    model = checkpoint(args.model or row["model"])
-    print("核对权重与分词器", model)
-    preflight.check_model(dict(row, model=str(model)), name, "请用 --model 指定完整权重目录")
+    model = checkpoint(args.model or row["model"], row)
+    print("已核对权重与分词器", model)
     os.environ["UCM_MODEL"] = str(model)
     image = prepare_image(args, row, work, config)
     images.Catalog().prepare(image, None, profile, None)

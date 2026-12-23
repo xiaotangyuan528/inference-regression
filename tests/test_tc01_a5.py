@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import shutil
 import sys
 import tempfile
 import unittest
@@ -94,17 +95,51 @@ class DeepSeekA5(unittest.TestCase):
         self.assertEqual(selected["scheduled_cases"], ["TC-02"])
         self.assertEqual(selected["images"]["deepseek-v41"], IMAGE)
 
+    def select(self, directory):
+        # Fixture directories need not be Linux Docker mount paths on the test host.
+        with patch.object(manual_trial.preflight, "mount_dir", side_effect=Path):
+            return manual_trial.checkpoint(directory, self.row)
+
+    def test_incomplete_outer_config_does_not_hide_indexed_checkpoint(self):
+        shutil.copyfile(self.model / "config.json", self.tmp / "config.json")
+        (self.model / "part.safetensors").unlink()
+        weights = {str(i): f"model-{i:05d}-of-00048.safetensors" for i in range(1, 49)}
+        for filename in weights.values():
+            (self.model / filename).write_bytes(b"fixture")
+        (self.model / "model.safetensors.index.json").write_text(json.dumps({"weight_map": weights}))
+        self.assertEqual(self.select(self.tmp), self.model.resolve())
+        (self.model / weights["48"]).unlink()
+        with self.assertRaisesRegex(ValueError, "model-00048-of-00048.safetensors"):
+            self.select(self.tmp)
+
+    @unittest.skipUnless(os.name == "posix", "Linux model mounts")
+    def test_alias_and_external_symlink(self):
+        self.model.with_name("DeepSeek-V4.1-Flash").symlink_to(self.model, target_is_directory=True)
+        self.assertEqual(self.select(self.tmp), self.model.resolve())
+        outside = self.tmp / "other"
+        outside.mkdir()
+        (outside / "snapshot").symlink_to(self.model, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "--model"):
+            self.select(outside)
+
+    def test_complete_root_preferred_and_depth_bounded(self):
+        shutil.copytree(self.model, self.model / "nested", ignore=shutil.ignore_patterns("nested"))
+        self.assertEqual(self.select(self.model), self.model.resolve())
+        (self.model / "tokenizer.json").unlink()
+        with self.assertRaisesRegex(ValueError, "分词器"):
+            self.select(self.tmp)
+
     def test_checkpoint_selection(self):
-        self.assertEqual(manual_trial.checkpoint(self.tmp), self.model.resolve())
-        self.assertEqual(manual_trial.checkpoint(self.model), self.model.resolve())
+        self.assertEqual(self.select(self.tmp), self.model.resolve())
+        self.assertEqual(self.select(self.model), self.model.resolve())
         sibling = self.tmp / "other"
-        sibling.mkdir()
-        (sibling / "config.json").write_text("{}")
-        (sibling / "part.safetensors").write_bytes(b"fixture")
+        shutil.copytree(self.model, sibling)
+        with self.assertRaisesRegex(ValueError, "2 份可用权重.*--model"):
+            self.select(self.tmp)
+        (sibling / "tokenizer.json").unlink()
+        self.assertEqual(self.select(self.tmp), self.model.resolve())
         with self.assertRaisesRegex(ValueError, "--model"):
-            manual_trial.checkpoint(self.tmp)
-        with self.assertRaisesRegex(ValueError, "--model"):
-            manual_trial.checkpoint(self.tmp / "absent")
+            self.select(self.tmp / "absent")
 
     def test_topology_and_checkpoint(self):
         row = dict(self.row, model=str(self.model))

@@ -36,12 +36,13 @@ def main():
     parser.add_argument("--model", type=Path, help="模型根目录或包含 config.json 的权重目录")
     parser.add_argument("--tools-archive", type=Path, help="复用已下载的同版本工具归档，仍校验摘要")
     parser.add_argument("--image", help="复用上次本用例生成的完整成品镜像 ID")
+    parser.add_argument("--image-cache", type=Path, help="缺少基础镜像时通过终端网络下载到本目录并导入 Docker，支持续传")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true", help="只做环境和取包预检，不启动推理")
     mode.add_argument("--plan", action="store_true", help="只预览配置，不联网、不访问 Docker 或 NPU")
     args = parser.parse_args()
-    if args.image and args.tools_archive:
-        parser.error("复用成品镜像无需指定工具归档")
+    if args.image and (args.tools_archive or args.image_cache):
+        parser.error("复用成品镜像无需指定工具归档或镜像缓存")
     os.umask(0o077)
     for key in list(os.environ):
         if ((key.startswith("UCM_") and key != "UCM_CA_BUNDLE") or key.startswith("GIT_")
@@ -61,7 +62,8 @@ def main():
         app = unpack(package, work, settings)
     params = [sys.executable, "-B", "-u", "scripts/daily/manual_trial.py",
               settings["case"], settings["environment"]]
-    for flag, path in (("--model", args.model), ("--tools-archive", args.tools_archive)):
+    for flag, path in (("--model", args.model), ("--tools-archive", args.tools_archive),
+                       ("--image-cache", args.image_cache)):
         if path:
             params.extend([flag, str(path.absolute())])
     if args.image:
