@@ -39,7 +39,7 @@ python3 install.py --nightly --site "$PWD/a5-ucm-site.json" --notify off --impor
 systemd-run --wait --pipe --quiet -p EnvironmentFile=/etc/ucm-daily/daily.env -p WorkingDirectory=/opt/inference-regression /usr/bin/python3 -B scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 ```
 
-检查 `scheduledCases` 与 `enabledCases` 均为 `["TC-02", "TC-01"]`，`mode` 为 `script`，`selection.source` 为 `nightly`，`errors` 为空。核对 `selection.businessDate` 与实际北京时间日期一致。主机时钟偏快可能提前跨日。未校准前不要开启长期定时。
+检查 `scheduledCases` 与 `enabledCases` 均为 `["TC-02", "TC-01"]`，`mode` 为 `script`，`selection.source` 为 `nightly`，`errors` 为空。核对 `selection.businessDate` 与实际北京时间日期一致。主机时钟偏快可能提前跨日。时钟偏差较大时，先用[独立脚本](beijing-schedule.md)核对目标时刻的取包日，避免直接按主机时钟启用原日历。
 
 八卡资源可用且当日已出包时，手动触发原服务。
 
@@ -69,6 +69,19 @@ bash /opt/inference-regression/deploy/daily/tc02.sh manual
 
 升级时只核对站点配置和执行计划，未取新包或执行推理。`scheduledCases` 表示服务启动时执行的清单。下一次触发时间按下方调度模式查询。
 
+### 两分钟倒计时双用例同批通过
+
+2026 年 12 月 24 日，A5 临时入口 `kvclient-2min-test.service` 触发 Script 批次 `batch.72t6pcwg/summary.json`。现场摘要为 `source=nightly`、`businessDate=20261224`、`status=passed`。服务返回 `DAILY_STATUS=passed NOTIFICATION=disabled SERVICE_EXIT=0`，两组各返回 0。
+
+| 顺序 | 用例 | 运行 ID | 写入 | 重启回读 |
+| --- | --- | --- | --- | --- |
+| 1 | TC-02 · MiniMax-M2.7 逐层 | `9cc9e2af-6e75-4d46-832f-8f4c06c35142` | 4/4 | 6/6 |
+| 2 | TC-01 · DeepSeek-V4.1-Flash 整 Block | `c4eca248-438d-43d3-85c5-2acbba62669c` | 5/5 | 6/6 |
+
+两个运行目录的 `output/wheel-result.json` 都指向 [A5 Nightly 第 2 版](https://github.com/xiaotangyuan528/unified-cache-management/releases/tag/kvclient-nightly%2Fa5-develop-20261224-2) `0.1.0.dev20261224002+develop.a5`。两份清单和已下载 Wheel 的 SHA-256 一致，均为 `5296e44e748ec782b1bbdfb19959bbaa9d2d5e08760bed69c7235c4d95923c66`。[构建记录 51493390931](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51493390931) 对应源码 `ca0eb894b6d6f44443b7661b1f44bb6b3901465a`。
+
+两组 `output/write/test-report.json` 与 `output/readback/test-report.json` 合计 21/21 项通过。镜像绑定见 [A5 站点配置](../config/a5-ucm-site.json)。本批证明两组可用同一个 Nightly 包顺序执行。长期调度的首轮需另核对原服务日志及新批次。
+
 ### 北京时间调度现场记录
 
 2026 年 12 月 24 日，北京时间 17:41，A5 已安装[北京时间调度脚本](https://github.com/xiaotangyuan528/inference-regression/blob/976ad8e75b56de6080bdc7cb7b7d38e68c6ffa7e/deploy/daily/beijing_schedule.py)。现场核对 SHA-256 后先预览再启用，返回 `PLAN=compensated`、`BUSINESS_DATE=20261225`、`BEIJING_TIMER=waiting`。主机快约 28,796 秒，系统时间保持原状。
@@ -93,4 +106,4 @@ bash /opt/inference-regression/deploy/daily/tc02.sh manual
 | 首装和两组同批执行 | `--site` 预检通过。先 TC-02 后 TC-01，只下载一次 Wheel。两组各有一个运行 ID，写入与回读检查分别为 4/4、6/6 和 5/5、6/6 |
 | 失败隔离 | 模拟 TC-02 容器启动失败，TC-01 完整执行，批次返回 `incomplete` |
 
-实机首次同批运行后，补记批次报告路径、两组运行 ID、镜像、Wheel 摘要和各阶段断言结果。
+实机结果见[两分钟倒计时双用例同批通过](#两分钟倒计时双用例同批通过)。
