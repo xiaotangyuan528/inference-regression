@@ -7,9 +7,15 @@
 | 项目 | 汇报内容 |
 |---|---|
 | **目标** | 1. 每日使用最新源码对应的候选包验证 KV Client 核心功能，失败时可定位到版本、请求和步骤。<br>2. 在已有执行能力内，新增、停用或删除用例只改测试目录。不同环境复用同一套调度、执行、验收和归档机制。 |
-| **进展** | 1. 每日只启用 TC-02。A5 950PR 共享八卡使用 Script 和 MiniMax-M2.7 W8A8-QuaRot，已通过 [12 月 24 日的 Nightly 功能回归](tc02-a5-nightly.md#现场验证记录)。<br>2. 本次由 120 秒倒计时触发原服务。长期定时和通知送达仍需验证。<br>3. TC-01 已核对权重文件并导入 A5 基础镜像，尚未取得端到端通过记录。 |
-| **下一步计划** | 1. **[逐组独立验证](#p0-五组用例接入每日看护)**。先单跑 TC-01，核对整 Block 写入和重启回读。每组通过后固定成品镜像，复跑通过再加入每日清单。<br>2. 校准 A5 时钟后，按[定时部署步骤](tc02-a5-nightly.md#从手动联调到每日运行)验收长期调度。 |
+| **进展** | 1. A5 上已有 **2/5 组**用例分别通过。相同的 A5 Nightly Wheel 通过了 [TC-01 整 Block 写入与重启回读](tc01-a5-trial.md)和 [TC-02 逐层写入与重启回读](tc02-a5-nightly.md#现场验证记录)。<br>2. **每日清单仍只启用 TC-02**。TC-01 手动独立运行，TC-02 由一次性倒计时触发原服务。两次均使用 Script，关闭通知。 |
+| **下一步计划** | 1. **[逐组独立验证](#p0-五组用例接入每日看护)**。TC-01 复用已核对的成品镜像复跑。下一组优先用同一份 DeepSeek 权重试跑 TC-04。其余用例验证通过后再固定镜像、接入每日清单。<br>2. 校准 A5 时钟后，按[定时部署步骤](tc02-a5-nightly.md#从手动联调到每日运行)验收长期调度。 |
 | **待决策** | [A2 与 A5 能否共用一个 Wheel](#a2-与-a5-能否共用一个-wheel)。建议先验证同包兼容性与性能，再决定是否统一。 |
+
+### 2026-12-24　A5 的 TC-01 通过独立试跑
+
+运行 `3867c88b-b5ba-4b75-b5bf-2e5d9b37e4a6` 在八卡共享环境执行 DeepSeek-V4.1-Flash，TP1、DP8。UCM 经 KV Client 在 FAKE 后端整 Block 写入通过 5/5 项，重启回读通过 6/6 项。两次回答均正确，外部缓存命中，加载字节增加，读到本轮写入的对象。六步合计 18 分 38 秒。详见[通过依据与成品镜像复跑](tc01-a5-trial.md)。
+
+TC-01 使用独立试跑包，TC-02 使用站点服务。两轮的制品摘要一致。尚未执行两组同批看护，也未替换 TC-02 的镜像。
 
 ### 2026-12-24　A5 的 TC-02 通过 Nightly 功能回归
 
@@ -464,11 +470,11 @@ python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 
 ### P0 五组用例接入每日看护
 
-**最高优先级 · 2026-12-23**　[五组用例](../testcases/README.md)已有定义，默认[每日清单](../testcases/kvclient/suite.yaml)只启用 TC-02。其余四组先独立试跑，按下表跟踪实机结果和接入状态。
+**最高优先级 · 2026-12-24**　[五组用例](../testcases/README.md)已有定义，默认[每日清单](../testcases/kvclient/suite.yaml)只启用 TC-02。其余四组先独立试跑，按下表跟踪实机结果和接入状态。
 
 | 用例 | 引擎与 Connector | 模型 | 独立验证进度 | 固定镜像与每日接入 |
 |---|---|---|---|---|
-| TC-01 | vLLM-Ascend ＋ UCM | DeepSeek-V4.1-Flash | A5 模型文件预检通过，18 层基础镜像已校验并导入。待[独立试跑](https://github.com/xiaotangyuan528/inference-regression/blob/ebba25bfe86581161165de1d11add2a8c9ccb199/testcases/kvclient/TC-01/README.md#独立试跑)验证整 Block 写入与重启回读 | 待固定、待启用 |
+| TC-01 | vLLM-Ascend ＋ UCM | DeepSeek-V4.1-Flash | [A5 Nightly 独立试跑](tc01-a5-trial.md)整 Block 写入 5/5、重启回读 6/6 | 成品镜像已核对，待按 ID 复跑，未启用 |
 | TC-02 | vLLM-Ascend ＋ UCM | MiniMax-M2.7 W8A8 | [A5 脚本模式 rc13](tc02-a5-trial.md)逐层写入 4/4、重启回读 6/6。另有 [A5 Nightly 服务运行通过记录](tc02-a5-nightly.md#现场验证记录) | 已启用，保留原镜像 |
 | TC-03 | vLLM-Ascend ＋ Mooncake | GLM-5.3-Flash | 待实测逐层写入与重启回读 | 待固定、待启用 |
 | TC-04 | SGLang ＋ Mooncake | DeepSeek-V4.1-Flash | 待实测整 Block 写入与重启回读 | 待固定、待启用 |
@@ -494,7 +500,7 @@ python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 | 如何验证统一 | 优先评估 UCM 开启 PIN、KV Client 关闭 PIN 的组合。先在 A5 跑 TC-02，保留 Wheel、SHA-256、运行环境和报告。A2 恢复可用后，在独立试验中用同一文件复测，与 A2 原配置做同机对照。当前 Nightly 按芯片校验，跨机型试验单独安排，保留日常错包保护。 |
 | 如何决策 | 确认目标机型、性能指标和允许回退幅度。核对推理答案、实际写入、重启回读、进程清理，再比较缓存读写耗时、吞吐和内存占用。达标后再统一版本、清单和选包规则。出现兼容或性能问题时继续分包。A3 若纳入范围，另补同包实测。 |
 
-**本轮范围**　A2 暂无可用机器。A5 已通过 TC-02 的 Nightly 功能回归，下一组单独验证 [TC-01 的 DeepSeek 适配](../testcases/kvclient/TC-01/README.md#a5-单机准备)。离线预览确认 TC-01、TC-02、TC-05 使用 UCM Wheel，TC-03、TC-04 依赖独立 Mooncake 插件。当前每日仍只启用 TC-02，出包目标、定时器和发布门禁保持原状。机型统一与[FAKE 和真实 ASU 共包](kvclient-wheel-backends.md)分开评审。
+**本轮范围**　A2 暂无可用机器。A5 已分别通过 TC-01 和 TC-02 的 Nightly 功能回归。下一组可优先[独立试跑 TC-04](https://github.com/xiaotangyuan528/inference-regression/blob/60521dec8ac58b85d949d17f741ad7d5b2cff8c3/docs/a5-trials.md)，复用已核对的 DeepSeek 权重，另行准备 SGLang 和 Mooncake。离线预览确认 TC-01、TC-02、TC-05 使用 UCM Wheel，TC-03、TC-04 依赖独立 Mooncake 插件。当前每日仍只启用 TC-02，出包目标、定时器和发布门禁保持原状。机型统一与[FAKE 和真实 ASU 共包](kvclient-wheel-backends.md)分开评审。
 
 ### 分阶段实施计划
 
