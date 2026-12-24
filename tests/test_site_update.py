@@ -41,14 +41,14 @@ class Upgrade(unittest.TestCase):
             archive.writestr("pins.json", json.dumps(dict(target="b"*40, wheel="a"*64, bases=["c"*40],
                               bundle=digest or sha256(data).hexdigest(), **pins)))
 
-    def invoke(self, args, state="inactive"):
+    def invoke(self, args, state="inactive", timer="inactive"):
         with (patch.object(sys, "argv", [str(self.kit)]), patch.object(update, "ROOT", self.root),
               patch.object(update, "SITE", self.site), patch.object(update.platform, "machine", return_value="aarch64"),
               patch.object(update.platform, "system", return_value="Linux"),
               patch.object(update.os, "geteuid", create=True, return_value=0),
               patch.object(update, "PARSER", sha256(b"parser").hexdigest()),
               patch.object(update, "upgrade") as change,
-              patch.object(subprocess, "check_output", return_value=state),
+              patch.object(subprocess, "check_output", side_effect=[state, timer]),
               patch.object(subprocess, "run") as command):
             command.return_value.returncode = 0
             self.assertEqual(update.main(args), 0)
@@ -114,6 +114,34 @@ class Upgrade(unittest.TestCase):
                      ["--case-model", "TC-02=/a", "--verify-only"]):
             with self.assertRaises(ValueError):
                 self.invoke(args)
+
+    def test_add_case_requires_a_pinned_image_and_absolute_model(self):
+        args = ["--add-case", "TC-01", "sha256:" + "d"*64, "/home/models/ds"]
+        for invalid in (args + ["--verify-only"], [*args[:2], "latest", args[-1]],
+                        args[:-1] + ["relative"], args[:-1] + ["/parent/../other"]):
+            with self.assertRaises(ValueError):
+                self.invoke(invalid)
+
+    def test_add_case_requires_idle_timer_and_backs_up_original_files(self):
+        args = ["--add-case", "TC-01", "sha256:" + "d"*64, "/home/models/ds"]
+        stat = Path.stat
+
+        def owner(path, *args, **kw):
+            info = stat(path, *args, **kw)
+            if path == self.site / "daily.env":
+                from types import SimpleNamespace
+                return SimpleNamespace(st_uid=0, st_mode=0o100600)
+            return info
+
+        with patch.object(Path, "stat", owner), patch.object(update, "git", side_effect=["c"*40, ""]):
+            with self.assertRaisesRegex(ValueError, "kvclient-daily.timer"):
+                self.invoke(args, timer="active")
+            self.assertEqual(list(self.site.glob(".before-upgrade-*")), [])
+            self.assertEqual(self.invoke(args), (True, []))
+        backup, = self.site.glob(".before-upgrade-*")
+        self.assertEqual((backup / "revision").read_text().strip(), "c"*40)
+        for file in ("daily.env", "nightly.json"):
+            self.assertEqual((backup / file).read_bytes(), (self.site / file).read_bytes())
 
     def test_builder_accepts_manifest_pin_before_parsing_arguments(self):
         usage = subprocess.check_output(

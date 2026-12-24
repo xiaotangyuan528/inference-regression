@@ -1,5 +1,7 @@
 # A5 单机联调方案 · MiniMax-M2.7、UCM 与 KV Client
 
+已有 MiniMax 站点可[追加 DeepSeek，按两组串行执行](a5-ucm-daily.md)。下文记录 TC-02 单组部署和实测结果。
+
 **目标**　在一台 8 卡 Ascend 950PR 上，用当天的 A5 Nightly Wheel 运行 TC-02。第一次推理把缓存逐层写入 FAKE，重启推理引擎后再次提问，验证回答、外部命中、逐层加载和实际文件读取。一次成功的功能联调应能从批次报告追溯到发布包和源码。
 
 本文替换旧材料中的「公共前置步骤」和「MiniMax 源码部署」。保留单机八卡、固定推理镜像、FAKE 目录跨重启保留的做法。只验证 MiniMax-M2.7 W8A8-QuaRot。原报告是 M2.5，同事的机器、代理、路径、已运行容器和进程均不用复用。
@@ -103,11 +105,11 @@ A5 宿主机查找当天最新 A5 包，选定后锁定版本及摘要
 
 ### 下载统一安装器
 
-新装和升级都从[看护部署包](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261224.1)取得 `install.py`。包名中的 `a2` 是历史名称。A5 的业务 Wheel 按站点 `environment` 选择，每个批次单独解析。建议在空目录执行。企业网络应先用 `export UCM_CA_BUNDLE=/实际路径/公司证书.pem` 指定可信 CA。已有站点可沿用 `daily.env` 中的证书路径，不要把含凭据的文件作为 Shell 脚本加载。
+新装和升级都从[看护部署包](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261224.2)取得 `install.py`。包名中的 `a2` 是历史名称。A5 的业务 Wheel 按站点 `environment` 选择，每个批次单独解析。建议在空目录执行。企业网络应先用 `export UCM_CA_BUNDLE=/实际路径/公司证书.pem` 指定可信 CA。已有站点可沿用 `daily.env` 中的证书路径，不要把含凭据的文件作为 Shell 脚本加载。
 
 ```bash
 set -e
-base=https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261224.1
+base=https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261224.2
 tls=()
 if [[ -n ${UCM_CA_BUNDLE:-} ]]; then tls=(--cacert "$UCM_CA_BUNDLE"); fi
 for f in install.py SHA256SUMS; do

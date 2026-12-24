@@ -139,6 +139,19 @@ class FirstInstall(unittest.TestCase):
             bootstrap.upgrade_site(self.work, True)
         self.assertEqual(command.call_args.args[0][-1], "--nightly")
 
+    def test_add_case_is_forwarded_only_during_explicit_upgrade(self):
+        self.existing_site()
+        case = ["TC-01", "sha256:" + "b"*64, "/home/models/ds"]
+        with self.assertRaisesRegex(ValueError, "--upgrade"):
+            bootstrap.main(["--add-case", *case])
+        for name in ("update_tc02.py", "pins.json", "framework.bundle"):
+            (self.work / name).write_text("fixture")
+        with (patch.object(subprocess, "run") as command,
+              patch.object(subprocess, "check_output", return_value=bootstrap.COMMIT)):
+            command.return_value.returncode = 0
+            self.assertEqual(bootstrap.upgrade_site(self.work, False, case), 0)
+            self.assertEqual(command.call_args.args[0][-4:], ["--add-case", *case])
+
     def test_temporary_download_exception_never_skips_pinned_digest(self):
         def serve(request, context, timeout):
             self.assertEqual(context.verify_mode, ssl.CERT_NONE)

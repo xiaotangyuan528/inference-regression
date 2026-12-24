@@ -1,0 +1,54 @@
+# A5 每日看护 · TC-02 与 TC-01
+
+每批选择并校验一份当日 A5 Nightly Wheel，在同一台 950PR 上串行运行两组。每组新建容器，八张卡先供 MiniMax 使用，清理完成再供 DeepSeek 使用。各自安装同一份 Wheel，分别保留引擎日志、FAKE 目录与两份业务报告。
+
+| 顺序 | 用例 | 模型与并行配置 | 缓存方式 | 已核对的独立运行 |
+|---|---|---|---|---|
+| 1 | [TC-02](tc02-a5-nightly.md#现场验证记录) | MiniMax-M2.7 W8A8，TP8 | 逐层 | Nightly 服务通过 |
+| 2 | [TC-01](tc01-a5-trial.md) | DeepSeek-V4.1-Flash，TP1、DP8 | 整 Block | 两轮写入 5/5、回读 6/6 |
+
+两组均使用 vLLM-Ascend、UCM Connector、KV Client 和 FAKE。两份成品镜像、模型目录与顺序见 [A5 站点示例](../config/a5-ucm-site.json)。示例使用 Script 和共享八卡。通用套件仍默认只选 TC-02，其他机器不受影响。
+
+## 已有 A5 站点
+
+适用于已经在本机验证过两组的 v2 Nightly 站点。先核对当前任务和定时器均空闲，并从[同一版部署包](tc02-download.md)下载和校验 `update-tc02.pyz`。使用 root 在宿主机执行以下命令。成品镜像须已存在于本机，模型目录须直接包含配置、分词器和权重分片。
+
+```bash
+/usr/bin/python3 -I -B update-tc02.pyz --add-case TC-01 sha256:c1fde765b9d7a9e8fd80caa0e3e48cb2344edd8120e14d233f85224e3158133e /home/models/DeepSeek-V4.1-Flash/deepseek-ai/DeepSeek-V4___1-Flash
+```
+
+已有完整安装包时，也可以给同版本的 `python3 install.py --upgrade` 传入相同的 `--add-case` 参数。两种方式任选其一。只运行普通升级会保留原有清单。站点使用 `assignments` 或 `assignments_file` 时，在原指派表中维护执行顺序和对应模型、镜像映射。
+
+升级会输出 `UPGRADE_BACKUP`，目录内有升级前的提交号和两份站点配置。请仅在本机保管。镜像检查使用无网络、无设备的短时容器。两组输入均通过后才更新框架和 `nightly.json`。重复添加同一组不会改变顺序。保留原模型、通知、代理、证书与定时器，命令本身不启动推理。
+
+## 首次部署
+
+下载同一版本的 [install.py 和归档](tc02-download.md)，将[示例配置](../config/a5-ucm-site.json)保存为 `a5-ucm-site.json`。按实际机器核对本地镜像完整 ID 和宿主机模型路径。成品镜像 ID 不能用作远程拉取地址。
+
+```bash
+python3 install.py --nightly --site "$PWD/a5-ucm-site.json" --notify off --import-https-proxy-if-set
+```
+
+使用企业证书时，按[部署说明](tc02-a5-nightly.md)配置可信 CA。首次部署包括预检，不自动打开定时器。
+
+## 核对计划和同批结果
+
+在默认安装目录运行以下预览。它读取服务配置，不下载 Wheel、不占卡。
+
+```bash
+systemd-run --wait --pipe --quiet -p EnvironmentFile=/etc/ucm-daily/daily.env -p WorkingDirectory=/opt/inference-regression /usr/bin/python3 -B scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
+```
+
+检查 `scheduledCases` 与 `enabledCases` 均为 `["TC-02", "TC-01"]`，`mode` 为 `script`，`selection.source` 为 `nightly`，`errors` 为空。核对 `selection.businessDate` 与实际北京时间日期一致。主机时钟偏快可能提前跨日。未校准前不要开启长期定时。
+
+八卡资源可用且当日已出包时，手动触发原服务。
+
+```bash
+bash /opt/inference-regression/deploy/daily/tc02.sh manual
+```
+
+手动入口与定时器均调用 `kvclient-daily.service`，经 `nightly.py`、`scripts/run-a2-docker-daily.sh` 进入容器的 `scripts/run-daily.sh`。Script 按 Workflow 顺序执行，无需模型网关。摘要应有两个运行 ID、同一 Wheel 摘要和不同镜像 ID。每组分别核对首次回答、缓存写入、重启后的外部命中、加载完成、原对象读取及回读答案。任一组未完成或失败均不能报整批通过。
+
+只有同一份 `BATCH_REPORT` 中两组都通过，并且服务输出 `DAILY_STATUS=passed` 及 `SERVICE_EXIT=0`，才能记录为双用例同批功能通过。共享、通知关闭、手动触发的结果不证明 RC 放行、消息送达、DSH 编排或长期定时。TC-05 仍在 UCM 正式放行范围内。
+
+如需临时恢复单组，确认服务和定时器空闲后，将本机 `nightly.json` 的 `enabled_cases` 设为 `["TC-02"]` 并重新预览。保留双用例镜像及模型路径即可。

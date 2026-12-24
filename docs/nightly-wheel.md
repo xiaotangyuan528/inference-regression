@@ -6,7 +6,7 @@
 
 ## 最短操作路径
 
-从[看护框架下载页](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261224.1)取得 [install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261224.1/install.py) ，新装与升级共用同一入口。按可信摘要校验后使用。
+从[看护框架下载页](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261224.2)取得 [install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261224.2/install.py) ，新装与升级共用同一入口。按可信摘要校验后使用。
 
 ### 先验证取包
 

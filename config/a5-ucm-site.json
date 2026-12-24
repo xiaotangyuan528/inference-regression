@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "environment": "a5",
+  "mode": "script",
+  "images": {
+    "minimax": "sha256:c9f8dfcf1125ee958e45da9356365459c408f30eaa0b9c9458b57f07bc87e51c",
+    "deepseek-v41": "sha256:c1fde765b9d7a9e8fd80caa0e3e48cb2344edd8120e14d233f85224e3158133e"
+  },
+  "models": {
+    "MiniMax-M2.7": "/home/models/MiniMax-M2.7-w8a8-QuaRot",
+    "DeepSeek-V4.1-Flash": "/home/models/DeepSeek-V4.1-Flash/deepseek-ai/DeepSeek-V4___1-Flash"
+  },
+  "resources": {
+    "exclusive": false
+  },
+  "enabled_cases": [
+    "TC-02",
+    "TC-01"
+  ]
+}

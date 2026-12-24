@@ -456,6 +456,65 @@ def requested_models(active, args):
     return selected
 
 
+def add_case(path, proposed, name, image, model):
+    """Append a local Wheel case without changing existing assignments or bindings."""
+    site = plans.read(path)
+    if site.get("version") != 2 or {"assignments", "assignments_file"} & site.keys():
+        raise ValueError("--add-case 仅适用于未使用指派表的 v2 站点。已有指派表请在原表中维护用例")
+    before = plans.site_config(site)
+    active = nightly.matrix.enabled_cases(before)
+    if name not in before["catalog"]:
+        raise ValueError(f"{name} 不在当前测试套件中")
+    if name in before["errors"]:
+        raise ValueError(f"{name} 配置异常，{before['errors'][name]}")
+    images.pinned_spec(image)
+    row = before["cases"][name]
+    alias, profile = row["image"], row["profile"]
+    table, key = checkpoints.binding(profile)
+    if alias in site.get("images", {}) and images.pinned_spec(site["images"][alias])[0] != image:
+        raise ValueError(f'请核对 {path} 的 images["{alias}"]，不覆盖已有镜像')
+    if key in site.get(table, {}) and site[table][key] != model:
+        raise ValueError(f"请核对 {path} 的 {checkpoints.hint(profile)}，不覆盖已有模型")
+    if name not in active:
+        site["enabled_cases"] = [*active, name]
+        site.setdefault("images", {}).setdefault(alias, image)
+        checkpoints.bind(site, profile, model)
+    elif row["model"] != model or images.pinned_spec(before["images"].get(alias))[0] != image:
+        raise ValueError(f"{name} 已启用，不替换其模型或镜像")
+    cfg = plans.site_config(site)
+    selected = nightly.matrix.enabled_cases(cfg)
+    for case in selected:
+        if case in cfg["errors"]:
+            raise ValueError(f"{case} 配置异常，{cfg['errors'][case]}")
+        current = cfg["cases"][case]
+        slot = current["image"]
+        if case in active and (current != before["cases"][case]
+                               or cfg["images"].get(slot) != before["images"].get(slot)):
+            raise ValueError(f"新绑定还会影响 {case}，请为其配置独立的镜像或权重")
+    validate_wheel_scope(cfg)
+    catalog = images.Catalog()
+    for case in selected:
+        current = cfg["cases"][case]
+        slot = current["image"]
+        try:
+            pin, _ = images.pinned_spec(cfg["images"].get(slot))
+            # No pull, device access, or network in the dependency probe.
+            catalog.prepare(pin, None, current["profile"], cfg.get("mooncake_sha"))
+        except (ValueError, OSError, subprocess.SubprocessError) as exc:
+            raise ValueError(f'{case} 请核对本机成品镜像 images["{slot}"]，{exc}') from exc
+        hint = f"请核对 {path} 的 {checkpoints.hint(current['profile'])} 或 --add-case 的模型目录"
+        resolved, size = preflight.check_model(current, case, hint)
+        print(f"{case} 模型和镜像核对通过，TP={resolved['tensor_parallel_size']} "
+              f"DP={resolved.get('data_parallel_size', 1)}，权重 {size / 2**30:.2f} GiB，{pin}")
+    if name in active:
+        Path(proposed).write_bytes(path.read_bytes())
+    else:
+        with Path(proposed).open("x", encoding="utf-8") as stream:
+            json.dump(site, stream, ensure_ascii=False, indent=2)
+            stream.write("\n")
+    print(f"站点计划 {cfg['environment']} {cfg['mode']}，执行顺序 {' → '.join(selected)}")
+
+
 def check_upgrade(path, proposed, *args):
     """Validate every changed binding against the incoming plan before writing anything."""
     site = plans.read(path)
@@ -545,7 +604,8 @@ if __name__ == "__main__":
     try:
         action, filename, *args = sys.argv[1:]
         {"defaults": install_defaults, "site-inputs": site_inputs, "seed-site": seed_site, "verify": verify, "configure": configure, "settings": settings,
-         "check-upgrade": check_upgrade, "init": init_tc02, "inputs": inputs}[action](Path(filename), *args)
+         "check-upgrade": check_upgrade, "add-case": add_case,
+         "init": init_tc02, "inputs": inputs}[action](Path(filename), *args)
     except Problems as exc:
         for issue in exc.issues:
             print("  - " + issue, file=sys.stderr)

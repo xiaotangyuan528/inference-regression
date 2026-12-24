@@ -67,9 +67,9 @@ Linux ARM64 宿主机需要 Python 3.9+、Git、Docker、systemd、Ascend 驱动
 
 ### A2 验收操作
 
-**首次部署优先使用 [install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261224.1/install.py)。** 在 A2 宿主机以 root 运行 `python3 install.py`，按提示提供本地镜像和站点信息。默认在 `/data/models` 下核对 MiniMax-M2.7，改地址见[主机检查与修改位置](tc02-download.md#主机检查与修改位置)。仅转移文件可先在下载机执行 `python3 install.py --download-only`。详见[首次部署](tc02-download.md#1-首次部署)。安装成功后可直接手动运行，开启通知后再进行异常演练和定时验收，无需再解包或运行其他安装器。
+**首次部署优先使用 [install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261224.2/install.py)。** 在 A2 宿主机以 root 运行 `python3 install.py`，按提示提供本地镜像和站点信息。默认在 `/data/models` 下核对 MiniMax-M2.7，改地址见[主机检查与修改位置](tc02-download.md#主机检查与修改位置)。仅转移文件可先在下载机执行 `python3 install.py --download-only`。详见[首次部署](tc02-download.md#1-首次部署)。安装成功后可直接手动运行，开启通知后再进行异常演练和定时验收，无需再解包或运行其他安装器。
 
-如需手动部署，从 [TC-02 下载页](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261224.1) 获取安装包和校验文件，或使用[一行下载命令](tc02-download.md)。绿区只使用 HTTPS 读取官方 develop 提交、候选标签及 Release 文件。Git 只在本地读取包内的 Git bundle。保持 `UCM_AUTO_BUILD=0` 和 `UCM_RC_PUBLISH=0`，不要在绿区配置 GitHub 写入凭据。
+如需手动部署，从 [TC-02 下载页](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261224.2) 获取安装包和校验文件，或使用[一行下载命令](tc02-download.md)。绿区只使用 HTTPS 读取官方 develop 提交、候选标签及 Release 文件。Git 只在本地读取包内的 Git bundle。保持 `UCM_AUTO_BUILD=0` 和 `UCM_RC_PUBLISH=0`，不要在绿区配置 GitHub 写入凭据。
 
 在 A2 宿主机上准备一份经过核对的推理基础镜像、MiniMax-M2.7 W8A8-QuaRot 权重、8 张已分配的空闲 910B3。只有 dsh 模式需要可用的模型网关。只在首次部署时配置这些信息。长期运行时宿主机需能校验 GitHub HTTPS 证书。A2 临时取包与服务代理设置见[已有站点的通知、代理和证书](tc02-download.md#已有站点的通知代理和证书)。
 
@@ -196,7 +196,7 @@ bash deploy/daily/setup.sh
 |---|---|
 | nightly.json | 新版只指定 `version: 2` 和站点差异，如 `images.minimax` 的完整成品镜像 ID、`models.MiniMax-M2.7` 的实际绝对路径、`resources.devices` 的物理卡列表。TC-02 固定使用 8 卡 TP8 和 MiniMax-M2.7 W8A8-QuaRot 主模型。 |
 | daily.env | 仅 dsh 模式需填写 UCM_DSH_API_KEY、UCM_DSH_MODEL 和支持 Anthropic 流式协议的 /v1/messages 地址 UCM_DSH_UPSTREAM。新部署默认 `UCM_NOTIFY_WHEN=off`，启用后填写小鲁班接收人和 Token。收件验收使用 `always`。按需填写可信 CA、代理。凭据文件权限 600，使用 systemd EnvironmentFile 语法 |
-| mooncake.json | 只启用 TC-02 时无需配置。启用 Mooncake 用例时按引擎和传输网络核对实际地址、协议及正数本地缓冲区。模板用于本机 Master。框架强制将 global_segment_size 设为 0，以便验证 FAKE 回读 |
+| mooncake.json | 仅运行 UCM 用例时无需配置。启用 Mooncake 用例时按引擎和传输网络核对实际地址、协议及正数本地缓冲区。模板用于本机 Master。框架强制将 global_segment_size 设为 0，以便验证 FAKE 回读 |
 
 ### GitHub 写入开关
 
@@ -213,7 +213,7 @@ bash deploy/daily/setup.sh
 
 ## 3. 预检和试运行
 
-**仅启用 TC-02 时跳过 Master 步骤。** 启用 Mooncake 用例后，已有 Master 时沿用现有服务。单机专用环境可启动下面的可选单元，依次核对 TC-03、TC-04 的镜像，选择第一个匹配接口提交且含 Master 程序的镜像，监听 127.0.0.1 的 50051 端口。使用 systemctl stop kvclient-master 可停止该专用服务。不要同时启动两个 Master。
+**仅运行 UCM 用例时跳过 Mooncake Master 步骤。** 启用 Mooncake 用例后，已有 Master 时沿用现有服务。单机专用环境可启动下面的可选单元，依次核对 TC-03、TC-04 的镜像，选择第一个匹配接口提交且含 Master 程序的镜像，监听 127.0.0.1 的 50051 端口。使用 systemctl stop kvclient-master 可停止该专用服务。不要同时启动两个 Master。
 
 ```bash
 systemctl enable --now kvclient-master.service

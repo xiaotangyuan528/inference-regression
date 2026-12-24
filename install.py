@@ -237,13 +237,15 @@ def site_environment(**inputs):
     return env
 
 
-def upgrade_site(kit, nightly):
+def upgrade_site(kit, nightly, add_case=None):
     """Use the very same bundle and update entry as update-tc02.pyz, without a second download."""
     if any(not (kit / key).is_file() for key in ("update_tc02.py", "pins.json", "framework.bundle")):
         raise ValueError("部署包不含升级入口，请下载同一版本的 install.py 和归档")
     args = ["/usr/bin/python3", "-I", "-B", str(kit / "update_tc02.py"), "--install-root", str(ROOT)]
     if nightly:
         args.append("--nightly")
+    if add_case:
+        args.extend(["--add-case", *add_case])
     rc = subprocess.run(args, env=site_environment()).returncode
     if rc:
         return rc if rc > 0 else 2
@@ -251,7 +253,8 @@ def upgrade_site(kit, nightly):
                                         env=site_environment(), timeout=20).strip()
     if installed != COMMIT:
         raise ValueError("升级结果与安装器提交不一致，停止后续操作")
-    log(f"UPGRADE_OK={installed}，沿用站点配置。未触发推理或修改定时器。")
+    change = f"已核对并启用 {add_case[0]}" if add_case else "沿用站点配置"
+    log(f"UPGRADE_OK={installed}，{change}。未触发推理或修改定时器。")
     return 0
 
 
@@ -324,6 +327,8 @@ def main(argv=None):
     global ROOT, SITE
     parser = argparse.ArgumentParser(description="部署或升级昇腾 Docker 每日看护站点", allow_abbrev=False)
     parser.add_argument("--upgrade", action="store_true", help="使用同一部署包升级已有站点，保留本机配置和镜像")
+    parser.add_argument("--add-case", nargs=3, metavar=("ID", "IMAGE_ID", "MODEL_DIR"),
+                        help="配合 --upgrade 追加一组 Wheel 用例，指定本机成品镜像完整 ID 和模型绝对目录")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--download-only", action="store_true", help="仅取包和校验，生成可转移目录")
     mode.add_argument("--verify-only", action="store_true", help="仅校验本地部署包，不联网")
@@ -398,6 +403,8 @@ def run(args):
         raise ValueError("--pin-wheel 需要完整候选版本号")
     pinned = args.pin_tested_wheel or args.pin_wheel is not None
     existing = (SITE / "nightly.json").is_file() and (SITE / "daily.env").is_file()
+    if args.add_case and not args.upgrade:
+        raise ValueError("--add-case 仅用于 --upgrade，首次安装请使用 --site")
     if args.upgrade:
         if (not COMMIT or not deploying or args.check or not existing or pinned or custom
                 or args.site_insecure_downloads or args.import_https_proxy or args.import_https_proxy_if_set):
@@ -485,7 +492,7 @@ def run(args):
                          auto_pin=(args.nightly or args.verify_nightly) and not args.github_user)
         kit = unpack(archive)
         if args.upgrade:
-            return upgrade_site(kit, args.nightly)
+            return upgrade_site(kit, args.nightly, args.add_case)
         if args.verify_nightly:
             root = Path(name) / "consumer"
             subprocess.run(["git", "clone", "--quiet", "--no-local", "--single-branch", "--branch",

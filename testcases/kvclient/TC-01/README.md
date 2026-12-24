@@ -2,7 +2,7 @@
 
 vLLM-Ascend → UCM → KV Client → FAKE。缓存方式为非逐层（整 Block）。
 
-本组默认停用。对照 [DeepSeek 模型配置](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash/raw/main/config.json)，文字部分 `text_config` 为 `deepseek_v41_text`，40 层、隐藏维度 5120。勿将视觉编码器的层数作为文字层数。[vLLM-Ascend 的部署示例](https://docs.vllm.ai/projects/ascend/zh-cn/v0.34.0rc/tutorials/models/DeepSeek-V4.1-Flash.html)有明确的硬件与量化条件，不据此认定 A2 单机八卡可运行。
+通用套件默认停用，本组已纳入 [A5 双用例站点](../../../docs/a5-ucm-daily.md)。对照 [DeepSeek 模型配置](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash/raw/main/config.json)，文字部分 `text_config` 为 `deepseek_v41_text`，40 层、隐藏维度 5120。勿将视觉编码器的层数作为文字层数。[vLLM-Ascend 的部署示例](https://docs.vllm.ai/projects/ascend/zh-cn/v0.34.0rc/tutorials/models/DeepSeek-V4.1-Flash.html)有明确的硬件与量化条件，不据此认定 A2 单机八卡可运行。
 
 ## A5 单机准备
 
@@ -38,4 +38,4 @@ python3 run-tc01.pyz
 
 命令输出的 `TRIAL_WORK` 指向本轮独立目录。查看其中的 `plan.json` 和 `reports/ucm-daily/batch.*/summary.json`。使用输出的 `DAILY_RUN` 和 `RUN_ID` 定位本轮 `output/`，查看 `write-engine.log`、`readback-engine.log`、对应的 `*-argv.json`、`*-ucm.yaml` 以及 `write/test-report.json`、`readback/test-report.json`。
 
-本轮只验证 A5 上的 TC-01。通过后再单独验证 MiniMax 的权重、算子和逐层缓存。
+[两轮 A5 独立试跑](../../../docs/tc01-a5-trial.md)均通过。与 TC-02 同批时，各自使用对应的成品镜像和权重。
