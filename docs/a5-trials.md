@@ -38,7 +38,42 @@ TC-04 和 TC-05 共用 [SGLang 昇腾镜像](https://ascend.github.io/sglang/) �
 
 ## A5 后台验证
 
-选择与本版镜像清单一致的独立启动包，优先运行 TC-04。旧版 20261224.1 解决了 Mooncake 的 APT 安装问题，但它的 SGLang 基础镜像仍是 B051。不要把旧成品 `ddcb19c435d7` 传给当前的 `--image`。首次验证既可以单独使用 `--probe-device`，也可以用默认入口自动探测后继续构建和运行。
+当前[试跑包 tc03-05-a5-20261224.2](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc03-05-a5-20261224.2)来自框架提交 [`000fb4b5af1e`](https://github.com/xiaotangyuan528/inference-regression/commit/000fb4b5af1e9fe451029a8d42b4d5f1900076e7)。已从公开链接重新下载并比对三份启动包与清单。旧版 `20261224.1` 的 SGLang 仍是 B051，旧成品 `ddcb19c435d7` 只保留作问题对照。
+
+下面的命令供 A5 宿主机 root 使用，要求 systemd 255 和已有的 `/etc/ucm-daily/daily.env`。它使用站点可信证书与代理，创建独立临时服务，退出终端后继续执行。不会安装或修改长期定时器。若正在执行正式看护或此前的单卡探测，先等待结束。避开每日 03:00 的看护时间。
+
+末行的 `tc04` 选择用例。先按原样试跑 TC-04。只做单卡检查可改为 `tc04 --probe-device`。后续逐次改成 `tc03` 或 `tc05`，必要时在末尾加 `--model /绝对路径`。每次等上一组结束再启动下一组。
+
+```bash
+systemd-run --expand-environment=no --collect --unit=kvclient-a5-trial -p EnvironmentFile=/etc/ucm-daily/daily.env -p UMask=0077 /bin/bash -euo pipefail -c '
+case "$1" in tc03|tc04|tc05) ;; *) exit 2;; esac
+if systemctl is-active --quiet kvclient-daily.service tc04-sg93-probe.service; then echo "其他任务正在运行，稍后再试"; exit 2; fi
+cd "$(mktemp -d /home/kv-trial.XXXXXXXX)"
+export http_proxy="${http_proxy:-${https_proxy:-}}"
+base=https://github.com/xiaotangyuan528/inference-regression/releases/download/tc03-05-a5-20261224.2
+kit=run-$1.pyz
+shift
+for f in SHA256SUMS "$kit"; do curl -q -fLsS --cacert "$UCM_CA_BUNDLE" --proto "=https" --proto-redir "=https" --retry 3 -o "$f" "$base/$f"; done
+echo "b5043150349e532b1f3a84e985855ad4b2f322d895686867ff4fe8d4a60fcd0a  SHA256SUMS" | sha256sum -c -
+grep -F "  $kit" SHA256SUMS | sha256sum -c -
+exec /usr/bin/python3 -I -B -u "$kit" --image-cache /home/kvclient-image-cache "$@"
+' trial tc04
+```
+
+出现 `Running as unit` 表示系统收到请求。可用下面的命令查看最近状态和本轮日志。
+
+```bash
+journalctl -u kvclient-a5-trial.service -n 60 --no-pager -o cat
+```
+
+每次启动都会输出新的 `TRIAL_WORK`。从本轮的 `TRIAL_WORK` 开始查看，避免把上次的结果当成本次结论。单卡检查成功只有 `DEVICE_PROBE=ready`。完整试跑需核对 `TRIAL_IMAGE`、`BATCH_REPORT`、`RUN_ID`、各步骤和两份业务报告，最终应看到 `DAILY_STATUS=passed` 和 `SERVICE_EXIT=0`。
+
+| 附件 | SHA-256 |
+|---|---|
+| [run-tc03.pyz](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc03-05-a5-20261224.2/run-tc03.pyz) | `02c37485c22c3a805202d4e0378746a87ee02adb3478c299d42d252a77ff1d0e` |
+| [run-tc04.pyz](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc03-05-a5-20261224.2/run-tc04.pyz) | `d8704cde885fce2547dcb0a5f3397cbb9c3d0cdf30c586d6bb7a5e8d24ea8f7e` |
+| [run-tc05.pyz](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc03-05-a5-20261224.2/run-tc05.pyz) | `f78e8415f780764e43da0fe18aea06110d29fce694cc7e62c6a5fcb9999a3601` |
+| [SHA256SUMS](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc03-05-a5-20261224.2/SHA256SUMS) | `b5043150349e532b1f3a84e985855ad4b2f322d895686867ff4fe8d4a60fcd0a` |
 
 ## 下载和试跑
 
@@ -88,7 +123,7 @@ python3 -u run-tc04.pyz --image "$image"
 
 ## 目前验证到哪一步
 
-在隔离的 Linux x86_64 环境使用真实启动包、Git bundle、[Mooncake 插件 0.1.0rc4](https://github.com/xiaotangyuan528/Mooncake/releases/tag/kvclient-mooncake-0.1.0rc4)和 [A5 Nightly 20261224002](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51493390931)进行离线回归。每组覆盖计划、权重预检、设备探测成功、注入 E39011、准备镜像、复用镜像预检和完整六步 Script，共 21 个场景。设备、Docker 守护进程、推理、时钟响应和 Store 读写均使用替身。全量离线回归通过 504 项 Python 和 17 项 Node 测试，DSH 本地回环分别完成 7 次和 12 次决策。
+在隔离的 Linux x86_64 环境使用真实启动包、Git bundle、[Mooncake 插件 0.1.0rc4](https://github.com/xiaotangyuan528/Mooncake/releases/tag/kvclient-mooncake-0.1.0rc4)和 [A5 Nightly 20261224002](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51493390931)进行离线回归。每组覆盖计划、权重预检、设备探测成功、注入 E39011、准备镜像、复用镜像预检和完整六步 Script，共 21 个场景。公开附件重新下载后，21 个场景再次通过。另对上方后台命令分别传入三个用例名，模拟 systemd、下载、Docker 和设备边界，确认三次均走到 Script 写入、重启和回读。设备、模型推理、时钟响应和 Store 读写仍使用替身。全量离线回归通过 504 项 Python 和 17 项 Node 测试，DSH 本地回环分别完成 7 次和 12 次决策。
 
 ### 适配接口复核
 

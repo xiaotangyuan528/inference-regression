@@ -8,9 +8,11 @@
 
 A5 的 TC-04 独立试跑在构建 Mooncake Store 镜像时中止。APT 已下载 `librdmacm1`、`librdmacm-dev`，随后本地安装返回 100。此时尚未启动模型。构建层和成品层均改用 `dpkg --install` 处理已下载的完整依赖集，依赖解析和下载仍由 APT 完成。TC-05 使用 UCM，不构建 Mooncake。
 
-在隔离的 Ubuntu 22.04 amd64、APT 2.4.6 环境中，用本地软件源和两个具有依赖关系的测试包复现相同错误。改动后两层均安装成功。[修复版试跑包](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc03-05-a5-20261224.1)对应提交 [`643913189559`](https://github.com/xiaotangyuan528/inference-regression/commit/643913189559132db973e13735c5be0cd693518d)，已从公开地址重新下载并核对四个文件的 SHA-256。见[验证命令和证据要求](a5-trials.md)。本轮不修改已安装站点、定时器或出包仓。
+在隔离的 Ubuntu 22.04 amd64、APT 2.4.6 环境中，用本地软件源和两个具有依赖关系的测试包复现相同错误。改动后两层均安装成功。[APT 修复版，仍使用旧版 SGLang](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc03-05-a5-20261224.1)对应提交 [`643913189559`](https://github.com/xiaotangyuan528/inference-regression/commit/643913189559132db973e13735c5be0cd693518d)，已从公开地址重新下载并核对四个文件的 SHA-256。见[验证命令和证据要求](a5-trials.md)。本轮不修改已安装站点、定时器或出包仓。
 
 ### 2026-12-24　A5 三组独立试跑的运行时与证据修正
+
+[版本 tc03-05-a5-20261224.2](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc03-05-a5-20261224.2)来自 [`000fb4b5af1e`](https://github.com/xiaotangyuan528/inference-regression/commit/000fb4b5af1e9fe451029a8d42b4d5f1900076e7)。已核对公开链接下载的三份启动包和 SHA-256 清单。[A5 命令和各组参数](a5-trials.md#a5-后台验证)仅供独立联调。
 
 - **现场定位**　TC-04 的 APT 问题已越过。Script 服务 `tc04-retry-1798135832.service` 的批次 `batch.xf4ip4xi`、运行 `fdc16643-a826-498b-b675-5f060db2695b` 已完成下载、安装和插件符号检查。`daily.ZmHX8r7b` 内的 `output/write-engine.log` 显示首次启动 36.232 秒后退出。驱动 25.6.0 的 0 号卡在旧 SGLang 镜像中单独初始化也报 `E39011`。TC-01 的 vLLM 镜像在同一卡能读取显存。两次对照均没有模型、Master 或 KV Client，无法据此区分包校验、解压和安装故障。
 - **处理范围**　TC-04 与 TC-05 在 A5 试跑时共用 `cann9.3.0-950-20261216` 基础镜像，成品仍分开构建。已核对五版 SGLang 950 的安装层，选定版本的 `memfabric-hybrid 1.3.1` 安装的 HYBM 文件 SHA-256 与 TC-01 成功样本一致。SGLang 实际启动仍待核验。TC-03 保留 vLLM-Ascend。三组都能先用 `--probe-device` 独立检查首张卡。正常试跑也会探测，失败时在加载模型前停止。探测成功不计入业务断言。TC-05 的在线试跑单独核对 GitHub 时间，避免 A5 快约八小时导致取错日期。离线计划、长期排期与主机时间保持原样。
