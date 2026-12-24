@@ -83,7 +83,7 @@ sha256sum -c tc02-a2.tar.sha256 && tar -xf tc02-a2.tar && bash tc02-a2/install-t
 
 已按下文部署的主机可在 `/opt/inference-regression` 直接执行 `bash deploy/daily/tc02.sh check`。首次预检若显示 `release-build-required`，现有包和上游提交不一致。需要先通过 Fork 工作流生成对应的新候选，或在获得授权后按第 2 节配置自动出包。不要改用旧包。即使工具离线安装，每批仍需从 GitHub 选包并校验。
 
-**异常演练和定时运行**。小鲁班关闭时跳过收件演练，用 `bash deploy/daily/tc02.sh check && bash deploy/daily/tc02.sh manual` 验证业务。完整验收前恢复下载证书校验并配置 `UCM_NOTIFY_WHEN=always` 和通知凭据。确认站点配置、候选供应与资源可用后，先用以下命令演练。它单独启动一次受控进程，仅为该进程注入预检异常，关闭写仓与发布。预期在配置阶段阻断并发送一条真实异常通知。观察到 `expected-failure-confirmed` 只表示演练符合预期。不会修改正式环境文件。需要手动调试正常路径时先执行 `bash deploy/daily/tc02.sh manual`，再做异常演练，以便紧随演练的下一批由定时器触发。
+**异常演练和定时运行**。小鲁班关闭时跳过收件演练，用 `bash deploy/daily/tc02.sh check && bash deploy/daily/tc02.sh manual` 验证业务。完整验收前恢复下载证书校验并配置 `UCM_NOTIFY_WHEN=always` 和通知凭据。需要验证通知时单独执行 `bash deploy/daily/tc02.sh drill`。它单独启动一次受控进程，仅为该进程注入预检异常，关闭写仓与发布。预期在配置阶段阻断并发送一条真实异常通知。观察到 `expected-failure-confirmed` 只表示演练符合预期。不会修改正式环境文件。需要手动调试正常路径时先执行 `bash deploy/daily/tc02.sh manual`，再做异常演练，以便紧随演练的下一批由定时器触发。
 
 ```bash
 cd /opt/inference-regression

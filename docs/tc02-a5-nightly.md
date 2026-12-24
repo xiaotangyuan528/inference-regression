@@ -108,7 +108,7 @@ grep -E '^[0-9a-f]{64}  install\.py$' SHA256SUMS | sha256sum -c -
 /usr/bin/python3 install.py --upgrade --nightly
 ```
 
-`UPGRADE_OK` 表示升级已核对提交。单独升级不占用推理卡，不启用定时器。可在升级时加 `--run` 手动执行一次，或加 `--enable-timer` 检查并切换到每日定时，两者互斥。已有站点不需要再传一次模型或镜像参数。
+`UPGRADE_OK` 表示升级已核对提交。单独升级不占用推理卡，不启用定时器。可在升级时加 `--run` 手动执行一次，或加 `--enable-timer` 检查并切换到每日定时，两者互斥。已有站点不需要再传一次模型或镜像参数。独立的 `manual-tc02.sh` 用于指定 RC 复验。手动验证每日 Nightly 使用已安装站点的 `tc02.sh manual`。
 
 ### 首次安装
 
@@ -209,7 +209,7 @@ python3 /opt/inference-regression/daily.py report --verify
 
 ## 从手动联调到每日运行
 
-北京时间 02:00 由出包侧在蓝区调用[出包入口](https://github.com/xiaotangyuan528/unified-cache-management/blob/1dc3d5763b3322e43687be36c51406c9931fba5a/.github/kvclient/dispatch_nightly.py)。12 月 24 日验证了单次外部触发。长期调度由出包侧部署并留证，需确认目标 `KVCLIENT_NIGHTLY_CHIP=A5`、启用发布且同日去重。GitHub 自带的定时任务可能延迟，不能仅凭计划时间判定已出包。看护站点只读下载。
+计划由出包侧在蓝区于北京时间 02:00 调用[出包入口](https://github.com/xiaotangyuan528/unified-cache-management/blob/1dc3d5763b3322e43687be36c51406c9931fba5a/.github/kvclient/dispatch_nightly.py)。12 月 24 日验证了单次外部触发。12 月 24 日复核出包仓时，Workflow 已启用，`KVCLIENT_NIGHTLY_CHIP=A5` 且 `KVCLIENT_NIGHTLY_PUBLISH=true`。长期外部调度由出包侧部署并留证。GitHub 自带的定时任务可能延迟，不能仅凭计划时间判定已出包。看护站点只读下载。
 
 先执行只读检查。检查通过后，按需执行第二行启用北京时间每天 03:00 的定时器。第三行查看等待状态。
 
@@ -228,7 +228,7 @@ systemctl list-timers --all kvclient-daily.timer --no-pager
 
 | 入口 | 对应行为 |
 |---|---|
-| [出包配置](https://github.com/xiaotangyuan528/unified-cache-management/blob/d9e83e0c258c59bc5c288a15ba2dfab2577dc70c/.github/workflows/kvclient-wheel.yml#L410-L446) | 仅修改个人 Fork 的独立 Workflow，官方业务源码不改 |
+| [出包配置](https://github.com/xiaotangyuan528/unified-cache-management/blob/1dc3d5763b3322e43687be36c51406c9931fba5a/.github/workflows/kvclient-wheel.yml) | 个人 Fork 的独立 Workflow 负责出包，不修改官方业务源码 |
 | [install.py](../install.py#L355-L446) 与 [更新器](../deploy/daily/update_tc02.py#L166-L196) | 首装、校验归档、更新受支持站点、启动一次服务 |
 | [站点设置](../scripts/daily/tc02_site.py#L398-L434) 与 [手动入口](../deploy/daily/tc02.sh#L53-L71) | 保存 Nightly 渠道，防止服务并行启动 |
 | [批次执行](../scripts/daily/nightly.py#L333-L382) | 预检、选包、暂存、执行和归档 |

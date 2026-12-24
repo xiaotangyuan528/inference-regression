@@ -290,15 +290,17 @@ python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 
 ## 3. 启动定时验收
 
-A2 关闭通知期间仅运行上文的预检和手动用例，跳过收件演练。完整验收前，恢复取包证书校验，配置小鲁班接收人和 Token，设置 `UCM_NOTIFY_WHEN=always`。预检通过、确认资源可用后，在 A2 执行以下命令。第一步仅在独立的演练进程注入预检失败，并发送一条异常通知。演练符合预期后，启用宿主机本地时间每天 01:00 的正式服务。
+Nightly 站点先核对[主机时间、临时配置与站点](tc02-a5-nightly.md#从手动联调到每日运行)，然后启用北京时间 03:00 的每日任务。当前 A5 关闭通知，跳过收件演练。要单独验证异常通知，先配置收件人与 `UCM_NOTIFY_WHEN=always`，再执行 `bash deploy/daily/tc02.sh drill`。该操作会发送真实演练通知。
 
 ```bash
 cd /opt/inference-regression
-bash deploy/daily/tc02.sh drill && systemctl enable --now kvclient-daily.timer
+bash deploy/daily/tc02.sh check-nightly && bash deploy/daily/tc02.sh enable-nightly
 systemctl list-timers kvclient-daily.timer
 ```
 
-正式服务由 `nightly.py` 选包并准备固定镜像，Docker 内按站点 mode 选择编排方式。框架检查两次回答、KV Client 逐层读写、重启后外部命中和本轮 FAKE 数据读取，归档后通知。缺少所选模式的必要证据时按未完成处理。
+原候选渠道使用宿主机 01:00 模板。该渠道和固定 RC 复验不用于验证 Nightly 定时运行。
+
+Docker 内按站点 mode 选择编排方式。框架检查两次回答、KV Client 逐层读写、重启后外部命中和本轮 FAKE 数据读取，归档后通知。缺少所选模式的必要证据时按未完成处理。
 
 ## 4. 核对结果
 
