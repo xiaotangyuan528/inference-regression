@@ -55,7 +55,23 @@ bash /opt/inference-regression/deploy/daily/tc02.sh manual
 
 ## 验证记录
 
-2026 年 12 月 24 日，使用上表的两组 A5 **独立实机结果**核对镜像、Nightly 版本与摘要。以下为隔离 Linux 环境的**同批模拟结果**。使用实际部署包和已校验的 `0.1.0.dev20261224002+develop.a5` Wheel，以本地文件重放下载，模拟 systemd、Docker、设备、安装与推理服务。
+### A5 站点升级与执行计划
+
+2026 年 12 月 24 日，现场用[小升级包](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261224.2)从 `1732041` 升至 [ce18f9a](https://github.com/xiaotangyuan528/inference-regression/commit/ce18f9aeff115377ee03625b87caf419eb750156)。升级包 SHA-256 核对通过，原配置已在本机备份。返回 `CASE_ENABLED=TC-01`。服务和定时器保持原状。
+
+| 现场核对项 | 结果 |
+|---|---|
+| 模型与镜像 | MiniMax 214.92 GiB、DeepSeek 475.25 GiB。两个成品镜像完整 ID 均与站点示例一致 |
+| 指派和选包 | `source=site`、`strategy=script`、`trial=false`。按 Nightly 选包，预览业务日为 `20261224` |
+| 范围与顺序 | `scheduledCases` 与 `enabledCases` 均为 TC-02 → TC-01。TC-03、TC-04 和 TC-05 均未启用。两类配置错误均为空 |
+| 计划一致性 | 用站点示例重新生成计划，5 个用例的计划摘要及用例定义、部署、配置、放行策略 4 个摘要全部匹配。配置摘要为 `d5a53d1c2fd354a620d9f42d8bb594221e17d1c5ad8a4271f3977d09d42afc02` |
+| 时间预算 | 每组容器上限 9600 秒，等包上限 3000 秒，合计 22200 秒，低于服务模板上限 72000 秒 |
+
+本次只核对站点配置和执行计划，未取新包或执行推理。`scheduledCases` 表示服务启动时执行的清单。是否有下一次定时触发时间，须另查 `systemctl list-timers --all kvclient-daily.timer`。上次现场检查存在约 8 小时的时钟偏差，跨日选包前要复核业务日。
+
+### 隔离环境回归
+
+2026 年 12 月 24 日，使用两组 A5 **独立实机结果**核对镜像、Nightly 版本与摘要。以下为隔离 Linux 环境的**同批模拟结果**。使用实际部署包和已校验的 `0.1.0.dev20261224002+develop.a5` Wheel，以本地文件重放下载，模拟 systemd、Docker、设备、安装与推理服务。
 
 | 检查 | 结果 |
 |---|---|
