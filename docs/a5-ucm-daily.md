@@ -67,7 +67,20 @@ bash /opt/inference-regression/deploy/daily/tc02.sh manual
 | 计划一致性 | 用站点示例重新生成计划，5 个用例的计划摘要及用例定义、部署、配置、放行策略 4 个摘要全部匹配。配置摘要为 `d5a53d1c2fd354a620d9f42d8bb594221e17d1c5ad8a4271f3977d09d42afc02` |
 | 时间预算 | 每组容器上限 9600 秒，等包上限 3000 秒，合计 22200 秒，低于服务模板上限 72000 秒 |
 
-本次只核对站点配置和执行计划，未取新包或执行推理。`scheduledCases` 表示服务启动时执行的清单。是否有下一次定时触发时间，须另查 `systemctl list-timers --all kvclient-daily.timer`。上次现场检查存在约 8 小时的时钟偏差，跨日选包前要复核业务日。
+升级时只核对站点配置和执行计划，未取新包或执行推理。`scheduledCases` 表示服务启动时执行的清单。下一次触发时间按下方调度模式查询。
+
+### 北京时间调度现场记录
+
+2026 年 12 月 24 日，北京时间 17:41，A5 已安装[北京时间调度脚本](https://github.com/xiaotangyuan528/inference-regression/blob/976ad8e75b56de6080bdc7cb7b7d38e68c6ffa7e/deploy/daily/beijing_schedule.py)。现场核对 SHA-256 后先预览再启用，返回 `PLAN=compensated`、`BUSINESS_DATE=20261225`、`BEIJING_TIMER=waiting`。主机快约 28,796 秒，系统时间保持原状。
+
+| 现场证据 | 含义 |
+| --- | --- |
+| `kvclient-beijing-clock.service active enabled` | 每天计算北京时间 03:00，已设置开机恢复 |
+| `Beijing 03:00 target 2026-12-25T03:00:00+08:00` | 若偏差不变，首次触发时主机约显示 10:59:56 |
+| `kvclient-daily.timer inactive disabled`，`OnActiveUSec=2min`，`next_elapse=0` | 上次倒计时未排期，补偿服务到点再启动原定时器 |
+| `kvclient-daily.service inactive static` | 原服务等待触发。站点沿用 Script、TC-02 → TC-01，通知关闭 |
+
+查看排期用 `systemctl status kvclient-beijing-clock.service --no-pager`。查看取包和执行结果用 `journalctl -u kvclient-daily.service -n 150 --no-pager -o cat`。核对同一批次的 `NIGHTLY=`、两个运行 ID、四份测试报告和最终状态。现场已确认安装及排期，首轮运行结果待验证。详情见[调度操作说明](beijing-schedule.md)。
 
 ### 隔离环境回归
 
