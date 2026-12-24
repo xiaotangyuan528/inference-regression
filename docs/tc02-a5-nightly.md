@@ -26,11 +26,27 @@ A5 宿主机查找当天最新 A5 包，选定后锁定版本及摘要
 复核安装文件、写入 4 项、回读 6 项和资源清理，归档报告
 ```
 
-| 已有证据 | 可以确认 | 尚需本轮验证 |
+| 前期证据 | 可以确认 | 当时待验证的内容 |
 |---|---|---|
 | 同事 M2.5 报告 | 同进程重复请求命中 HBM 4 个块，外部 0 个。重启后 HBM 0 个，外部 4 个 | 新模型、新 Wheel 和逐层读写需另取证 |
 | [M2.7 历史现场记录](tc02-a5-trial.md)，运行 `c1bcca7f-82b0-4987-97f8-5b4ec9a0f878` | A5 上 rc13 写入 4/4、回读 6/6，约 438 秒。该版曾单独编译 KV Client | 当天 Nightly 使用一次联合编译，需在同环境复验 |
 | [第一次试包](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51236469363)及[第二次试包](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51240398462) | ARM64 编译、安装、五库加载和最终库的注册接口已核对，`kv-test` 不在包内 | 构建器基于 CANN 9.1.0。950PR、CANN 9.2.1 上的推理和读写由现场验收 |
+
+## 现场验证记录
+
+2026 年 12 月 24 日，A5 950PR 共享八卡通过 TC-02。主机与 GitHub 相差约 8 小时，站点保留原服务，仅用一次性 120 秒倒计时触发。此前凌晨因显存不足中止的批次单独保留。
+
+| 核对项 | 现场证据 |
+|---|---|
+| 看护入口 | [框架 1732041](https://github.com/xiaotangyuan528/inference-regression/commit/1732041ac820d60cb1a6fe251f19c22c5025b6ef) · `kvclient-daily.timer` → `kvclient-daily.service` → Script → Docker |
+| 运行与结果 | `490384c4-6889-4865-876b-67b987ba8264` · `DAILY_STATUS=passed NOTIFICATION=disabled SERVICE_EXIT=0` |
+| 制品 | [构建 51493390931](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51493390931) · [A5 Nightly 第 2 版](https://github.com/xiaotangyuan528/unified-cache-management/releases/tag/kvclient-nightly%2Fa5-develop-20261224-2) · `0.1.0.dev20261224002+develop.a5` |
+| 源码与 Wheel | 源码 `ca0eb894b6d6f44443b7661b1f44bb6b3901465a`，Wheel SHA-256 `5296e44e748ec782b1bbdfb19959bbaa9d2d5e08760bed69c7235c4d95923c66` |
+| 用例内各步骤耗时 | 取包交接 0.308 秒，安装 8.528 秒，首次启动 202.531 秒，写入 21.357 秒，重启 193.553 秒，回读 18.350 秒 |
+
+六步合计 444.627 秒，其中两次引擎启动合计 396.084 秒。批次选包和外部下载在用例开始前执行。可在本次运行的 `output/write/test-report.json` 和 `output/readback/test-report.json` 复核业务断言。上述结果来自服务日志，历史 rc13 的逐项统计仅对应原运行。
+
+本次验证覆盖一次性触发和当日 Wheel 的实际运行。长期凌晨出包与看护衔接、DSH、通知和 RC 放行需单独验收。
 
 ## 公共前置步骤的修改
 
@@ -59,7 +75,7 @@ A5 宿主机查找当天最新 A5 包，选定后锁定版本及摘要
 
 ## 2026 年 12 月 23 日的联调基线
 
-[本轮 Nightly](https://github.com/xiaotangyuan528/unified-cache-management/releases/tag/kvclient-nightly/a5-develop-20261223) 由[任务 51242292545](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51242292545)手动触发发布。已从公开下载地址取回三份附件，与构建原件逐字节一致。独立临时目录按 CPython 3.12、Linux ARM64 安装，核对 17 个原生库和 `ucm/__init__.py`。安装文件比对未执行本地 NPU 推理。
+[12 月 23 日的 Nightly](https://github.com/xiaotangyuan528/unified-cache-management/releases/tag/kvclient-nightly/a5-develop-20261223) 由[任务 51242292545](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51242292545)手动触发发布。已从公开下载地址取回三份附件，与构建原件逐字节一致。独立临时目录按 CPython 3.12、Linux ARM64 安装，核对 17 个原生库和 `ucm/__init__.py`。安装文件比对未执行本地 NPU 推理。
 
 | 记录 | 本次值 |
 |---|---|
