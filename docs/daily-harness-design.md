@@ -1,6 +1,6 @@
 # 核心功能每日构建守护 Harness 方案与进展
 
-更新于 2026-12-23 · [用例清单与接入规范](../testcases/README.md) · [A2 部署与验收](nightly.md) · [A5 联调记录](tc02-a5-trial.md) · [其余四组的 A2 权重选择](a2-model-feasibility.md) · [历史验证记录](daily-evidence-history.md) · [框架解耦审查与实施清单](daily-decoupling-review.md)
+更新于 2026-12-24 · [用例清单与接入规范](../testcases/README.md) · [A2 部署与验收](nightly.md) · [A5 联调记录](tc02-a5-trial.md) · [其余四组的 A2 权重选择](a2-model-feasibility.md) · [历史验证记录](daily-evidence-history.md) · [框架解耦审查与实施清单](daily-decoupling-review.md)
 
 ## 01 目标与当前进展
 
@@ -8,13 +8,17 @@
 
 A5 的 TC-04 独立试跑在构建 Mooncake Store 镜像时中止。APT 已下载 `librdmacm1`、`librdmacm-dev`，随后本地安装返回 100。此时尚未启动模型。构建层和成品层均改用 `dpkg --install` 处理已下载的完整依赖集，依赖解析和下载仍由 APT 完成。TC-05 使用 UCM，不构建 Mooncake。
 
-在隔离的 Ubuntu 22.04 amd64、APT 2.4.6 环境中，用本地软件源和两个具有依赖关系的测试包复现相同错误。改动后两层均安装成功，TC-03 和 TC-05 的启动包均能生成 A5 Script 计划，19 项测试通过。A5 仍需核对实际编译、启动和缓存读写。现场正式服务仍按 TC-02 → TC-01 执行，本分支的独立试跑不修改已安装站点、定时器或出包仓。
+在隔离的 Ubuntu 22.04 amd64、APT 2.4.6 环境中，用本地软件源和两个具有依赖关系的测试包复现相同错误。改动后两层均安装成功。[修复版试跑包](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc03-05-a5-20261224.1)对应提交 [`643913189559`](https://github.com/xiaotangyuan528/inference-regression/commit/643913189559132db973e13735c5be0cd693518d)，已从公开地址重新下载并核对四个文件的 SHA-256。见[验证命令和证据要求](a5-trials.md)。本轮不修改已安装站点、定时器或出包仓。
+
+A5 现场已用两阶段安装修正构建 TC-04，试跑通过 `--image` 指定 `sha256:ddcb19c435d794d1c4b7fe8d80104ea3b6bf05fd2514730c6e13019f229df1a9`。临时服务 `tc04-retry-1798135832.service` 已进入 Script 批次，结果为 `incomplete`、退出码 2。此处只记录可复用的诊断镜像，尚未将其固定为每日镜像。需核对本次 `BATCH_REPORT`、步骤日志和引擎日志。
+
+现场 A5 使用 Script、共享八卡，关闭通知。双用例倒计时试跑 `batch.72t6pcwg` 已通过。两组都使用 `0.1.0.dev20261224002+develop.a5`，Wheel SHA-256 为 `5296e44e748ec782b1bbdfb19959bbaa9d2d5e08760bed69c7235c4d95923c66`。TC-02 运行 `9cc9e2af-6e75-4d46-832f-8f4c06c35142` 写入 4/4，回读 6/6。TC-01 运行 `c4eca248-438d-43d3-85c5-2acbba62669c` 写入 5/5，回读 6/6。此记录只覆盖两分钟倒计时的双用例联调。北京时间 03:00 的长期排期已进入等待，首轮执行结果仍需另行核对。
 
 | 项目 | 汇报内容 |
 |---|---|
 | **目标** | 1. 每日使用最新源码对应的候选包验证 KV Client 核心功能，失败时可定位到版本、请求和步骤。<br>2. 在已有执行能力内，新增、停用或删除用例只改测试目录。不同环境复用同一套调度、执行、验收和归档机制。 |
-| **进展** | 1. 当前每日清单只启用 TC-02。A5 950PR 共享八卡上，MiniMax-M2.7 W8A8-QuaRot 按脚本模式运行 rc13，逐层写入 4/4、重启回读 6/6 通过。另一次系统服务执行也返回成功，通知关闭。<br>2. 当日 A5 Nightly 已完成 ARM64 编译、干净容器安装、五库加载、公开下载与安装文件复核，详见[A5 联调方案](tc02-a5-nightly.md)。<br>3. [按站点组装用例](daily-decoupling-review.md#本轮五项复核)已合入 `main`，Nightly 取包扩展在独立分支。 |
-| **下一步计划** | **[P0 · 最高优先级](#p0-五组用例接入每日看护)**　先逐一跑通 TC-01 至 TC-05，再固定验证通过的 Docker 成品镜像，最后把五组用例纳入每日看护。当前继续在 A5 试跑 TC-01，保留 TC-02 现有配置。出包工作可并行推进。 |
+| **进展** | A5 已跑通 TC-02 和 TC-01，按站点指派串行执行。通用套件仍默认只启用 TC-02。TC-03、TC-04、TC-05 通过独立 Script 入口进行验证，尚未加入该站点每日任务。 |
+| **下一步计划** | **[P0 · 五组用例接入](#p0-五组用例接入每日看护)**　先在 A5 用修复版试跑 TC-04，然后核对两组 GLM 权重并试跑 TC-03 和 TC-05。每组先验证读写，再固定成品镜像并复跑，最后更新站点指派。 |
 | **待决策** | [A2 与 A5 能否共用一个 Wheel](#a2-与-a5-能否共用一个-wheel)。建议先验证同包兼容性与性能，再决定是否统一。 |
 
 ### 2026-12-23　待讨论：A5 成品镜像由仓库统一交付
@@ -23,7 +27,7 @@ A5 的 TC-04 独立试跑在构建 Mooncake Store 镜像时中止。APT 已下�
 
 | 事项 | 记录 |
 | --- | --- |
-| 现场问题 | [已发布试跑包](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc01-a5-20261223.1)包含启动程序和框架。TC-01 首次部署仍需从 Quay 拉取约 9.29 GiB 的 ARM64 基础镜像，再在 A5 构建工具层。现场 Docker 直拉超时，后经终端代理下载并导入基础镜像，工具层构建和推理待验证。 |
+| 现场问题 | [已发布试跑包](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc01-a5-20261223.1)包含启动程序和框架。TC-01 首次部署仍需从 Quay 拉取约 9.29 GiB 的 ARM64 基础镜像，再在 A5 构建工具层。现场 Docker 直拉超时，已通过终端代理下载并导入。TC-01 随后完成工具层构建和实机推理。 |
 | 建议目标 | 在具备 ARM64 构建能力的环境中预制推理引擎和固定工具层，按版本发布成品镜像与校验清单。A5 首次部署或换版时下载、校验并导入，后续按完整镜像 ID 复用，无需现场构建或访问 Quay。 |
 | 更新边界 | 引擎、基础环境或工具版本变动时重建镜像。每日单独拉取并安装当天 A5 Nightly Wheel。模型权重由宿主机只读挂载，凭据和站点配置留在运行环境。 |
 | 存放位置待定 | 比较 [GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)、内网镜像库及 [Releases 分卷下载](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases)。Releases 单个附件须小于 2 GiB。看护仓为公开仓库，需先确认上游组件再分发许可、可见范围、目标机访问方式和存储成本。 |
@@ -37,10 +41,10 @@ A5 的 TC-04 独立试跑在构建 Mooncake Store 镜像时中止。APT 已下�
 - **现场定位**　A5 的外层目录只有配置和模板，实际分片和分词器在 `deepseek-ai/DeepSeek-V4___1-Flash`。首次试跑误选外层。显式指向内层后已通过模型文件预检，随后 Docker 拉取基础镜像时等待 Quay 响应超时。终端默认网络能读取清单，直连 DNS 超时。最大镜像层因 `curl 56` 中断，续传完成后 SHA-256 校验通过。
 - **小层下载**　A5 已复用前 5 层，第 6 层在 221 字节上限处报 `curl 63`。实测 Quay 跳转响应为 1,341 字节，最终层为 221 字节且摘要正确。小于 64 KiB 的层改用 64 KiB 传输上限，最终文件仍须满足清单大小和摘要。Linux 下 34 项相关测试通过，回环 HTTPS 验证了跳转、复用和断点续传，独立命令已导入三层样例。现场已复用原缓存完成下载，详见[试跑步骤](../testcases/kvclient/TC-01/README.md#独立试跑)。
 - **实机导入成功**　A5 上 18 层均通过大小及 SHA-256 校验，Docker 返回 `sha256:271d905bf78e47dcc75affbb742b5b504d163709620ed52981b53e3972839e6e linux/arm64`。保留本机基础镜像，复跑直接按 ID 使用。`TRIAL_IMAGE` 指加装工具后的成品镜像，不能填这个基础镜像 ID。
-- **显存预检未完成**　`20261223.1` 试跑包（框架 `0f04d2b`）选择 Script 和共享八卡。8 张卡均有在运行的任务，每卡只剩 7,274～10,221 MB，低于每卡 50,000 MB 的预检下限。此轮在构建工具层前停止，没有启动引擎、生成运行 ID 或判定业务结果。待八卡显存满足预算后再运行原试跑包。
+- **显存预检未完成**　`20261223.1` 试跑包（框架 `0f04d2b`）选择 Script 和共享八卡。8 张卡均有在运行的任务，每卡只剩 7,274～10,221 MB，低于每卡 50,000 MB 的预检下限。此轮在构建工具层前停止，没有启动引擎、生成运行 ID 或判定业务结果。之后在资源充足时完成了两次独立试跑。
 - **[独立试跑脚本源码](https://github.com/xiaotangyuan528/inference-regression/blob/fdc86f7eaea339689f250df948450501c973fa4d/scripts/daily/manual_trial.py)**　优先核对完整模型，外层不完整时再查两层子目录，不重复计算软链接。缺少基础镜像时默认由 Docker 拉取。分支源码支持在拉取失败后使用终端代理，也可直接指定 `--image-cache`。现场已下载的 `20261223.1` 启动包需先用[续传脚本](../scripts/daily/trial_image.py)导入镜像。下载使用同一份固定清单，校验各层、系统、架构和完整镜像 ID，导入后再构建试跑镜像。实机的下载缓存和 Docker 本地镜像库分开存放，构建完成后记录 `TRIAL_IMAGE`，复跑可通过 `--image` 指定该 ID。 对 `curl 56` 等中断按实际文件长度重试，服务拒绝续传时保留断点。只交付启动包和摘要，成品镜像统一交付仍待讨论。
 - **验证范围**　Linux 离线回归通过 474 项 Python 测试、17 项 Node 测试和两组 DSH 回环。源站在中断位置附近和尾部均返回 HTTP 206。配置和三个公开小层已完成真实续传及校验。Linux 回环服务两次断流均触发 curl 56，恢复后文件与原始数据一致。隔离环境以 Docker 18.09.0 客户端连接 29.5.2 传统镜像存储服务，验证三层小型样例的导入、ID、打标签和复用。当前测试机缺少旧版服务端要求的设备 cgroup，未复现完整 18.09.0 服务。Docker 29 的 containerd 镜像存储可能使用另一种 ID，额外演练中按固定 ID 校验被拦截。A5 现场使用 18.09.0 和 overlay2，已确认导入后的完整镜像 ID 与固定值一致。
-- **待实机验证**　脚本模式单独运行 TC-01，检查驱动与 CANN 9.3.0、模型加载、宿主机 Engram 内存、实际缓存读写和回答。写入 5/5、回读 6/6，且批次通过后才评估 TC-02 升级。共享试跑不参与正式放行。真实 DSH 和定时触发另行验收。
+- **后续实测**　2026-12-24，TC-01 两次单独试跑均通过，写入 5/5、回读 6/6，随后同一成品镜像通过双用例倒计时验证。详见[独立试跑记录](https://github.com/xiaotangyuan528/inference-regression/blob/16af2c561b55b3b6776e8dba90f57f89fd852b4f/docs/tc01-a5-trial.md)。共享试跑不参与 RC 放行。
 - **保持现状**　生产站点、原定时器与默认清单均保持原样。TC-02 沿用 v0.30.0、TP8 和已有兼容补丁。TC-01 独立目录、镜像和报告均不覆盖 TC-02。
 
 ### 2026-12-23　按发布记录读取当日 Nightly
@@ -473,23 +477,23 @@ python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 
 ### P0 五组用例接入每日看护
 
-**最高优先级 · 2026-12-23**　[五组用例](../testcases/README.md)已有定义，默认[每日清单](../testcases/kvclient/suite.yaml)只启用 TC-02。其余四组先独立试跑，按下表跟踪实机结果和接入状态。
+**最高优先级 · 2026-12-24**　[五组用例](../testcases/README.md)已有定义。通用[每日清单](../testcases/kvclient/suite.yaml)只启用 TC-02，现场 A5 已独立指派 TC-02 和 TC-01。其余三组先单独验证。
 
 | 用例 | 引擎与 Connector | 模型 | 独立验证进度 | 固定镜像与每日接入 |
 |---|---|---|---|---|
-| TC-01 | vLLM-Ascend ＋ UCM | DeepSeek-V4.1-Flash | A5 模型文件预检通过，18 层基础镜像已校验并导入。待显存释放，验证整 Block 写入与重启回读 | 待固定、待启用 |
-| TC-02 | vLLM-Ascend ＋ UCM | MiniMax-M2.7 W8A8 | [A5 脚本模式 rc13](tc02-a5-trial.md)逐层写入 4/4、重启回读 6/6，需复核当前候选包 | 已启用，保留原镜像并复验 |
+| TC-01 | vLLM-Ascend ＋ UCM | DeepSeek-V4.1-Flash | A5 整 Block 两轮独立试跑和双用例试跑均通过，写入 5/5、回读 6/6 | A5 已固定镜像并启用 |
+| TC-02 | vLLM-Ascend ＋ UCM | MiniMax-M2.7 W8A8 | [A5 脚本模式 rc13](tc02-a5-trial.md)和 A5 Nightly 双用例试跑均通过，逐层写入 4/4、重启回读 6/6 | A5 已固定镜像并启用 |
 | TC-03 | vLLM-Ascend ＋ Mooncake | GLM-5.3-Flash | [A5 试跑包](a5-trials.md)已通过离线演练，待核对 Flash 权重、实测逐层读写 | 待固定、待启用 |
-| TC-04 | SGLang ＋ Mooncake | DeepSeek-V4.1-Flash | [A5 试跑包](a5-trials.md)已通过离线演练，待实测整 Block 写入和重启预取 | 待固定、待启用 |
+| TC-04 | SGLang ＋ Mooncake | DeepSeek-V4.1-Flash | 已构建 A5 试跑镜像，首个执行批次未完成。[独立入口](a5-trials.md)继续定位并验证写入与重启预取 | 待固定、待启用 |
 | TC-05 | SGLang ＋ UCM | GLM-5.3 | [A5 试跑包](a5-trials.md)已通过离线演练，待核对 W8A8 权重、实测集中写入与逐层加载 | 待固定、待启用 |
 
 - [ ] **逐组跑通。** 五组均须实际经过 KV Client 和 FAKE，核对两次回答、缓存写入、重启后外部命中和加载证据。每组保留运行 ID、制品版本、配置及报告。预检通过不计入功能通过。
 - [ ] **固定镜像。** 记录各组验证通过的 Docker 成品镜像完整 ID、引擎和运行依赖版本，复用同一镜像复跑。兼容且已验证的组合可共用镜像。模型权重由宿主机挂载，候选包独立更新。
-- [ ] **接入每日看护。** 通过套件或站点配置接入其余四组，核对定时执行、逐组报告和批次汇总。五组都有通过记录后，才能报告五组看护全部通过。
+- [ ] **接入每日看护。** 通过套件或站点配置接入其余三组，核对定时执行、逐组报告和批次汇总。五组都有通过记录后，才能报告五组看护全部通过。
 
 **出包与看护并行。** 出包侧负责构建和发布。看护侧按版本核对清单和摘要、安装并执行验证。TC-01、TC-02、TC-05 使用 UCM ＋ KV Client Wheel。TC-03、TC-04 使用 [Mooncake 插件与匹配的 Store](../config/trial-candidates.json)。[独立试跑](a5-trials.md)已按用例分别选择 A5 Nightly 或固定插件，临时 Master 随试跑启动、退出。混合批次的每日取包和放行需要单独验证。
 
-**2026-12-23 离线核对。** 在隔离的 Linux x86_64 环境运行 `bash scripts/check-daily-offline.sh --dsh`，494 项 Python、17 项 Node 通过，DSH 本地回环完成 12 次决策。三组 A5 试跑包均以 Script 通过六步模拟，复用了真实插件或 Wheel 作为输入，设备、Docker 和引擎由测试替身提供。此处没有真机运行 ID。A5 ARM64 成品镜像、权重加载和 KV Client 数据读写仍需实测。 [试跑包 tc03-05-a5-20261223.1](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc03-05-a5-20261223.1) 绑定框架 `29689ca8fc4d`，已回下载核对并复跑。详见[制品摘要和适配器检查](a5-trials.md#目前验证到哪一步)。
+**2026-12-24 离线核对。** 隔离的 Linux x86_64 环境运行 `bash scripts/check-daily-offline.sh --dsh`，495 项 Python、17 项 Node 通过。DSH 本地回环分别完成 7 次和 12 次决策。TC-03、TC-04、TC-05 的公开启动包按 Script 模式通过 15 项验证，使用真实插件或 Wheel，模拟设备、Docker、引擎和存储。TC-04 另核对工具归档复用和重新下载两条命令路径。A5 ARM64 成品镜像、模型加载和 KV Client 读写仍需现场验证。详见[制品摘要和适配器检查](a5-trials.md#目前验证到哪一步)。
 
 ### 出包侧并行待办
 
@@ -505,7 +509,7 @@ python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 | 如何验证统一 | 优先评估 UCM 开启 PIN、KV Client 关闭 PIN 的组合。先在 A5 跑 TC-02，保留 Wheel、SHA-256、运行环境和报告。A2 恢复可用后，在独立试验中用同一文件复测，与 A2 原配置做同机对照。当前 Nightly 按芯片校验，跨机型试验单独安排，保留日常错包保护。 |
 | 如何决策 | 确认目标机型、性能指标和允许回退幅度。核对推理答案、实际写入、重启回读、进程清理，再比较缓存读写耗时、吞吐和内存占用。达标后再统一版本、清单和选包规则。出现兼容或性能问题时继续分包。A3 若纳入范围，另补同包实测。 |
 
-**本轮范围**　A2 暂无可用机器。当前在 A5 独立验证 [TC-01 的 DeepSeek 适配](../testcases/kvclient/TC-01/README.md#a5-单机准备)，TC-02 继续沿用现有镜像。其余三组按[独立试跑说明](a5-trials.md)逐组验收。离线预览确认 TC-01、TC-02、TC-05 使用 UCM Wheel，TC-03、TC-04 依赖独立 Mooncake 插件。当前每日仍只启用 TC-02，出包目标、定时器和发布门禁保持原状。机型统一与[FAKE 和真实 ASU 共包](kvclient-wheel-backends.md)分开评审。
+**本轮范围**　当前优先在 A5 验证余下三组。TC-01、TC-02、TC-05 使用 UCM Wheel，TC-03、TC-04 依赖独立 Mooncake 插件。A5 每日站点保持 TC-02 → TC-01，出包目标、定时器和发布门禁不变。机型统一与[FAKE 和真实 ASU 共包](kvclient-wheel-backends.md)分开评审。
 
 ### 站点部署与发布验收
 
