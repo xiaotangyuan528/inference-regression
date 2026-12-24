@@ -26,6 +26,20 @@ class TrialSupport(unittest.TestCase):
         out.__enter__()
         self.addCleanup(out.__exit__, None, None, None)
 
+    def test_mooncake_uses_the_downloaded_debs_in_both_stages(self):
+        # Jammy APT may look in its default cache even with explicit .deb arguments
+        # and --no-download. Both stages must consume the same staged files directly.
+        folder = ROOT / "docker/mooncake"
+        build = (folder / "prepare-store.sh").read_text(encoding="utf-8")
+        final = (folder / "Dockerfile.trial").read_text(encoding="utf-8")
+        self.assertIn('Dir::Cache::archives="$stage/packages"', build)
+        self.assertIn('--download-only --no-install-recommends "${missing[@]}"', build)
+        self.assertLess(build.index("--download-only"), build.index('dpkg --install "$stage"/packages/*.deb'))
+        self.assertIn('COPY --from=store_builder /opt/store-stage/ /tmp/kvclient-store-stage/', final)
+        self.assertIn('if compgen -G "packages/*.deb"', final)
+        self.assertIn('dpkg --install ./packages/*.deb', final)
+        self.assertNotIn("apt-get install -y --no-download", build + final)
+
     def test_swr_resume_digest_and_redirect(self):
         def response(data, status=200, headers=None):
             buf = io.BytesIO(data)

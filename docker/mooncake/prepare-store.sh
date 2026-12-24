@@ -27,7 +27,9 @@ if (( ${#missing[@]} )); then
   apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update
   apt-get -o Acquire::Retries=3 -o Dir::Cache::archives="$stage/packages" \
           install -y --download-only --no-install-recommends "${missing[@]}"
-  apt-get install -y --no-download --no-install-recommends "$stage"/packages/*.deb
+  # APT --no-download may reject local .debs outside its own cache. The previous
+  # step has already resolved and downloaded the complete dependency set.
+  dpkg --install "$stage"/packages/*.deb
 fi
 export MC_STAGE_DIR="$stage/store"
 bash /tmp/build-store.sh "$1"

@@ -13,7 +13,7 @@ SHELL ["/bin/bash", "-eo", "pipefail", "-c"]
 COPY --from=store_builder /opt/store-stage/ /tmp/kvclient-store-stage/
 RUN cd /tmp/kvclient-store-stage && \
     if compgen -G "packages/*.deb" >/dev/null; then \
-      DEBIAN_FRONTEND=noninteractive apt-get install -y --no-download --no-install-recommends ./packages/*.deb; \
+      DEBIAN_FRONTEND=noninteractive dpkg --install ./packages/*.deb; \
     fi && \
     dest=$(python -c 'import sysconfig; print(sysconfig.get_path("platlib") + "/mooncake")') && \
     test -d "$dest" && cp -a store/. "$dest/" && \
