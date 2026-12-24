@@ -1,14 +1,30 @@
 # 核心功能每日构建守护 Harness 方案与进展
 
-更新于 2026-12-23 · [用例清单与接入规范](../testcases/README.md) · [A2 部署与验收](nightly.md) · [A5 联调记录](tc02-a5-trial.md) · [其余四组的 A2 权重选择](a2-model-feasibility.md) · [历史验证记录](daily-evidence-history.md) · [框架解耦审查与实施清单](daily-decoupling-review.md)
+更新于 2026-12-24 · [用例清单与接入规范](../testcases/README.md) · [A2 部署与验收](nightly.md) · [A5 联调记录](tc02-a5-trial.md) · [其余四组的 A2 权重选择](a2-model-feasibility.md) · [历史验证记录](daily-evidence-history.md) · [框架解耦审查与实施清单](daily-decoupling-review.md)
 
 ## 01 目标与当前进展
 
 | 项目 | 汇报内容 |
 |---|---|
 | **目标** | 1. 每日使用最新源码对应的候选包验证 KV Client 核心功能，失败时可定位到版本、请求和步骤。<br>2. 在已有执行能力内，新增、停用或删除用例只改测试目录。不同环境复用同一套调度、执行、验收和归档机制。 |
-| **进展** | 1. 每日清单只启用 TC-02。旧版框架在 A5 950PR 共享八卡上以脚本模式运行 MiniMax-M2.7 W8A8-QuaRot，rc13 的逐层写入通过 4/4 项检查，重启回读通过 6/6 项检查。另一次系统服务执行也返回成功，通知关闭。<br>2. rc16 已完成 ARM64 出包、按提交选包和下载校验。<br>3. [按站点组装用例的改造](daily-decoupling-review.md#本轮五项复核)已合入 `main`，完成离线验证，实机对照待补。 |
-| **下一步计划** | **[P0 · 最高优先级](#p0-五组用例接入每日看护)**　先逐一跑通 TC-01 至 TC-05，再固定验证通过的 Docker 成品镜像，最后把五组用例纳入每日看护。当前继续在 A5 试跑 TC-01，保留 TC-02 现有配置。出包工作可并行推进。 |
+| **进展** | 1. 每日只启用 TC-02。A5 950PR 共享八卡使用 Script 和 MiniMax-M2.7 W8A8-QuaRot，rc13 逐层写入 4/4、重启回读 6/6 通过。另一次系统服务返回成功，通知关闭。<br>2. rc16 完成 ARM64 出包、按提交选包和下载校验。A5 Nightly 已通过公开取包校验，首次定时执行因可用显存不足停止。<br>3. [按站点组装用例](daily-decoupling-review.md#本轮五项复核)保持原有分工，出包和看护分别维护。 |
+| **下一步计划** | 1. 核对 A5 时钟和八卡资源，按[定时部署步骤](tc02-a5-nightly.md)用当天的 Nightly 完成一次有归档的 TC-02。<br>2. **[P0 · 最高优先级](#p0-五组用例接入每日看护)**　逐一跑通 TC-01 至 TC-05，固定验证通过的 Docker 成品镜像后逐组加入每日清单。 |
+| **待决策** | [A2 与 A5 能否共用一个 Wheel](#a2-与-a5-能否共用一个-wheel)。建议先验证同包兼容性与性能，再决定是否统一。 |
+
+### 2026-12-24　首次定时执行和 A5 取包复核
+
+- 北京时间 03:00 的一次性定时器触发了 A5 站点的 Script 服务。批次 `batch.lyf6xoka` 记录八卡剩余显存约 7,138～10,113 MB，低于每卡 50,000 MB 要求，取包前停止。未取得本轮推理、回读或通知证据。主机时钟当时快约八小时，临时倒计时不能替代长期校时。
+- 当日 GitHub 定时构建延至 06:26 启动，构建工具失败。出包侧修复后，10:39 的[外部触发](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51493390931)在 10:45 发布 [A5 第 2 版](https://github.com/xiaotangyuan528/unified-cache-management/releases/tag/kvclient-nightly%2Fa5-develop-20261224-2)。消费端复核官方源码 `ca0eb894b6d6`、版本 `0.1.0.dev20261224002+develop.a5` 和 Wheel 摘要 `5296e44e748ec782b1bbdfb19959bbaa9d2d5e08760bed69c7235c4d95923c66`。该包发布晚于本轮触发，不能计入凌晨的用例结果。
+
+- 合并检查使用隔离 Linux 运行 `bash scripts/check-daily-offline.sh --dsh`，450 项 Python 和 17 项 Node 测试通过。TC-02 DSH 回环完成 7 次决策，扩展用例的 Script 与 DSH 回环也通过。未调用真实网关、Docker 或 NPU。
+
+### 2026-12-23　按发布记录读取当日 Nightly
+
+[出包与看护审查](nightly-wheel.md)覆盖官方源码、独立 Workflow、发布附件和安装后的文件。个人 Fork 的 Actions 已恢复。[A2 构建](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51230180636)与[A5 构建](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51242292545)均取自官方 `eb325cc53909`，按环境独立编号。A5 保留 UCM 的 PIN，仅关闭 KV Client 运行库的 PIN。官方源码和缓存槽位数未修改。
+
+A5 取包按北京时间查公开预发布，校验本轮工作流、目标和摘要，实测三份公开附件与构建原件一致。已复核 17 个原生库和导入入口。安装器和升级器均能选择 Nightly，脚本和 DSH 分别进行本地回环验证。真机手动联调、真实定时触发、DSH 网关和通知送达均需独立留证。
+
+[联调工具包](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261223.1)已发布，八份附件的 SHA-256 均与本地原件一致。公开版安装器匿名下载 `0.1.0.dev20261223001+develop.a5` 并通过静态验包，三个旧版站点在隔离环境完成模拟升级，详见[操作与验收说明](tc02-a5-nightly.md#在-a5-上执行)。
 
 ### 2026-12-22　Wheel 后端范围与启用条件
 
@@ -18,7 +34,7 @@
 
 ### 2026-12-22　按站点组装用例
 
-本轮合入 [`codex/harness-composition` 的七个提交](https://github.com/xiaotangyuan528/inference-regression/compare/4a0168886a1194a270bc6780b2cdc2cd95ff38e9...e3207c71c9786f936ee14cfa53edd7847324e0bf)，保留主线的后端范围。既有 RC 选包和指定版本复验保持可用。自动识别新版 Nightly 的标签与清单仍需单独接入。合入代码不会更新已安装站点、启用定时器或放行 RC。
+本轮合入 [`codex/harness-composition` 的七个提交](https://github.com/xiaotangyuan528/inference-regression/compare/4a0168886a1194a270bc6780b2cdc2cd95ff38e9...e3207c71c9786f936ee14cfa53edd7847324e0bf)，保留主线的后端范围。既有 RC 选包和指定版本复验保持可用。后续 Nightly 接口见上方记录。合入代码不会更新已安装站点、启用定时器或放行 RC。
 
 **制品与通知（2026-12-22）**　[打包工具](../scripts/daily/package_tc02.py)按用例携带所需可信摘要。只跑 TC-02 时不依赖插件清单。首次部署由[通知渠道](../scripts/daily/notification_channels.py)决定凭据输入，本地归档不能替代送达回执。[框架部署工具](../config/deployment.json)统一安装、手动运行和升级的下载版本，详见[部署入口核对](nightly.md#指派制品与通知)。本阶段保留既有候选包选择和校验方式，Fork 出包、补构建与发布流程另行维护。原有 A5 实测仍是旧版结果。
 
@@ -446,11 +462,25 @@ python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 - [ ] **固定镜像。** 记录各组验证通过的 Docker 成品镜像完整 ID、引擎和运行依赖版本，复用同一镜像复跑。兼容且已验证的组合可共用镜像。模型权重由宿主机挂载，候选包独立更新。
 - [ ] **接入每日看护。** 通过套件或站点配置接入其余四组，核对定时执行、逐组报告和批次汇总。五组都有通过记录后，才能报告五组看护全部通过。
 
-**出包与看护并行。** 出包侧负责构建和发布，看护侧按版本取包、核对清单和摘要、安装并执行验证。TC-01、TC-02、TC-05 使用 UCM ＋ KV Client Wheel。TC-03、TC-04 需要 Mooncake 插件及匹配的 Store 和 Master。当前 A5 试跑分支的 [Nightly 取包入口](https://github.com/xiaotangyuan528/inference-regression/blob/fdc86f7eaea339689f250df948450501c973fa4d/scripts/daily/candidate_inputs.py#L43-L55)只提供 Wheel，接入 TC-03、TC-04 前须验证插件取包路径。下载位置、版本规则、清单或运行依赖变更时，双方共同验证兼容性。
+**出包与看护并行。** 出包侧负责构建和发布，看护侧按版本取包、核对清单和摘要、安装并执行验证。TC-01、TC-02、TC-05 使用 UCM ＋ KV Client Wheel。TC-03、TC-04 需要 Mooncake 插件及匹配的 Store 和 Master。[Nightly 取包入口](../scripts/daily/candidate_inputs.py)只提供 Wheel，接入 TC-03、TC-04 前须验证插件取包路径。下载位置、版本规则、清单或运行依赖变更时，双方共同验证兼容性。
 
 ### 站点部署与发布验收
 
 已按[解耦审查与实施清单](daily-decoupling-review.md#9-问题清单与实施顺序)分离用例与环境、批次选包、镜像准备和结果验收。各项改造以离线回归和实机证据分开记录。
+
+### A2 与 A5 能否共用一个 Wheel
+
+**待领导讨论，2026-12-23**　建议先用同一份候选包做跨机型对照。若功能和性能均达标，每个源码版本只发布一个 UCM + KV Client FAKE Wheel，减少重复构建、版本管理和错包风险。各站点继续独立固定推理镜像、驱动要求和模型参数。
+
+| 讨论项 | 当前情况与建议 |
+|---|---|
+| 为什么分包 | [当前编译配置](nightly-wheel.md#出包逻辑核对表)下，UCM 两端均开启 PIN。KV Client 在 A2 开启，A5 关闭。950PR 曾在带 PIN 的内存注册路径返回 `107000`，现有证据只覆盖当时的运行栈。 |
+| 如何验证统一 | 优先评估 UCM 开启 PIN、KV Client 关闭 PIN 的组合。先在 A5 跑 TC-02，保留 Wheel、SHA-256、运行环境和报告。A2 恢复可用后，在独立试验中用同一文件复测，与 A2 原配置做同机对照。当前 Nightly 按芯片校验，跨机型试验单独安排，保留日常错包保护。 |
+| 如何决策 | 确认目标机型、性能指标和允许回退幅度。核对推理答案、实际写入、重启回读、进程清理，再比较缓存读写耗时、吞吐和内存占用。达标后再统一版本、清单和选包规则。出现兼容或性能问题时继续分包。A3 若纳入范围，另补同包实测。 |
+
+**本轮范围**　A2 暂无可用机器。优先在 A5 验证 TC-02，再准备 [TC-01 的 DeepSeek 适配](../testcases/kvclient/TC-01/README.md#a5-单机准备)。离线预览确认 TC-01、TC-02、TC-05 使用 UCM Wheel，TC-03、TC-04 依赖独立 Mooncake 插件。当前每日仍只启用 TC-02，出包目标、定时器和发布门禁保持原状。机型统一与[FAKE 和真实 ASU 共包](kvclient-wheel-backends.md)分开评审。
+
+### 分阶段实施计划
 
 | 顺序 | 执行内容 | 完成依据 |
 |---|---|---|

@@ -4,13 +4,18 @@ vLLM-Ascend → UCM → KV Client → FAKE。缓存方式为逐层。
 
 ## 权重和硬件
 
-默认读取 `/data/models/MiniMax-M2.7-w8a8-QuaRot`。已有站点按[升级说明](../../../docs/tc02-download.md)传入 `--model` 切换目录，模型请求名仍为 `MiniMax-M2.7`。使用 8 张站点分配的物理卡，容器内映射为 0 至 7。卡数不足时报告未完成，不降为 TP4。
+使用 `MiniMax-M2.7-w8a8-QuaRot` 主模型，模型请求名为 `MiniMax-M2.7`。两次启动均使用 `--quantization ascend`、TP8 和本批显存预算，核对权重量化描述摘要，容器内卡号为 0 至 7。FP8、W8A8C8 和 EAGLE 目录不适用于本配置。
 
-采用[昇腾 A2 的 W8A8 部署方式](https://docs.vllm.ai/projects/ascend/en/v0.23.0/tutorials/models/MiniMax-M2.html)，仅用主模型。写入和回读两次启动均检查 `--quantization ascend`、`--tensor-parallel-size 8`、`--enable-expert-parallel` 和站点显存预算。报告记录量化描述的 SHA-256。FP8、W8A8C8 和 EAGLE 目录不能替代本配置的权重。
+| 环境 | 默认模型根目录 | 引擎配置 |
+|---|---|---|
+| A5 950PR | `/home/models` | [A5 配置](../../../environments/profiles/a5/profile.minimax-w8a8-tp8.yaml)关闭专家并行和融合 GMM 路径。详见 [A5 联调说明](../../../docs/tc02-a5-nightly.md)。 |
+| A2 | `/data/models` | [A2 配置](../../../environments/profiles/a2/profile.minimax-w8a8-tp8.yaml)开启专家并行。 |
+
+迁移已安装站点的权重目录时，按[升级说明](../../../docs/tc02-download.md)传入 `--model`。
 
 ## 如何运行和判定
 
-1. 在 [套件清单](../suite.yaml) 选择本用例。按[运行说明](../../README.md)检查计划和固定镜像，使用同一个每日服务启动。本用例使用 MiniMax-M2.7 W8A8-QuaRot 权重、8 张卡、TP8 和专家并行。
+1. 在[套件清单](../suite.yaml)选择本用例。按[运行说明](../../README.md)检查环境、模型、TP8 及镜像 ID。专家并行按上表的环境配置核对。
 2. 核对本轮Wheel 及其源码版本，安装后启动引擎。使用[固定问答](../../common/datasets/workshop.json)发起首次请求。检查 KV Client 写入与逐层保存指标，并核对本轮 FAKE 文件。
 3. 保留 FAKE 文件，重启引擎后重放同一请求。检查外部命中、KV Client 加载及逐层等待完成指标。
 4. 两次最终回答均需匹配参考答案之一，读写无相关错误。回读必须观察到本轮新建文件的实际读取。公共条件见[场景](../../common/scenarios/cache_restart_readback.yaml)，本组额外检查见 [case.yaml](case.yaml) 的 acceptance。

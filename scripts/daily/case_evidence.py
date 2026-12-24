@@ -94,5 +94,5 @@ def verify_case(folder, name, row, candidate, *, kind, mode):
     history = verify_run(run, name, expected, mode)
     if any(row.get(key) != value for key, value in history.items()):
         raise ValueError("Changed workflow history")
-    releases.verify_local(kind, candidate, run / "output")
+    releases.verify_local(kind, candidate, run / "output", installed=True)
     return identifier

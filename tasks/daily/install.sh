@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
-pins=$(python "$(dirname "$(realpath "$0")")/../../scripts/daily/toolchain.py" wrapt wrapt_file wrapt_sha wrapt_base)
+here=$(dirname "$(realpath "$0")")
+pins=$(python "$here/../../scripts/daily/toolchain.py" wrapt wrapt_file wrapt_sha wrapt_base)
 read -r wrapt_version wrapt wrapt_sha wrapt_base <<<"$pins"
 job=${RUN_OUTPUT:?}
 check="$job/runtime"
@@ -27,7 +28,7 @@ fi
 # Prefer the installed Wheel while keeping the image's CANN Python paths.
 site=$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')
 export PYTHONPATH="$site${PYTHONPATH:+:$PYTHONPATH}"
-python - <<'PY' | tee "$check/install-check.log"
+python - "$here" <<'PY' | tee "$check/install-check.log"
 import sys
 from pathlib import Path
 import ucm
@@ -46,6 +47,14 @@ location = Path(ucm.__file__).resolve()
 if not location.is_relative_to(Path(sys.prefix).resolve()):
     raise SystemExit("UCM came from outside the Wheel environment: " + str(location))
 print("UCM_FROM_WHEEL=" + str(location))
+output = Path(os.environ["RUN_OUTPUT"])
+manifest = output / "wheel-result.json"
+if manifest.is_file():
+    data = json.loads(manifest.read_bytes())
+    if data.get("build_type") == "nightly":
+        sys.path.insert(0, sys.argv[1])
+        import nightly_contract
+        nightly_contract.install_evidence(output, data, location)
 PY
 
 mkdir "$check/bin"
@@ -54,4 +63,4 @@ cat > "$check/bin/vllm" <<'CLI'
 exec python -P -c 'from vllm.entrypoints.cli.main import main; main()' "$@"
 CLI
 chmod +x "$check/bin/vllm"
-cp "$(dirname "$(realpath "$0")")/fake.yaml" "$check/fake.yaml"
+cp "$here/fake.yaml" "$check/fake.yaml"

@@ -51,6 +51,10 @@ def digest(path):
     return h.hexdigest()
 
 
+class CertificateError(ValueError):
+    """Eligible for an archive-only retry when the installer embeds a trusted hash."""
+
+
 def part(offset, target, ctx):
     """Use independent writes, and accept a whole-file response only to the first request."""
     end = min(offset + CHUNK, SIZE)
@@ -81,8 +85,11 @@ def part(offset, target, ctx):
                     raise ValueError("下载长度与发布版本不一致")
                 return length
         except (OSError, HTTPException) as exc:
-            if isinstance(getattr(exc, "reason", exc), ssl.SSLCertVerificationError):
-                raise ValueError("证书校验失败，请用 --ca-bundle 指定可信 CA 文件") from None
+            error = getattr(exc, "reason", exc)
+            if isinstance(error, ssl.SSLCertVerificationError):
+                if getattr(error, "verify_code", None) in (18, 19, 20, 21):
+                    raise CertificateError("证书校验失败，请用 --ca-bundle 指定可信 CA 文件") from None
+                raise ValueError("证书校验失败，请检查站点证书、主机名和 --ca-bundle 配置") from None
             if attempt == 3:
                 code = getattr(exc, "code", type(exc).__name__)
                 raise ValueError(f"下载失败（{code}），可将 {ARCHIVE} 与 install.py 放在一起重试") from None
@@ -119,7 +126,7 @@ def local_archive(specified):
     return None
 
 
-def obtain(cache, source, ca, *, insecure=False):
+def obtain(cache, source, ca, *, insecure=False, auto_pin=False):
     """Take a private copy before checking and executing, including for local transfers."""
     if not SIZE or not SHA256:
         raise ValueError(f"首次安装请下载对应 Release 的 install.py 和配套归档，见 https://github.com/{REPOSITORY}/releases")
@@ -128,7 +135,15 @@ def obtain(cache, source, ca, *, insecure=False):
         log(f"从 GitHub 下载 {TAG}，约 {SIZE // 1024 ** 2} MiB")
         if insecure:
             log("仅本次下载跳过 TLS 证书校验，仍按安装器内置的 SHA-256 校验部署包。")
-        download(archive, ca, insecure=insecure)
+        try:
+            download(archive, ca, insecure=insecure)
+        except CertificateError:
+            if not auto_pin or insecure or ca:
+                raise
+            # This archive is independently pinned in the authenticated installer.
+            log("部署包证书不受信任，仅对公开归档重试，仍须通过内置 SHA-256 和大小校验。")
+            archive.unlink(missing_ok=True)
+            download(archive, ca, insecure=True)
     else:
         if source.is_symlink() or not source.is_file() or source.stat().st_size != SIZE:
             raise ValueError(f"本地包不存在、类型或大小不正确，未覆盖 {source}。用 --archive 指定与 {TAG} 配套的 {ARCHIVE}")
@@ -269,19 +284,38 @@ def layout_paths(root, site):
     return root, site
 
 
+def verify_nightly(root, ca=None, github_user=None, environment=None):
+    """Use the consumer from this exact revision, with no host provisioning or GPU use."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("UCM_", "GIT_"))
+           and k not in ("GH_TOKEN", "GITHUB_TOKEN", "PYTHONPATH", "PYTHONHOME")}
+    if ca:
+        env["UCM_CA_BUNDLE"] = str(Path(ca).resolve(strict=True))
+    command = [sys.executable, "-I", "-B", "-X", "utf8", str(root / "scripts/daily/nightly_wheel.py")]
+    if github_user:
+        command.extend(["--github-user", github_user])
+    if environment:
+        command.extend(["--environment", environment])
+    return subprocess.run(command, env=env, cwd=root).returncode
+
+
 def main(argv=None):
     global ROOT, SITE
     parser = argparse.ArgumentParser(description="首次部署固定 Docker 环境并预检站点配置")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--download-only", action="store_true", help="仅取包和校验，生成可转移目录")
     mode.add_argument("--verify-only", action="store_true", help="仅校验本地部署包，不联网")
+    mode.add_argument("--verify-nightly", action="store_true",
+                      help="只读验包，按 --environment 选取当天对应的 Nightly，无需 Docker、NPU 或安装服务")
+    parser.add_argument("--github-user", metavar="LOGIN",
+                        help="仅 --verify-nightly 可选。用本机已登录的 GitHub 账号查询版本，附件仍匿名下载")
     mode.add_argument("--check", action="store_true", help="仅检查首次安装输入或已有站点，不安装或启用服务")
     mode.add_argument("--run", action="store_true", help="安装和预检成功后手动启动一次服务，保持定时器原状")
     wheel = parser.add_mutually_exclusive_group()
+    wheel.add_argument("--nightly", action="store_true", help="新站点每日只读获取当天最新成功的 KV Client Nightly")
     wheel.add_argument("--pin-wheel", metavar="VERSION", help="新装时固定到随包收录的指定候选版本，仅供联调")
     wheel.add_argument("--pin-tested-wheel", action="store_true",
                         help="新装单组站点固定使用部署包中已验证的 Wheel，禁用自动选新及发布")
-    parser.add_argument("--environment", help="首次安装选择 environments 下的配置名，默认 a2")
+    parser.add_argument("--environment", help="首次安装或独立验包时选择环境，默认 a2")
     parser.add_argument("--mode", choices=("script", "dsh"), help="首次安装的编排模式，A2 默认 script")
     parser.add_argument("--notify-channel", help="首次部署时选择通知渠道，由部署包中的渠道配置校验")
     parser.add_argument("--notify", choices=("off", "failure", "always"), help="首次安装的通知策略，默认取部署模板")
@@ -322,12 +356,26 @@ def main(argv=None):
 
 
 def run(args):
-    deploying = not (args.download_only or args.verify_only)
+    deploying = not (args.download_only or args.verify_only or args.verify_nightly)
+    if args.github_user is not None:
+        if not args.verify_nightly or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9-]{0,38}", args.github_user):
+            raise ValueError("--github-user 只接受 GitHub 登录名，仅供 --verify-nightly 使用")
+        if args.insecure_downloads or os.getenv("UCM_DAILY_INSECURE_DOWNLOADS", "0") != "0":
+            raise ValueError("--github-user 只允许可信 HTTPS，请取消下载证书例外")
     custom = any(value is not None for value in (args.case, args.mode, args.model, args.image, args.work_root, args.notify, args.notify_channel, args.site,
-                                                      args.environment))
+                                                      None if args.verify_nightly else args.environment))
     if args.pin_wheel is not None and not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+rc[0-9]+", args.pin_wheel):
         raise ValueError("--pin-wheel 需要完整候选版本号")
     pinned = args.pin_tested_wheel or args.pin_wheel is not None
+    if args.nightly and (not deploying or (SITE / "nightly.json").exists() or (SITE / "daily.env").exists()
+                         or args.site_insecure_downloads):
+        raise ValueError("--nightly 适用于新站点，不接受全局证书例外。已有站点请用 deploy/daily/tc02.sh settings --nightly")
+    if args.verify_nightly and (custom or pinned or args.install_root or args.site_dir or args.import_https_proxy
+                                or args.import_https_proxy_if_set or args.site_insecure_downloads):
+        raise ValueError("--verify-nightly 不安装站点，不接受固定版本或站点设置")
+    if args.verify_nightly and not COMMIT:
+        return verify_nightly(Path(__file__).resolve().parent, args.ca_bundle or os.getenv("UCM_CA_BUNDLE"),
+                              args.github_user, args.environment)
     if args.case is not None and not re.fullmatch("TC-[0-9]{2,6}", args.case):
         raise ValueError("--case 需要用例编号，如 TC-02")
     if pinned and (not deploying or args.check or (args.site and not args.site.is_file())
@@ -358,7 +406,7 @@ def run(args):
     if (args.notify or args.notify_channel) and args.check:
         raise ValueError(f"通知选项只用于首次安装。已有站点请修改 {SITE}/daily.env 的 UCM_NOTIFY_WHEN 和 UCM_NOTIFY_CHANNEL")
     if deploying:
-        unattended = (pinned or args.run) and args.mode != "dsh" and (
+        unattended = (pinned or args.nightly or args.run) and args.mode != "dsh" and (
             args.notify in (None, "off") or (bool(args.notify_channel) and not sys.stdin.isatty()))
         if unattended:
             check_host(check_only=args.check, unattended=True)
@@ -388,8 +436,17 @@ def run(args):
         flag = os.getenv("UCM_DAILY_INSECURE_DOWNLOADS", "0")
         if flag not in ("0", "1"):
             raise ValueError("UCM_DAILY_INSECURE_DOWNLOADS 只接受 0 或 1")
-        archive = obtain(Path(name), source, ca, insecure=args.insecure_downloads or flag == "1")
+        archive = obtain(Path(name), source, ca, insecure=args.insecure_downloads or flag == "1",
+                         auto_pin=(args.nightly or args.verify_nightly) and not args.github_user)
         kit = unpack(archive)
+        if args.verify_nightly:
+            root = Path(name) / "consumer"
+            subprocess.run(["git", "clone", "--quiet", "--no-local", "--single-branch", "--branch",
+                            (kit / "framework-branch.txt").read_text().strip(),
+                            str(kit / "framework.bundle"), str(root)], check=True)
+            if subprocess.check_output(["git", "-C", root, "rev-parse", "HEAD"], text=True).strip() != COMMIT:
+                raise ValueError("用于验包的框架与部署包提交不符")
+            return verify_nightly(root, ca, args.github_user, args.environment)
         if args.download_only:
             dest = Path(tempfile.mkdtemp(prefix="tc02-a2.", dir=Path.cwd()))
             shutil.copyfile(Path(__file__).resolve(), dest / "install.py")
@@ -408,6 +465,8 @@ def run(args):
                        if v is not None}
             if pinned:
                 options["UCM_INSTALL_PIN_WHEEL"] = args.pin_wheel or "1"
+            if args.nightly:
+                options["UCM_INSTALL_NIGHTLY"] = "1"
             if unattended:
                 options["UCM_INSTALL_UNATTENDED"] = "1"
                 if ca:

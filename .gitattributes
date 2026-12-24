@@ -2,3 +2,4 @@
 *.service text eol=lf
 *.timer text eol=lf
 Dockerfile text eol=lf
+install.py text eol=lf

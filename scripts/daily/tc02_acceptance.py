@@ -10,6 +10,8 @@ import nightly
 from ascend_devices import card_family_matches, valid_observations
 import execution_archive
 import artifact_mirror
+import nightly_wheel
+import nightly_contract
 import trial_budget
 from case_evidence import verify_case
 from host_paths import SITE, output_paths
@@ -173,9 +175,23 @@ def check(root, config, received=(), batch=None):
             kind = nightly.matrix.artifact(name, row)
             package = report["candidates"][kind]
             repo = report["repositories"][kind]
-            base = (artifact_mirror.base(mirror, kind, package["version"]) if mirror
-                    else releases.release_base(kind, package["version"]))
-            if (report.get("artifactProvider", "github") != ("mirror" if mirror else "github")
+            if nightly_wheel.enabled(os.environ):
+                environment = cfg.get("environment")
+                nightly_wheel.check_policy(os.environ, environment)
+                day = nightly_contract.business_date(report["started"])
+                proof = package.get("nightly", {})
+                if (kind != "wheel" or proof.get("business_date") != day or proof.get("environment") != environment
+                        or type(report.get("downloadTlsVerified")) is not bool
+                        or (not report["downloadTlsVerified"] and not nightly_wheel.pinned(
+                            proof.get("tag"), package.get("lock")))
+                        or report.get("selection") != dict(source="nightly", businessDate=day)):
+                    return dict(result, reason="candidate-mismatch", case=name)
+                provider, base = "nightly", nightly_contract.base(proof["tag"])
+            else:
+                provider = "mirror" if mirror else "github"
+                base = (artifact_mirror.base(mirror, kind, package["version"]) if mirror
+                        else releases.release_base(kind, package["version"]))
+            if (report.get("artifactProvider", "github") != provider
                     or package["source_sha"] != report["source"] or repo["status"] != "ready"
                     or repo["version"] != package["version"] or repo["download"] != "verified"
                     or package["base"] != base

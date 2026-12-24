@@ -17,6 +17,7 @@ from zipfile import BadZipFile, ZipFile
 
 from artifact_sources import candidate_tag
 import artifact_specs
+import nightly_contract
 from connector_adapters import input_artifact
 
 LIBRARIES = {"libasustore.so", "libkv_client.so", "libkv_transport.so"}
@@ -30,13 +31,13 @@ def transient(error):
     return isinstance(error, (TimeoutError, ConnectionError, IncompleteRead, RemoteDisconnected))
 
 
-def fetch(url, *, target=None, options=None, plugin=False, limit=65536, opener=None):
+def fetch(url, *, target=None, options=None, plugin=False, limit=65536, opener=None, max_bytes=None):
     """GET a fixed release asset. Discard partial bytes before a bounded retry."""
     name = url.rsplit("/", 1)[-1]
     for attempt in range(1, 4):
         try:
             with (opener or urlopen)(url, timeout=45, **(options or {})) as response:
-                if options and urlsplit(getattr(response, "url", url)).scheme != "https":
+                if (options or max_bytes or urlsplit(url).scheme == "https") and urlsplit(getattr(response, "url", url)).scheme != "https":
                     raise ValueError("Expected an HTTPS download")
                 length = getattr(response, "headers", {}).get("Content-Length")
                 if target is None:
@@ -51,6 +52,8 @@ def fetch(url, *, target=None, options=None, plugin=False, limit=65536, opener=N
                         while chunk := response.read(1024 * 1024):
                             if plugin and stream.tell() + len(chunk) > 128 * 1024 * 1024:
                                 raise ValueError("Plugin download is too large")
+                            if max_bytes is not None and stream.tell() + len(chunk) > max_bytes:
+                                raise ValueError("Wheel exceeds published size")
                             digest.update(chunk)
                             stream.write(chunk)
                         size = stream.tell()
@@ -78,12 +81,14 @@ def fetch(url, *, target=None, options=None, plugin=False, limit=65536, opener=N
 
 def validate(raw, base, plugin=False, expected_source=None, expected_mc=None):
     url = urlsplit(base)
-    manifest = json.loads(raw)
+    manifest = nightly_contract.decode(raw)
     filename, digest, commit, version = (
         manifest["filename"], manifest["sha256"], manifest["source_sha"], manifest["version"]
     )
     if expected_source and commit != expected_source:
         raise ValueError("Unexpected KV Client source commit")
+    if not plugin and (manifest.get("build_type") == "nightly" or manifest.get("schema_version") == 2):
+        return nightly_contract.validate(manifest, base)
     if plugin:
         if (not re.fullmatch("[0-9a-f]{40}", manifest.get("mooncake_sha", ""))
                 or (expected_mc and manifest["mooncake_sha"] != expected_mc)
@@ -140,6 +145,14 @@ def download(base, output, manifest_sha=None, *, plugin=False, expected_source=N
         raise ValueError("Candidate manifest SHA-256 mismatch")
     manifest = validate(raw, base, plugin, expected_source, expected_mc)
     filename, digest, commit = (manifest[k] for k in ("filename", "sha256", "source_sha"))
+    nightly = not plugin and manifest.get("build_type") == "nightly"
+    if nightly:
+        if not staged or not lock or not expected_source or manifest_sha:
+            raise ValueError("Nightly requires a verified, staged host selection")
+        checksum = Path(staged) / nightly_contract.SUMS
+        if (checksum.is_symlink() or not checksum.is_file() or checksum.stat().st_size > 65536
+                or checksum.read_bytes() != nightly_contract.sums(manifest)):
+            raise ValueError("Invalid staged Nightly SHA256SUMS")
     with TemporaryDirectory(dir=output) as directory:
         candidate = Path(directory) / filename
         if staged is None:
@@ -160,6 +173,8 @@ def download(base, output, manifest_sha=None, *, plugin=False, expected_source=N
         if not plugin:
             try:
                 with ZipFile(candidate) as wheel:
+                    if nightly:
+                        nightly_contract.validate_archive(wheel, manifest)
                     if not LIBRARIES.issubset(name.rsplit("/", 1)[-1] for name in wheel.namelist()):
                         raise ValueError("Candidate Wheel is missing required native libraries")
             except BadZipFile as exc:
@@ -170,6 +185,8 @@ def download(base, output, manifest_sha=None, *, plugin=False, expected_source=N
     (output / f"{label}.sha256").write_text(f"{digest}  dist/{filename}\n", encoding="utf-8")
     (output / "ucm-commit.txt").write_text(commit + "\n", encoding="utf-8")
     (output / spec.manifest).write_bytes(raw)
+    if nightly:
+        (output / nightly_contract.SUMS).write_bytes(nightly_contract.sums(manifest))
     print(f"Verified {filename} from source {commit}", flush=True)
 
 

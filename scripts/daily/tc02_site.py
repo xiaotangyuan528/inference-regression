@@ -17,6 +17,7 @@ import wheel_catalog
 
 from host_paths import ENV_FILE, Problems, check_ca, check_outputs, output_paths
 import nightly
+import nightly_wheel
 import plans
 import images
 import preflight
@@ -252,6 +253,10 @@ def first_network_settings():
     """Only the installer's explicit site flags persist host settings."""
     notification_settings()
     values = {}
+    if os.getenv("UCM_INSTALL_NIGHTLY") == "1":
+        if os.getenv("UCM_INSTALL_PIN_WHEEL") or os.getenv("UCM_INSTALL_PUBLIC_PINS"):
+            raise ValueError("Nightly 不可复用固定候选版本或旧摘要")
+        values[nightly_wheel.CHANNEL] = "nightly"
     if os.getenv("UCM_INSTALL_IMPORT_PROXY") == "1":
         values["https_proxy"] = imported_proxy()
     version = os.getenv("UCM_INSTALL_PIN_WHEEL", "1")
@@ -270,6 +275,9 @@ def first_network_settings():
 
 
 def verify_install_pins(settings, cfg):
+    if nightly_wheel.enabled(settings):
+        nightly_wheel.check_policy(settings, cfg.get("environment"))
+        validate_wheel_scope(cfg)
     if settings.get(public_downloads.SWITCH) == "1":
         kinds = {nightly.matrix.artifact(name, cfg["cases"][name])
                  for name in nightly.matrix.enabled_cases(cfg) if name in cfg["cases"]}
@@ -280,7 +288,7 @@ def validate_wheel_scope(cfg):
     enabled = nightly.matrix.enabled_cases(cfg)
     if not enabled or any(n not in cfg["cases"] or nightly.matrix.artifact(n, cfg["cases"][n]) != "wheel"
                           for n in enabled):
-        raise ValueError("固定 Wheel 仅支持全部启用用例都使用 Wheel 的站点")
+        raise ValueError("固定 Wheel 或 Nightly 仅支持全部启用用例都使用 Wheel 的站点")
 
 
 def configure(target):
@@ -290,6 +298,8 @@ def configure(target):
     print(f"本站编排模式 {mode}。切换请修改站点 mode 或指派的 strategy。")
     raw = TEMPLATE.read_bytes()
     if current != raw:
+        if os.getenv("UCM_INSTALL_NIGHTLY") == "1":
+            raise ValueError("保留已有 daily.env。请核对站点后用 tc02.sh settings --nightly 切换")
         print("保留已有 daily.env。仅检查配置，不输出凭据。")
         return
     notifications = notification_settings()
@@ -360,6 +370,7 @@ def settings(target, *args):
     tls.add_argument("--insecure-downloads", action="store_true", help="公开取包跳过证书检查，仍需可信清单摘要")
     tls.add_argument("--verify-downloads", action="store_true", help="恢复取包证书校验")
     tls.add_argument("--follow-latest", action="store_true", help="解除固定 Wheel，恢复证书校验并按上游提交选包")
+    tls.add_argument("--nightly", action="store_true", help="改用当日公开 Nightly，关闭固定 RC 和证书例外")
     parser.add_argument("--ca-bundle", help="可信 PEM 证书文件绝对路径")
     parser.add_argument("--pin-wheel", metavar="VERSION", help="固定到随包清单中的候选版本，仅用于联调")
     for kind in public_downloads.PINS:
@@ -379,13 +390,21 @@ def settings(target, *args):
         check_ca({"UCM_CA_BUNDLE": options.ca_bundle})
         values["UCM_CA_BUNDLE"] = options.ca_bundle
     if options.pin_wheel is not None:
-        if options.follow_latest or options.wheel is not None:
-            parser.error("--pin-wheel 不能与 --follow-latest 或 --wheel-manifest-sha256 同用")
+        if options.follow_latest or options.nightly or options.wheel is not None:
+            parser.error("--pin-wheel 不能与 --nightly、--follow-latest 或 --wheel-manifest-sha256 同用")
+        values[nightly_wheel.CHANNEL] = "candidate"
         values["UCM_DAILY_REPLAY_WHEEL"] = options.pin_wheel
         values[public_downloads.PINS["wheel"]] = wheel_catalog.pin(options.pin_wheel)
-    if options.follow_latest and any(getattr(options, kind) is not None for kind in public_downloads.PINS):
-        parser.error("--follow-latest 不接受固定清单摘要")
-    if options.insecure_downloads or options.verify_downloads or options.follow_latest:
+    if options.nightly:
+        cfg = plans.load(target.with_name("nightly.json"))
+        validate_wheel_scope(cfg)
+        nightly_wheel.check_policy({}, cfg.get("environment"))
+        values[nightly_wheel.CHANNEL] = "nightly"
+    if options.follow_latest:
+        values[nightly_wheel.CHANNEL] = "candidate"
+    if (options.follow_latest or options.nightly) and any(getattr(options, kind) is not None for kind in public_downloads.PINS):
+        parser.error("--nightly 和 --follow-latest 不接受固定清单摘要")
+    if options.insecure_downloads or options.verify_downloads or options.follow_latest or options.nightly:
         values[public_downloads.SWITCH] = "1" if options.insecure_downloads else "0"
     for kind, key in public_downloads.PINS.items():
         value = getattr(options, kind)
@@ -405,9 +424,14 @@ def settings(target, *args):
     # Explicit download settings supersede the old site-wide TLS exceptions. Remove
     # the assignments completely, since even an empty Git environment flag may apply.
     legacy = ("GIT_SSL_NO_VERIFY", "HARNESS_ALLOW_INSECURE_TLS") if public_downloads.SWITCH in values else ()
-    if options.follow_latest:
+    if options.follow_latest or options.nightly:
         legacy += ("UCM_DAILY_REPLAY_WHEEL", public_downloads.PINS["wheel"])
+    if options.nightly:
+        legacy += ("UCM_CANDIDATE_MIRROR",)
+        values.update(UCM_AUTO_BUILD="0", UCM_RC_PUBLISH="0")
     save_settings(target, raw, values, remove=legacy)
+    if options.nightly:
+        print("已切换到 Nightly。原定时器未变更，启用前请核对触发时间晚于北京时间 02:00。")
     if options.follow_latest:
         print("已解除站点固定 Wheel，下一轮按上游提交选包。请先运行 python3 daily.py check。")
     print(f"已更新 {target} 的 " + "、".join(values) + "。下一次预检和服务启动时生效。")

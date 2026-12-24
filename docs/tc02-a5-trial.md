@@ -123,7 +123,7 @@ A5 原始源码复验采用 [rc13 独立编译脚本](https://github.com/xiaotan
 
 脚本批次 `71382605-5b8a-42e6-9cb5-e872ead86739` 的 `write-engine-argv.json` 已确认 TP8、关闭 GMM 融合且未启用专家并行。启动 186.554 秒后失败。日志第 572 行及下游编译栈指向 `swiglu_quant.py` 的 `tl.sigmoid(x1)`，内部指数运算不接受 BF16。引擎在显存探测用的模拟前向过程中触发此错误，未执行缓存测试。
 
-A5 构建镜像时按 [vLLM-Ascend #19519](https://github.com/vllm-project/vllm-ascend/commit/06aac4532fc338f4db85c4cc71a0d84074de5f15) 将 sigmoid 的输入临时转换为 FP32。保留 W8A8 权重、全局数据类型与输出类型。在独立 Docker 层核验 v0.30.0 原文件与修复结果的 SHA-256，已修复时无需重复改动，未知文件拒绝修改。原基础镜像和已固定的成品镜像不变。后续 A5 联调已越过该编译阶段。
+修复来自 vLLM-Ascend 官方已合入的 [PR #19519](https://github.com/vllm-project/vllm-ascend/pull/19519)。看护仓的[构建脚本](../docker/daily/ascend_swiglu.py)把这一行修复应用到固定的 0.30.0 镜像，修改后的 `swiglu_quant.py` 与[上游提交](https://github.com/vllm-project/vllm-ascend/blob/06aac4532fc338f4db85c4cc71a0d84074de5f15/vllm_ascend/ops/triton/activation/swiglu_quant.py#L45)一致。修复针对 Triton 的 BF16 输入，适用于走该算子路径的模型。它将 sigmoid 的输入临时转换为 FP32。保留 W8A8 权重、全局数据类型与输出类型。在独立 Docker 层核验 v0.30.0 原文件与修复结果的 SHA-256，已修复时无需重复改动，未知文件拒绝修改。原基础镜像和已固定的成品镜像不变。后续 A5 联调已越过该编译阶段。
 
 ## 2026-12-21 第二次联调
 
