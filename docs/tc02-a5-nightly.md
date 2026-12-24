@@ -206,6 +206,28 @@ python3 /opt/inference-regression/daily.py report --verify
 |---|---|---|---|---|---|---|---|
 | 现场填写 | 以本轮实际包为准 | 取自同轮清单 | 取自站点 | 同批次 | 待测 | 待测 | 待核对 |
 
+## 定时联调复核
+
+在 A5 宿主机查看最近几轮服务记录。从最后一个 `Starting` 对应的 `BATCH_REPORT` 取出批次目录名，按批次核对。下面第二条命令固定查看 2026-12-24 这轮，后续查看其他批次时替换目录名。
+
+```bash
+journalctl -u kvclient-daily.service -n 150 --no-pager -o short-iso
+/usr/bin/python3 /opt/inference-regression/daily.py report --batch batch.lyf6xoka --verify --service
+```
+
+| 检查点 | 2026-12-24 现场结果 |
+|---|---|
+| 是否触发 | `serviceJournal=true`、`timerJournal=true`。日志与存档能对应到同一批次。原输出未带时间戳，无法据此断定精确启动时刻。 |
+| 是否执行用例 | `caseStatus=incomplete`、`runs={}`、`functionalEvidence=[]`。共享策略仍需逐卡满足显存预算，8 张卡各剩 7,138～10,113 MB，低于每卡 50,000 MB 的最低要求。没有进入选包或模型启动。 |
+| 如何解读状态 | `status=verified` 表示报告已核对。业务结果看 `caseStatus`、运行 ID 和两阶段检查项。本批 `serviceExitCode=2`、`service.result=unconfirmed`。前一轮 `passed` 不能计入本轮。 |
+| 当天是否出包 | [定时构建记录](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51453079781)显示计划北京时间 02:00，创建于 06:26:42。构建输入为官方 `74475e58`，包检查阶段失败，发布跳过。计划版本号不能作为已发布证明。 |
+
+官方源码将[命令行工具](https://github.com/ModelEngine-Group/unified-cache-management/blob/74475e58825db9a5fcdeab4d697a267b2fd40a6e/kv_semantics/src/CMakeLists.txt#L177)安装到[联合构建的 ASU 目录](https://github.com/ModelEngine-Group/unified-cache-management/blob/74475e58825db9a5fcdeab4d697a267b2fd40a6e/kv_semantics/CMakeLists.txt#L38-L41)。[构建日志](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51453079781/job/158999293869)显示 KV Client 和 UCM 的注册选项检查均通过，`ucm/store/asu/kv_ns_size_tool` 未通过[动态库格式检查](https://github.com/xiaotangyuan528/unified-cache-management/blob/81c8f13a2f6ed90ae585d6e74717e5f69c58470e/.github/workflows/kvclient-wheel.yml#L583-L590)。由出包侧核对运行包文件范围，保留库格式检查。
+
+单独用已安装版 `0ef6d52e` 做离线对照。23 日 A5 真实 Wheel 配模拟设备和服务，Script 六步完成，写入 4/4、回读 6/6。模拟定时缺包时，首次查询后每 300 秒复查，最多等待 3,000 秒，共查询 11 次。手动与预检只查一次。模拟显存不足时未查询制品。以上只验证执行路径。
+
+下次先确认 A5 包已公开、8 卡剩余显存满足本轮预算，再验证功能。评估调整出包与看护之间的时间安排，保留当天选包和超时未完成规则。检查真实定时链路时同时保存定时构建、发布时刻、服务触发、选包摘要与两阶段业务报告。
+
 ## 异常定位
 
 | 现象 | 优先检查 | 后续处理 |
