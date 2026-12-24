@@ -10,7 +10,12 @@ A5 的 TC-04 独立试跑在构建 Mooncake Store 镜像时中止。APT 已下�
 
 在隔离的 Ubuntu 22.04 amd64、APT 2.4.6 环境中，用本地软件源和两个具有依赖关系的测试包复现相同错误。改动后两层均安装成功。[修复版试跑包](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc03-05-a5-20261224.1)对应提交 [`643913189559`](https://github.com/xiaotangyuan528/inference-regression/commit/643913189559132db973e13735c5be0cd693518d)，已从公开地址重新下载并核对四个文件的 SHA-256。见[验证命令和证据要求](a5-trials.md)。本轮不修改已安装站点、定时器或出包仓。
 
-A5 现场已用两阶段安装修正构建 TC-04，试跑通过 `--image` 指定 `sha256:ddcb19c435d794d1c4b7fe8d80104ea3b6bf05fd2514730c6e13019f229df1a9`。临时服务 `tc04-retry-1798135832.service` 已进入 Script 批次，结果为 `incomplete`、退出码 2。此处只记录可复用的诊断镜像，尚未将其固定为每日镜像。需核对本次 `BATCH_REPORT`、步骤日志和引擎日志。
+### 2026-12-24　A5 三组独立试跑的运行时与证据修正
+
+- **现场定位**　TC-04 的 APT 问题已越过。Script 服务 `tc04-retry-1798135832.service` 的批次 `batch.xf4ip4xi`、运行 `fdc16643-a826-498b-b675-5f060db2695b` 已完成下载、安装和插件符号检查。`daily.ZmHX8r7b` 内的 `output/write-engine.log` 显示首次启动 36.232 秒后退出。驱动 25.6.0 的 0 号卡在旧 SGLang 镜像中单独初始化也报 `E39011`。TC-01 的 vLLM 镜像在同一卡能读取显存。两次对照均没有模型、Master 或 KV Client，无法据此区分包校验、解压和安装故障。
+- **处理范围**　TC-04 与 TC-05 在 A5 试跑时共用 `cann9.3.0-950-20261216` 基础镜像，成品仍分开构建。已核对五版 SGLang 950 的安装层，选定版本的 `memfabric-hybrid 1.3.1` 安装的 HYBM 文件 SHA-256 与 TC-01 成功样本一致。SGLang 实际启动仍待核验。TC-03 保留 vLLM-Ascend。三组都能先用 `--probe-device` 独立检查首张卡。正常试跑也会探测，失败时在加载模型前停止。探测成功不计入业务断言。TC-05 的在线试跑单独核对 GitHub 时间，避免 A5 快约八小时导致取错日期。离线计划、长期排期与主机时间保持原样。
+- **验收**　TC-03 核对保存与提交的层号、键数和顺序，TC-04 核对实际 Store 的逐键写入结果，TC-05 保存提交或等待异常并核对每个 rank 的逐层完成记录。实时判定和归档复查共用相同规则。试跑仍按 `pyz → manual_trial.py → nightly.py --case --shared → Docker → run-daily.sh → Workflow` 执行，Script 顺序运行，不访问 DSH 网关。见[独立试跑说明及版本核对](a5-trials.md)。
+- **接入条件**　离线回归通过 504 项 Python、17 项 Node、两组 DSH 本地回环与 21 项启动包模拟场景。新版本尚未在 A5 运行。先依次实跑、复核读写证据并复用同一成品镜像复跑，再按站点指派逐组加入。尚未改动已部署站点、通用套件或出包仓。
 
 现场 A5 使用 Script、共享八卡，关闭通知。双用例倒计时试跑 `batch.72t6pcwg` 已通过。两组都使用 `0.1.0.dev20261224002+develop.a5`，Wheel SHA-256 为 `5296e44e748ec782b1bbdfb19959bbaa9d2d5e08760bed69c7235c4d95923c66`。TC-02 运行 `9cc9e2af-6e75-4d46-832f-8f4c06c35142` 写入 4/4，回读 6/6。TC-01 运行 `c4eca248-438d-43d3-85c5-2acbba62669c` 写入 5/5，回读 6/6。此记录只覆盖两分钟倒计时的双用例联调。北京时间 03:00 的长期排期已进入等待，首轮执行结果仍需另行核对。
 

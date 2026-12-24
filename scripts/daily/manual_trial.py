@@ -18,6 +18,7 @@ import preflight
 import toolchain
 import trial_image
 import trial_budget
+import trial_device
 import trial_mooncake
 
 ROOT = plans.ROOT
@@ -57,6 +58,24 @@ def checkpoint(directory, row):
     if len(found) > 1:
         raise ValueError(f"找到 {len(found)} 份可用权重（{'、'.join(map(str, found))}）。{hint}")
     return found[0]
+
+
+def trial_checkpoint(row, override):
+    """Accept a unique vendor snapshot below a model's own directory on a new station."""
+    if override is not None:
+        return checkpoint(override, row)
+    root = Path(row["model"])
+    profile = row["profile"]
+    # A configured path, a broken link or a partial download must not silently
+    # select a different set of weights. Only a missing default can use this alias.
+    if (row.get("model_source") == "model_root/" + root.name and not root.exists()
+            and not root.is_symlink() and profile.get("weight_format")
+            and not profile.get("checkpoint", {}).get("id")):
+        model_dir = root.parent / profile["model"]
+        if model_dir != root and model_dir.is_dir() and not model_dir.is_symlink():
+            print(f"默认目录 {root} 不存在，在 {model_dir} 核对权重格式和模型规格")
+            return checkpoint(model_dir, row)
+    return checkpoint(root, row)
 
 
 def tools(work, archive):
@@ -110,18 +129,27 @@ def prepare_base(cache, image, source):
         raise ValueError(f"{exc}。可复用原命令并追加 --image-cache {cache} 续传") from exc
 
 
-def prepare_image(args, row, work, config, store_sha=None):
+def prepare_image(args, row, work, config, devices, store_sha=None):
     profile = row["profile"]
     base, source = images.pinned_spec(profile["base_image"])
     if args.image:
         pinned, _ = images.pinned_spec(args.image)
+        try:
+            images.Catalog().prepare(pinned, None, profile, store_sha)
+        except ValueError as exc:
+            raise ValueError(f"{exc}。请去掉 --image，按本用例配置准备成品镜像。") from exc
         os.environ["UCM_DAILY_IMAGE"] = pinned
     else:
         print("检查 A5 基础镜像，缺少时按 ARM64 摘要拉取", source)
         prepare_base(args.image_cache, base, source)
         os.environ["ENGINE_IMAGE"] = base
-    if not args.prepare_image and not store_sha:
+    if not (args.probe_device or args.prepare_image or store_sha):
         site.inputs(config, "--shared")
+    if not args.prepare_image:
+        # Fail before building tool/Store layers or starting a temporary Master.
+        trial_device.probe(work, pinned if args.image else base, devices)
+        if args.probe_device:
+            return
     if args.image:
         return pinned
     os.environ["UCM_DAILY_TOOLS_DIR"] = tools(work, args.tools_archive)
@@ -134,7 +162,7 @@ def prepare_image(args, row, work, config, store_sha=None):
     else:
         image = subprocess.check_output(["docker", "image", "inspect", output, "--format", "{{.Id}}"],
                                         text=True, timeout=30).strip()
-    return images.pinned_spec(image)[0]
+    return images.Catalog().prepare(images.pinned_spec(image)[0], None, profile, store_sha)
 
 
 def save_trial(path, spec, row, model, image=None):
@@ -160,6 +188,7 @@ def main():
     action.add_argument("--plan", action="store_true")
     action.add_argument("--check", action="store_true")
     action.add_argument("--prepare-image", action="store_true")
+    action.add_argument("--probe-device", action="store_true")
     action.add_argument("--inspect-model", action="store_true")
     args = parser.parse_args()
     work = ROOT.parent
@@ -198,8 +227,9 @@ def main():
         save_trial(config, spec, row, args.model, args.image)
         return subprocess.call([*command, "--plan"])
     store_sha = pin["store_sha"] if plugin else None
-    if not args.prepare_image:
-        model = checkpoint(args.model or row["model"], row)
+    needs_model = not (args.prepare_image or args.probe_device)
+    if needs_model:
+        model = trial_checkpoint(row, args.model)
         print("已核对权重与分词器", model)
         if args.inspect_model:
             print("TRIAL_MODEL=" + str(model))
@@ -208,7 +238,7 @@ def main():
     for exe in ("docker", "bash", "curl", "tar", "sha256sum"):
         if not shutil.which(exe):
             raise ValueError("缺少宿主机命令 " + exe)
-    if not args.prepare_image:
+    if needs_model:
         if not shutil.which("npu-smi"):
             raise ValueError("缺少宿主机命令 npu-smi")
         if plugin:
@@ -217,8 +247,10 @@ def main():
             archive = Path(os.environ["UCM_DAILY_ARCHIVE"])
             archive.mkdir(mode=0o700, parents=True, exist_ok=True)
             preflight.hardware(trial_budget.allocate(resources, os.environ), archive)
-    image = prepare_image(args, row, work, config, store_sha)
-    images.Catalog().prepare(image, None, profile, store_sha)
+    devices = row.get("devices", cfg["defaults"]["devices"])
+    image = prepare_image(args, row, work, config, devices, store_sha)
+    if args.probe_device:
+        return 0
     if args.prepare_image:
         print(f"TRIAL_IMAGE={image}\nIMAGE_READY=1 仅准备成品镜像，未执行模型或用例。")
         return 0
@@ -242,6 +274,9 @@ def main():
     if plugin:
         with trial_mooncake.master(image, master):
             return subprocess.call(command)
+    # The host can already be on tomorrow's date. Only the live trial needs a
+    # trusted sample. The offline preview stays offline, and the timer is unchanged.
+    command.append("--trial-github-clock")
     os.execv(sys.executable, command)
 
 

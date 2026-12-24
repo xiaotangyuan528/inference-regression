@@ -1,8 +1,9 @@
-# SGLang B051 (2e4eebbc). Attention DP and EP share the eight TP ranks.
+# SGLang 950 cann9.3.0-950-20261216 (8457f1b3), pending A5 hardware validation.
+# Attention DP and EP share the eight TP ranks.
 image: sglang-mooncake
 base_image:
-  id: sha256:8c6571e456b5d9a174084287307f428d8c3a2878603f7016f49fb777d39e9885
-  source: swr.cn-southwest-2.myhuaweicloud.com/base_image/dockerhub/lmsysorg/sglang@sha256:748d736fba0a72c64e3fa5cf93f8e076a6aa42411b87da555feab2ea0da0ca7c
+  id: sha256:8b61ddda9e9cf556389a54f1ba55fa024c4d38ccd980c219f9e44fdd611aa4e6
+  source: swr.cn-southwest-2.myhuaweicloud.com/base_image/dockerhub/lmsysorg/sglang@sha256:0071fd7816359ce4ad8eb4a132b81442b9b23e5f75a9cbdea890970b9ce3db33
 npu_count: 8
 tensor_parallel_size: 8
 shm_size: 512g

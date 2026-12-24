@@ -1,0 +1,94 @@
+"""Initialize only the first assigned NPU, without a model, connector or network."""
+from pathlib import Path
+import re
+import subprocess
+import uuid
+
+import engine_health
+
+
+PROBE = """
+import hashlib
+import os
+from pathlib import Path
+
+home = Path(os.getenv("ASCEND_HOME_PATH") or "/usr/local/Ascend/ascend-toolkit/latest").resolve()
+print("CANN_HOME=" + str(home))
+opp = Path(os.getenv("ASCEND_OPP_PATH") or home / "opp")
+package = opp / "vendors/cust/op_impl/aicpu/hybm/kernel/cann-hybm-compat.tar.gz"
+try:
+    if package.is_file():
+        digest = hashlib.sha256()
+        with package.open("rb") as f:
+            for block in iter(lambda: f.read(1024 * 1024), b""):
+                digest.update(block)
+        print("HYBM_SHA256=" + digest.hexdigest())
+except OSError as exc:
+    # The hash is diagnostic only. Leave the actual package check to the runtime.
+    print("HYBM_DIAGNOSTIC=" + type(exc).__name__)
+import torch
+import torch_npu
+print("TORCH=" + torch.__version__ + " TORCH_NPU=" + torch_npu.__version__)
+torch.npu.set_device(0)
+free, total = torch.npu.mem_get_info(0)
+print(f"HBM_OK free={free} total={total}")
+"""
+HBM = re.compile(r"^HBM_OK free=([0-9]{1,20}) total=([0-9]{1,20})$", re.M)
+
+
+def command(image, physical, cidfile, label):
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", image) or not re.fullmatch(r"[0-9]+", physical):
+        raise ValueError("设备探测需要固定镜像 ID 和单个物理卡号")
+    args = ["docker", "run", "--rm", "--network", "none", "--cidfile", str(cidfile),
+            "--label", "kvclient.trial.probe=" + label, "--device", "/dev/davinci" + physical,
+            "--device", "/dev/davinci_manager", "--device", "/dev/hisi_hdc",
+            "-v", "/usr/local/Ascend/driver:/usr/local/Ascend/driver:ro"]
+    for node in ("/dev/devmm_svm", "/dev/uburma", "/dev/ummu"):
+        if Path(node).exists():
+            args.extend(["--device", node])
+    for item in ("/usr/local/dcmi", "/usr/local/bin/npu-smi", "/etc/hccn.conf"):
+        if Path(item).exists():
+            args.extend(["-v", f"{item}:{item}:ro"])
+    return [*args, "--entrypoint", "python", image, "-B", "-u", "-c", PROBE]
+
+
+def cleanup(cidfile, label):
+    # A timed-out Docker CLI may leave its container alive. Never match by image or device.
+    if not cidfile.is_file():
+        return
+    cid = cidfile.read_text(encoding="ascii").strip()
+    if not re.fullmatch(r"[0-9a-f]{64}", cid):
+        return
+    result = subprocess.run(["docker", "container", "inspect", "--format",
+                             '{{index .Config.Labels "kvclient.trial.probe"}}', cid],
+                            capture_output=True, text=True, timeout=15)
+    if result.returncode == 0 and result.stdout.strip() == label:
+        subprocess.run(["docker", "rm", "--force", cid], check=True, timeout=30)
+
+
+def probe(work, image, devices):
+    physical = devices.split(",")[0]
+    log = work / "device-probe.log"
+    cidfile = work / "device-probe.cid"
+    label = uuid.uuid4().hex
+    args = command(image, physical, cidfile, label)
+    print(f"DEVICE_PROBE=start host={physical} image={image} log={log}", flush=True)
+    with log.open("xb") as stream:
+        try:
+            result = subprocess.run(args, stdout=stream, stderr=subprocess.STDOUT, timeout=180)
+        except (subprocess.TimeoutExpired, KeyboardInterrupt) as exc:
+            cleanup(cidfile, label)
+            if isinstance(exc, KeyboardInterrupt):
+                raise
+            raise ValueError(f"DEVICE_PROBE=incomplete NPU 初始化超时，日志 {log}") from None
+    text = engine_health.bounded_text(log, tail=True)
+    for line in text.splitlines():
+        if line.startswith(("CANN_HOME=", "HYBM_SHA256=", "HYBM_DIAGNOSTIC=", "TORCH=")):
+            print(line[:240])
+    samples = HBM.findall(text)
+    if result.returncode or len(samples) != 1 or not 0 < int(samples[0][0]) <= int(samples[0][1]):
+        reason = engine_health.MESSAGES.get(engine_health.diagnose(log),
+                                            f"单卡读取显存失败，Docker 退出码 {result.returncode}")
+        raise ValueError(f"DEVICE_PROBE=incomplete {reason}。未启动模型，日志 {log}")
+    print(f"DEVICE_PROBE=ready host={physical} HBM_OK free={samples[0][0]} total={samples[0][1]} "
+          "仅验证单卡初始化，不计入用例通过。")

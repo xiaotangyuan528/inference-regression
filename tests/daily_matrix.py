@@ -260,7 +260,8 @@ class Matrix(unittest.TestCase):
             a.wait(a.submit_offload([]))
             with self.assertRaises(RuntimeError):
                 a.wait(a.submit_prepared_load_layer([["bad"]], 0))
-            self.assertFalse(events.exists())
+            self.assertEqual(events.read_text().splitlines(), ["direct-io-error"])
+            events.unlink()
             a.wait(a.submit_offload(["ok"]))
             for i in range(2):
                 a.wait(a.submit_prepared_load_layer([[1], [2]], i))

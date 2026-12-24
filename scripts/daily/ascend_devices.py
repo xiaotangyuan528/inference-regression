@@ -15,7 +15,7 @@ _PROCESS = re.compile(r"^\|\s*(\d+)(?:\s+\d+)?\s*\|\s*([1-9]\d*)\s*\|\s*[^|]+\|\
 
 
 def check_balance(free, policy):
-    """B051 checks min free across TP ranks against each local free value at startup."""
+    """SGLang checks min free across TP ranks against each local free value at startup."""
     if "mem_fraction_static" in policy and free and min(free.values()) * 10 < max(free.values()) * 9:
         raise ValueError("SGLang TP 组显存不均衡，最少可用显存不足最多的 90%"
                          f"（{min(free.values())} / {max(free.values())} MiB）。请等显存释放后重试")

@@ -1,4 +1,5 @@
 """Collect request-scoped evidence in an exclusive Linux Docker run."""
+from collections import Counter
 import ctypes
 import json
 import os
@@ -126,6 +127,7 @@ def native(phase, deltas, logs, objects, cache, proof=None):
 def range_events(raw):
     """Normalize only the current request's vLLM-Ascend range and commit records."""
     events = []
+    saves = Counter()
     for line in raw.splitlines():
         _, marker, body = line.partition("[KVPOOL_RANGE_DEBUG]")
         if not marker:
@@ -140,13 +142,21 @@ def range_events(raw):
                     or any(type(value) is not int for value in results)):
                 raise ValueError("Invalid range result")
             if row["event"] == "commit":
-                events.append("range-commit" if not any(results) else "range-error")
+                # AscendStore emits the final group's successful range immediately
+                # before the commit. Workers may interleave their log lines.
+                if any(results) or not saves[layer, count]:
+                    events.append("range-error")
+                else:
+                    saves[layer, count] -= 1
+                    events.append("range-commit")
             else:
                 direction, sizes = row["direction"], row["requested_bytes"]
                 if (direction not in ("save", "load") or not isinstance(sizes, list) or len(sizes) != count
                         or any(type(size) is not int or size <= 0 for size in sizes)):
                     raise ValueError("Invalid range size")
                 events.append(f"range-{direction}:{layer}" if results == sizes else "range-error")
+                if direction == "save" and results == sizes:
+                    saves[layer, count] += 1
         except (TypeError, KeyError, ValueError):
             events.append("range-unreadable")
     return events
@@ -172,6 +182,8 @@ def callback_error(case, phase, events):
         if event not in events:
             return event
     elif collector == "direct":
+        if "direct-io-error" in events:
+            return "SGLang Direct Linker IO failed"
         if write and "direct-save" not in events:
             return "SGLang Direct Linker offload completion"
         layers = case.get("checkpoint", {}).get("num_hidden_layers") if case.get("weight_format") else None
@@ -206,6 +218,8 @@ def assess(case, phase, deltas, logs, events, objects, cache):
         if problem:
             missing.append(problem)
         if proof.collector == "ranges" and isinstance(events, list) and "range-error" in events:
+            checks["no_cache_errors"] = False
+        if proof.collector == "direct" and isinstance(events, list) and "direct-io-error" in events:
             checks["no_cache_errors"] = False
         if proof.collector == "direct_prefetch":
             if isinstance(events, list) and any(x in events for x in PREFETCH_ERRORS):

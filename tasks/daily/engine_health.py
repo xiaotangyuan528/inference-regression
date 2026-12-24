@@ -10,6 +10,8 @@ import time
 
 
 MESSAGES = {
+    "ascend-hybm-load": "CANN E39011，设备加载 cann-hybm-compat.tar.gz 失败，请核对镜像和宿主机驱动的兼容性",
+    "ascend-runtime-context": "NPU 初始化失败，运行时没有可用的设备上下文，请检查此前的 CANN 和驱动日志",
     "kv-cache-memory": "KV cache memory exhausted during engine startup. KV 缓存分配失败",
     "ascend-host-register": "KV Client 主机内存映射失败，CANN 107000 参数校验错误，请检查锁页标志及设备指针",
     "ascend-host-buffer": "KV Client 初始化传输缓冲区失败，请查看此前的 ascend_buffer.cc 记录",
@@ -50,6 +52,8 @@ CODES = dict(hostregister="ascend-host-register", hostbuffer="ascend-host-buffer
 KV = re.compile(r"Available KV cache memory:\s*(-?\d{1,6}(?:\.\d{1,6})?)\s*GiB")
 SHARDS = re.compile(r"Loading (?:safetensors )?checkpoint shards[^\r\n]{0,256}?\b(\d{1,7})/(\d{1,7})\b", re.I)
 BLOCK = 128 * 1024
+HYBM_FAILURE = re.compile(r"\bE39011\b[^\r\n]{0,160}Failed to load the package cann-hybm-compat\.tar\.gz\b", re.I)
+CONTEXT_FAILURE = re.compile(r"\baclrtGetMemInfo\b[^\r\n]{0,180}\berror code is 107002\b", re.I)
 
 
 def bounded_text(path, *, tail=False):
@@ -72,6 +76,7 @@ def diagnose(path, fallback=None):
     if fallback not in (None, "worker-died", "engine-core", "engine-exited", "readiness-timeout"):
         return fallback
     flags = set()
+    context_failure = False
     markers = {"ValueError: Expected dtype ['fp16', 'fp32'] but got bf16",
                "swiglu_quant.py", "tl.sigmoid(x1)", "triton.compiler.errors.CompilationError"}
     try:
@@ -87,6 +92,11 @@ def diagnose(path, fallback=None):
                     break
                 text = overlap + raw.decode("utf-8", errors="replace")
                 overlap = text[-512:]
+                # The Python error is often printed before the more specific driver
+                # error. Neither marker should stop a still-running engine.
+                if HYBM_FAILURE.search(text):
+                    return "ascend-hybm-load"
+                context_failure |= bool(CONTEXT_FAILURE.search(text))
                 flags.update(m for m in markers if m in text)
                 if flags == markers:
                     return "ascend-triton-swiglu-bf16"
@@ -96,7 +106,7 @@ def diagnose(path, fallback=None):
                 fallback = fallback or code
     except OSError:
         pass
-    return fallback
+    return "ascend-runtime-context" if context_failure else fallback
 
 
 def log_stats(text):

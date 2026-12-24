@@ -85,6 +85,11 @@ class A5Trial(unittest.TestCase):
                 self.assertIn("written_objects_read", case["acceptance"]["readback"])
         self.assertEqual(self.row("TC-04")["profile"]["transfer_mode"], "direct_prefetch")
         self.assertEqual(self.row("TC-05")["profile"]["transfer_mode"], "direct_batch_write_layer_load")
+        for name in ("TC-04", "TC-05"):
+            base = self.row(name)["profile"]["base_image"]
+            self.assertEqual(base["id"], "sha256:8b61ddda9e9cf556389a54f1ba55fa024c4d38ccd980c219f9e44fdd611aa4e6")
+            self.assertTrue(base["source"].endswith(
+                "@sha256:0071fd7816359ce4ad8eb4a132b81442b9b23e5f75a9cbdea890970b9ce3db33"))
         a2 = site(environment="a2")
         for name in NAMES:
             self.assertNotIn("weight_format", a2["cases"][name]["profile"])
@@ -118,6 +123,27 @@ class A5Trial(unittest.TestCase):
             self.model("TC-03", self.root / "copy")
             with self.assertRaisesRegex(ValueError, "2 "):
                 manual_trial.checkpoint(self.root, self.row("TC-03"))
+
+    def test_missing_default_only_uses_a_unique_valid_model_snapshot(self):
+        for name in ("TC-03", "TC-05"):
+            row = self.row(name)
+            default = self.root / Path(row["model"]).name
+            row["model"] = str(default)
+            model = self.root / row["profile"]["model"]
+            valid = self.model(name, model / "vendor" / default.name)
+            with patch.object(manual_trial.preflight, "mount_dir", side_effect=Path):
+                self.assertEqual(manual_trial.trial_checkpoint(row, None), valid.resolve())
+                with self.assertRaises(ValueError):
+                    manual_trial.trial_checkpoint(row, default)
+                with self.assertRaises(ValueError):
+                    manual_trial.trial_checkpoint(dict(row, model_source="site.models.explicit"), None)
+                self.model(name, model / "copy")
+                with self.assertRaisesRegex(ValueError, "2 "):
+                    manual_trial.trial_checkpoint(row, None)
+                default.mkdir()
+                with self.assertRaisesRegex(ValueError, "config.json"):
+                    manual_trial.trial_checkpoint(row, None)
+                self.assertEqual(manual_trial.trial_checkpoint(row, valid), valid.resolve())
 
     def test_budget_replay_is_engine_specific(self):
         for name in NAMES:
@@ -253,6 +279,12 @@ class A5Trial(unittest.TestCase):
         case = self.row("TC-03")["profile"]
         raw = self.ranges(True)
         self.assertIsNone(evidence.callback_error(case, "write", evidence.range_events(raw)))
+        rows = raw.splitlines()
+        unrelated = rows[-1].replace('"layer_id": 1', '"layer_id": 9')
+        bad_count = rows[-1].replace('"key_count": 2', '"key_count": 1').replace("[0, 0]", "[0]")
+        for bad in ("\n".join([*rows[:-1], unrelated]), "\n".join([*rows[:-1], bad_count]),
+                    raw + rows[-1], "\n".join([rows[-1], *rows[:-1]])):
+            self.assertIn("range-error", evidence.range_events(bad))
         for bad in (raw.splitlines()[0], "\n".join(raw.splitlines()[:2]),
                     raw.replace("[0, 0]", "[0, -1]"), raw.replace("results\": [16", "results\": [15"),
                     raw.replace('"layer_id": 1', '"layer_id": 0'), raw + "[KVPOOL_RANGE_DEBUG] {"):
@@ -262,6 +294,14 @@ class A5Trial(unittest.TestCase):
     def test_mooncake_only_completed_full_transfers_are_counted(self):
         class Direct:
             load_mode = "prefetch"
+
+            def __init__(self):
+                self.storage = SimpleNamespace(batch_set_v2=self.write)
+
+            def write(self, transfers, extra_info):
+                if isinstance(self.results, Exception):
+                    raise self.results
+                return self.results
 
             def prefetch(self, transfers):
                 return self.task
@@ -294,6 +334,20 @@ class A5Trial(unittest.TestCase):
             obj.stats["offload"] = 1
             self.assertTrue(obj.pop_completed_offload())
             self.assertTrue(obj.pop_completed_offload())
+            self.assertFalse(log.exists(), "SGLang can count an empty offload as successful")
+            batch = [SimpleNamespace(name="kv", keys=["a", "b"]), SimpleNamespace(name="index", keys=["i"])]
+            for obj.results in ({}, {"kv": [True, True]}, {"kv": [True], "index": [True]},
+                                {"kv": [True, True], "index": [False]}, {"kv": [], "index": [True]}):
+                self.assertIs(obj.storage.batch_set_v2(batch, None), obj.results)
+                self.assertEqual(log.read_text().splitlines(), ["prefetch-save-error"])
+                log.unlink()
+            obj.results = RuntimeError("injected write failure")
+            with self.assertRaisesRegex(RuntimeError, "injected write failure"):
+                obj.storage.batch_set_v2(batch, None)
+            self.assertEqual(log.read_text().splitlines(), ["prefetch-save-error"])
+            log.unlink()
+            obj.results = {"kv": [True, True], "index": [True]}
+            self.assertIs(obj.storage.batch_set_v2(batch, extra_info=None), obj.results)
             obj.task = Future()
             obj.prefetch([1])
             self.assertEqual(log.read_text().splitlines(), ["prefetch-save"])
@@ -317,6 +371,11 @@ class A5Trial(unittest.TestCase):
         case = self.row("TC-05")["profile"]
         full = [f"direct-load:{r}:78:{i}" for r in range(8) for i in range(78)]
         self.assertIsNone(evidence.callback_error(case, "readback", full))
+        for phase, events in (("write", ["direct-save"]), ("readback", full)):
+            callbacks = ["direct-io-error", *events]
+            self.assertIsNotNone(evidence.callback_error(case, phase, callbacks))
+            checks, _ = evidence.assess(case, phase, {}, "", callbacks, ["cold.bin"], self.root)
+            self.assertFalse(checks["no_cache_errors"])
         for bad in (full[:-1], full[78:], [f"direct-load:{r}:2:{i}" for r in range(8) for i in range(2)]):
             self.assertIsNotNone(evidence.callback_error(case, "readback", bad))
 

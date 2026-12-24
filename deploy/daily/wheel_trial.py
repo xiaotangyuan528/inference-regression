@@ -41,10 +41,13 @@ def main():
     mode.add_argument("--check", action="store_true", help="只做环境和取包预检，不启动推理")
     mode.add_argument("--plan", action="store_true", help="只预览配置，不联网、不访问 Docker 或 NPU")
     mode.add_argument("--prepare-image", action="store_true", help="只准备或核验成品镜像，不读权重、不占卡")
+    mode.add_argument("--probe-device", action="store_true", help="单卡验证镜像初始化，不读模型、不建 Store、不执行推理")
     mode.add_argument("--inspect-model", action="store_true", help="只核对权重和分词器，不联网、不启动容器")
     args = parser.parse_args()
     if args.image and (args.tools_archive or args.image_cache):
         parser.error("复用成品镜像无需指定工具归档或镜像缓存")
+    if args.probe_device and (args.tools_archive or args.model):
+        parser.error("单卡验证无需 --model 或 --tools-archive")
     os.umask(0o077)
     for key in list(os.environ):
         if ((key.startswith("UCM_") and key != "UCM_CA_BUNDLE") or key.startswith("GIT_")
@@ -70,7 +73,7 @@ def main():
             params.extend([flag, str(path.absolute())])
     if args.image:
         params.extend(["--image", args.image])
-    for action in ("plan", "check", "prepare_image", "inspect_model"):
+    for action in ("plan", "check", "prepare_image", "inspect_model", "probe_device"):
         if getattr(args, action):
             params.append("--" + action.replace("_", "-"))
     print("TRIAL_FRAMEWORK=" + settings["commit"], flush=True)

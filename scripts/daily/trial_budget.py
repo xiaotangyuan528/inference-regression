@@ -46,7 +46,7 @@ def calculate(row, total, free, reserve):
     target = (free[limiting] - reserve) // 1024 * 1024
     field, _ = npu_policy.BUDGETS[row["profile"]["engine"]]
     cap = policy[field]
-    # B051 samples free memory after communication initializes. Use the least free
+    # SGLang samples free memory after communication initializes. Use the least free
     # device as the host estimate. vLLM instead sizes its budget against total HBM.
     ascend_devices.check_balance(free, policy)
     available = field == "mem_fraction_static"
