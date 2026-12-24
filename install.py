@@ -188,7 +188,7 @@ def unpack(archive):
     return root
 
 
-def check_host(*, check_only=False, unattended=False):
+def check_host(*, check_only=False, unattended=False, upgrade=False):
     if platform.system() != "Linux" or platform.machine() != "aarch64" or os.geteuid() != 0:
         raise ValueError("请在昇腾 Linux ARM64 宿主机上以 root 运行。仅取包可用 --download-only")
     required = ("bash", "git", "docker", "systemctl", "systemd-run", "journalctl",
@@ -212,9 +212,9 @@ def check_host(*, check_only=False, unattended=False):
         def git(*args):
             return subprocess.check_output(["git", "-C", ROOT, *args], text=True).strip()
         installed_entry = Path(__file__).resolve().parent == ROOT.resolve() and not COMMIT
-        if (not (ROOT / ".git").is_dir() or (not installed_entry and git("rev-parse", "HEAD") != COMMIT)
+        if (not (ROOT / ".git").is_dir() or (not upgrade and not installed_entry and git("rev-parse", "HEAD") != COMMIT)
                 or git("status", "--porcelain")):
-            raise ValueError(f"{ROOT} 有其他版本或本地改动，已保留原目录。首次安装不会自动升级")
+            raise ValueError(f"{ROOT} 有其他版本或本地改动，已保留原目录。首次安装不会自动升级。已有站点请用对应 Release 的 install.py --upgrade")
     if not (SITE / "nightly.json").exists():
         for name in ("kvclient-daily.service", "kvclient-daily.timer", "kvclient-master.service"):
             dest = UNITS / name
@@ -223,6 +223,36 @@ def check_host(*, check_only=False, unattended=False):
                 raise ValueError(f"已有不同的服务文件，未覆盖 {dest}")
     if not check_only and not unattended and not sys.stdin.isatty() and not (SITE / "daily.env").is_file():
         raise ValueError("首次配置需要交互终端，请下载 install.py 后在终端执行")
+
+
+def site_environment(**inputs):
+    """Only forward host setup inputs. systemd reads runtime settings from daily.env."""
+    site_inputs = {"UCM_MODEL", "UCM_DAILY_IMAGE", "UCM_DOCKER_WORK_ROOT", "UCM_DAILY_ARCHIVE",
+                   "UCM_CA_BUNDLE", "UCM_KEEP_DAYS"}
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("UCM_", "GIT_")) or k in site_inputs}
+    for key in ("BASH_ENV", "ENV", "PYTHONPATH", "PYTHONHOME", "GITHUB_TOKEN", "GH_TOKEN",
+                "HARNESS_ALLOW_INSECURE_TLS"):
+        env.pop(key, None)
+    env.update(UCM_AUTO_BUILD="0", UCM_RC_PUBLISH="0", UCM_INSTALL_ROOT=str(ROOT), UCM_SITE_DIR=str(SITE), **inputs)
+    return env
+
+
+def upgrade_site(kit, nightly):
+    """Use the very same bundle and update entry as update-tc02.pyz, without a second download."""
+    if any(not (kit / key).is_file() for key in ("update_tc02.py", "pins.json", "framework.bundle")):
+        raise ValueError("部署包不含升级入口，请下载同一版本的 install.py 和归档")
+    args = ["/usr/bin/python3", "-I", "-B", str(kit / "update_tc02.py"), "--install-root", str(ROOT)]
+    if nightly:
+        args.append("--nightly")
+    rc = subprocess.run(args, env=site_environment()).returncode
+    if rc:
+        return rc if rc > 0 else 2
+    installed = subprocess.check_output(["git", "-C", ROOT, "rev-parse", "HEAD"], text=True,
+                                        env=site_environment(), timeout=20).strip()
+    if installed != COMMIT:
+        raise ValueError("升级结果与安装器提交不一致，停止后续操作")
+    log(f"UPGRADE_OK={installed}，沿用站点配置。未触发推理或修改定时器。")
+    return 0
 
 
 def prepare(command, **inputs):
@@ -236,15 +266,7 @@ def prepare(command, **inputs):
     elif not (SITE / "nightly.json").exists():
         selection = inputs.get("UCM_INSTALL_ENVIRONMENT") or "默认站点"
         log(f"按 {selection} 的用例清单核对权重和资源，可通过 --model 指定权重目录。")
-    # Bootstrap before the adapter registry is installed. Inherit only site inputs,
-    # never the invoking shell's delivery, publication or orchestrator credentials.
-    site_inputs = {"UCM_MODEL", "UCM_DAILY_IMAGE", "UCM_DOCKER_WORK_ROOT", "UCM_DAILY_ARCHIVE",
-                   "UCM_CA_BUNDLE", "UCM_KEEP_DAYS"}
-    env = {k: v for k, v in os.environ.items() if not k.startswith("UCM_") or k in site_inputs}
-    for key in ("BASH_ENV", "ENV", "PYTHONPATH", "PYTHONHOME", "GITHUB_TOKEN", "GH_TOKEN",
-                "GIT_SSL_NO_VERIFY", "HARNESS_ALLOW_INSECURE_TLS"):
-        env.pop(key, None)
-    env.update(UCM_AUTO_BUILD="0", UCM_RC_PUBLISH="0", UCM_INSTALL_ROOT=str(ROOT), UCM_SITE_DIR=str(SITE), **inputs)
+    env = site_environment(**inputs)
     rc = subprocess.run(["bash", *command], env=env).returncode
     if rc:
         log("安装或预检未通过。请查看上方失败阶段，已有配置和报告已保留。")
@@ -300,7 +322,8 @@ def verify_nightly(root, ca=None, github_user=None, environment=None):
 
 def main(argv=None):
     global ROOT, SITE
-    parser = argparse.ArgumentParser(description="首次部署固定 Docker 环境并预检站点配置")
+    parser = argparse.ArgumentParser(description="部署或升级昇腾 Docker 每日看护站点", allow_abbrev=False)
+    parser.add_argument("--upgrade", action="store_true", help="使用同一部署包升级已有站点，保留本机配置和镜像")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--download-only", action="store_true", help="仅取包和校验，生成可转移目录")
     mode.add_argument("--verify-only", action="store_true", help="仅校验本地部署包，不联网")
@@ -310,8 +333,10 @@ def main(argv=None):
                         help="仅 --verify-nightly 可选。用本机已登录的 GitHub 账号查询版本，附件仍匿名下载")
     mode.add_argument("--check", action="store_true", help="仅检查首次安装输入或已有站点，不安装或启用服务")
     mode.add_argument("--run", action="store_true", help="安装和预检成功后手动启动一次服务，保持定时器原状")
+    mode.add_argument("--enable-timer", action="store_true",
+                      help="核对已安装的 Nightly 站点和主机时钟，启用北京时间 03:00 定时器")
     wheel = parser.add_mutually_exclusive_group()
-    wheel.add_argument("--nightly", action="store_true", help="新站点每日只读获取当天最新成功的 KV Client Nightly")
+    wheel.add_argument("--nightly", action="store_true", help="新装或显式升级时选用当天最新的 KV Client Nightly")
     wheel.add_argument("--pin-wheel", metavar="VERSION", help="新装时固定到随包收录的指定候选版本，仅供联调")
     wheel.add_argument("--pin-tested-wheel", action="store_true",
                         help="新装单组站点固定使用部署包中已验证的 Wheel，禁用自动选新及发布")
@@ -338,9 +363,14 @@ def main(argv=None):
     args = parser.parse_args(argv)
     def deploy():
         status = run(args)
-        if status or not args.run:
+        if status:
             return status
-        log("预检通过，正在手动触发一次每日服务。")
+        if args.enable_timer:
+            return subprocess.run(["bash", ROOT / "deploy/daily/tc02.sh", "enable-nightly"],
+                                  env=site_environment()).returncode
+        if not args.run:
+            return status
+        log("正在手动触发一次每日服务，批次内执行资源和运行检查。")
         return subprocess.run(["bash", ROOT / "deploy/daily/tc02.sh", "manual"]).returncode
 
     if not (args.install_root or args.site_dir):
@@ -367,9 +397,18 @@ def run(args):
     if args.pin_wheel is not None and not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+rc[0-9]+", args.pin_wheel):
         raise ValueError("--pin-wheel 需要完整候选版本号")
     pinned = args.pin_tested_wheel or args.pin_wheel is not None
-    if args.nightly and (not deploying or (SITE / "nightly.json").exists() or (SITE / "daily.env").exists()
-                         or args.site_insecure_downloads):
-        raise ValueError("--nightly 适用于新站点，不接受全局证书例外。已有站点请用 deploy/daily/tc02.sh settings --nightly")
+    existing = (SITE / "nightly.json").is_file() and (SITE / "daily.env").is_file()
+    if args.upgrade:
+        if (not COMMIT or not deploying or args.check or not existing or pinned or custom
+                or args.site_insecure_downloads or args.import_https_proxy or args.import_https_proxy_if_set):
+            raise ValueError("--upgrade 只用于 Release 安装器和完整的已有站点，不接受首次安装参数")
+        if layout_paths(ROOT, SITE) != (ROOT, SITE):
+            raise ValueError("--upgrade 需要原有安装目录和配置目录")
+    if args.enable_timer and (pinned or (not existing and not args.nightly)):
+        raise ValueError("--enable-timer 需要已配置的 Nightly 站点或首次安装 --nightly")
+    if args.nightly and (not deploying or args.site_insecure_downloads or
+                         (not args.upgrade and ((SITE / "nightly.json").exists() or (SITE / "daily.env").exists()))):
+        raise ValueError("--nightly 不接受全局证书例外。已有站点请用 --upgrade --nightly 或 deploy/daily/tc02.sh settings --nightly")
     if args.verify_nightly and (custom or pinned or args.install_root or args.site_dir or args.import_https_proxy
                                 or args.import_https_proxy_if_set or args.site_insecure_downloads):
         raise ValueError("--verify-nightly 不安装站点，不接受固定版本或站点设置")
@@ -408,7 +447,9 @@ def run(args):
     if deploying:
         unattended = (pinned or args.nightly or args.run) and args.mode != "dsh" and (
             args.notify in (None, "off") or (bool(args.notify_channel) and not sys.stdin.isatty()))
-        if unattended:
+        if args.upgrade:
+            check_host(unattended=True, upgrade=True)
+        elif unattended:
             check_host(check_only=args.check, unattended=True)
         else:
             check_host(check_only=args.check)
@@ -427,7 +468,11 @@ def run(args):
         parser_zip = ROOT / ".daily-deps/pyyaml.zip"
         if parser_zip.is_symlink():
             raise ValueError("请核对已安装的 YAML 依赖，拒绝符号链接")
-        if ((args.check or source is None) and (SITE / "nightly.json").is_file()
+        if args.enable_timer and not args.upgrade and existing:
+            if args.archive or network_setup:
+                raise ValueError("仅启用定时器无需安装参数")
+            return 0
+        if (not args.upgrade and (args.check or source is None) and (SITE / "nightly.json").is_file()
                 and parser_zip.is_file() and digest(parser_zip) == PARSER_SHA256):
             log("发现同版站点，复用已有配置和镜像。")
             return prepare([ROOT / "deploy/daily/tc02.sh", "check" if args.check else "prepare"])
@@ -439,6 +484,8 @@ def run(args):
         archive = obtain(Path(name), source, ca, insecure=args.insecure_downloads or flag == "1",
                          auto_pin=(args.nightly or args.verify_nightly) and not args.github_user)
         kit = unpack(archive)
+        if args.upgrade:
+            return upgrade_site(kit, args.nightly)
         if args.verify_nightly:
             root = Path(name) / "consumer"
             subprocess.run(["git", "clone", "--quiet", "--no-local", "--single-branch", "--branch",

@@ -1,6 +1,6 @@
 # KV Client 每日看护部署
 
-**使用当日 Nightly**　A5 MiniMax-M2.7 见[联合验证说明](tc02-a5-nightly.md)。A2 和 A5 的[选包规则](nightly-wheel.md)独立。首次部署显式使用 `--nightly`，已安装站点通过更新包切换。Nightly 只下载并验证对应环境的当日预发布包，关闭自动补构建与 RC 发布。
+**使用当日 Nightly**　A5 MiniMax-M2.7 见[联合验证说明](tc02-a5-nightly.md)。A2 和 A5 的[选包规则](nightly-wheel.md)独立。首次部署显式使用 `--nightly`，已安装站点通过同版 `install.py --upgrade --nightly` 切换。Nightly 只下载并验证对应环境的当日预发布包，关闭自动补构建与 RC 发布。
 
 ## 多用例站点首次安装
 
@@ -52,24 +52,24 @@ python3 install.py --site /data/kvclient/nightly.json --notify off
 
 | 顺序 | 执行位置 | 具体动作与证据 |
 |---|---|---|
-| 1. 定时启动 | 宿主机 | `kvclient-daily.timer` 按主机时间每天 01:00 触发同名 service。`nightly.py` 获取批次锁，读取 `enabled_cases`。 |
-| 2. 选包与下载 | 宿主机 | 读取一次上游 develop 提交。TC-02 只需 UCM＋KV Client Wheel。匹配就下载，缺包时按开关触发出包或报告未完成。核对清单、源码、库文件及 SHA-256。 |
+| 1. 定时启动 | 宿主机 | `kvclient-daily.timer` 启用后按 Nightly 模板在北京时间 03:00 触发同名 service，旧候选模板为主机时间 01:00。`nightly.py` 获取批次锁，读取 `enabled_cases`。 |
+| 2. 选包与下载 | 宿主机 | Nightly 先预检站点资源，再按日期和芯片下载序号最大的当日公开包。缺包时只在定时运行中等待。旧候选渠道按上游提交匹配。核对清单、源码、库文件及 SHA-256。 |
 | 3. 准备容器 | 宿主机 | 预检镜像、设备、端口和模型。每组使用固定镜像 ID 新建容器，模型、代码和本批候选只读挂载，写入独立报告目录。 |
 | 4. 安装与推理 | 固定 Docker | 按站点 mode 执行 `download → install → start → write → restart → readback`。框架检查依赖。`download` 从本批只读目录复制并复核文件。安装使用本地 Wheel 和镜像内的依赖。 |
 | 5. 验收与归档 | 宿主机 | 检查两次回答、KV Client 逐层写入、引擎重启、外部命中、逐层加载完成及本轮 FAKE 对象实际读取。复核镜像 ID、候选包摘要、编排证据、用例报告和清理状态。 |
-| 6. 结果通知 | 宿主机 | 批次结束后发送一份汇总，记录通知接口回执。A2 验收期间成功和失败均通知。对照 WeLink 的批次和运行 ID 核对实际送达。 |
+| 6. 结果通知 | 宿主机 | 批次结束后发送一份汇总，记录通知接口回执。通知策略为 `off` 时仅归档。对照 WeLink 的批次和运行 ID 核对实际送达。 |
 
 新装 A2 从 [站点模板](../examples/nightly.json) 写入 `mode: script`。已有站点未配置该字段时沿用 [全局默认值](../config/nightly.yaml) 的 dsh。手动与定时任务均读取 `/etc/ucm-daily/nightly.json`。只改顶层 mode 即可切换编排策略，禁止因网关故障自动切换。脚本模式不探测 DSH 地址。两种模式共享候选包、容器、任务、业务断言和通知。
 
-[仓库与候选来源](../config/sources.json) 统一管理上游、Fork、出包分支、工作流和标签。调整触发时刻使用 `systemctl edit kvclient-daily.timer`，在 `[Timer]` 下先写空的 `OnCalendar=` 清除原时刻，再设置新的 `OnCalendar=`。重载并重启计时器后核对触发时间。
+[仓库与候选来源](../config/sources.json) 统一管理上游、Fork、出包分支、工作流和标签。Nightly 使用[北京时间定时入口](tc02-a5-nightly.md#从手动联调到每日运行)。原有自定义覆盖项需先人工核对，安装器不会覆盖。
 
 Linux ARM64 宿主机需要 Python 3.9+、Git、Docker、systemd、Ascend 驱动和 npu-smi。使用独立 Git 克隆，部署到 `/opt/inference-regression`。宿主机访问 GitHub 和镜像仓库，需要发信时另需访问小鲁班，仅 dsh 模式下容器需访问 DSH 模型服务。正式运行不依赖宿主机的 Node、DSH 或 Python 包缓存。凭据放在受控的宿主机配置中。
 
 ### A2 验收操作
 
-**首次部署优先使用 [install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261223.1/install.py)。** 在 A2 宿主机以 root 运行 `python3 install.py`，按提示提供本地镜像和站点信息。默认在 `/data/models` 下核对 MiniMax-M2.7，改地址见[主机检查与修改位置](tc02-download.md#主机检查与修改位置)。仅转移文件可先在下载机执行 `python3 install.py --download-only`。详见[首次部署](tc02-download.md#1-首次部署)。安装成功后可直接手动运行，开启通知后再进行异常演练和定时验收，无需再解包或运行其他安装器。
+**首次部署优先使用 [install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261224.1/install.py)。** 在 A2 宿主机以 root 运行 `python3 install.py`，按提示提供本地镜像和站点信息。默认在 `/data/models` 下核对 MiniMax-M2.7，改地址见[主机检查与修改位置](tc02-download.md#主机检查与修改位置)。仅转移文件可先在下载机执行 `python3 install.py --download-only`。详见[首次部署](tc02-download.md#1-首次部署)。安装成功后可直接手动运行，开启通知后再进行异常演练和定时验收，无需再解包或运行其他安装器。
 
-如需手动部署，从 [TC-02 下载页](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261223.1) 获取安装包和校验文件，或使用[一行下载命令](tc02-download.md)。绿区只使用 HTTPS 读取官方 develop 提交、候选标签及 Release 文件。Git 只在本地读取包内的 Git bundle。保持 `UCM_AUTO_BUILD=0` 和 `UCM_RC_PUBLISH=0`，不要在绿区配置 GitHub 写入凭据。
+如需手动部署，从 [TC-02 下载页](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261224.1) 获取安装包和校验文件，或使用[一行下载命令](tc02-download.md)。绿区只使用 HTTPS 读取官方 develop 提交、候选标签及 Release 文件。Git 只在本地读取包内的 Git bundle。保持 `UCM_AUTO_BUILD=0` 和 `UCM_RC_PUBLISH=0`，不要在绿区配置 GitHub 写入凭据。
 
 在 A2 宿主机上准备一份经过核对的推理基础镜像、MiniMax-M2.7 W8A8-QuaRot 权重、8 张已分配的空闲 910B3。只有 dsh 模式需要可用的模型网关。只在首次部署时配置这些信息。长期运行时宿主机需能校验 GitHub HTTPS 证书。A2 临时取包与服务代理设置见[已有站点的通知、代理和证书](tc02-download.md#已有站点的通知代理和证书)。
 
@@ -87,7 +87,8 @@ sha256sum -c tc02-a2.tar.sha256 && tar -xf tc02-a2.tar && bash tc02-a2/install-t
 
 ```bash
 cd /opt/inference-regression
-bash deploy/daily/tc02.sh drill && systemctl enable --now kvclient-daily.timer
+# 仅适用于 Nightly 站点。通知演练和启用定时器分开执行。
+bash deploy/daily/tc02.sh check-nightly && bash deploy/daily/tc02.sh enable-nightly
 systemctl list-timers kvclient-daily.timer
 ```
 

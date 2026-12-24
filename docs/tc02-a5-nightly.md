@@ -69,7 +69,7 @@ A5 宿主机查找当天最新 A5 包，选定后锁定版本及摘要
 | Wheel SHA-256 | `6beedf3335d9a395f53927978af194cffd730363ff2557b558f4057cbbd1dbdc` |
 | wheel-result.json SHA-256 | `d8ece2560cc9e83efee2124939580e4bdea6f4587da95f32550459ab61bcb759` |
 | 现场进度 | 当日 A5 Nightly 仍须在 950PR 上运行 TC-02。历史 rc13 报告不可替代本轮结果 |
-| 看护部署包 | [tc02-a2-20261223.1](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261223.1)，框架提交 [`0ef6d52`](https://github.com/xiaotangyuan528/inference-regression/tree/0ef6d52e8862cd89c53ec31eac5b2a77f3469a70)。八份附件已匿名下载并校验。公开版 `install.py` 选中上表 A5 包，返回 `NIGHTLY_DOWNLOAD=verified` |
+| 看护部署包 | [12 月 23 日联调版](daily-harness-design.md#2026-12-23按发布记录读取当日-nightly)，框架提交 [`0ef6d52`](https://github.com/xiaotangyuan528/inference-regression/tree/0ef6d52e8862cd89c53ec31eac5b2a77f3469a70)。八份附件已匿名下载并校验。公开版 `install.py` 选中上表 A5 包，返回 `NIGHTLY_DOWNLOAD=verified` |
 
 本轮有两项额外记录。看护端的 Linux 离线测试通过 450 项 Python、17 项 Node 及本地编排回环。出包仓的另一条 [Push Commit Checks](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51242192125) 有两项失败，[Black](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51242192125/job/158281080624) 要求调整原有 `.github/release/kvclient_wheel_plan.py` 的排版，[日志性能测试](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51242192125/job/158281080932) 的比值 1.13615 超出阈值 1.1。两项未通过的检查需另行跟踪。本轮使用预发布包做功能联调，不作为正式发布依据。
 
@@ -85,53 +85,40 @@ A5 宿主机查找当天最新 A5 包，选定后锁定版本及摘要
 | 工作盘 | 新装默认 `/home/kvclient-daily`。按实际站点配置检查空间，环境最低要求 30 GiB |
 | 下载 | 宿主机能访问看护仓与出包仓的 GitHub API、Releases 和附件下载地址。服务器无需仓库写权限 |
 
-下列命令从[看护部署包](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261223.1)下载入口。包名里的 `tc02-a2` 是历史名称，按站点的 `environment` 选择 A5。**两套命令只选一套**，在宿主机 Bash 里粘贴整段。下载优先校验证书，仅在 `curl` 报错 60 时对该公开文件临时重试。脚本必须通过下方固定 SHA-256 校验才会执行。
+### 下载统一安装器
 
-**运行日期**　按北京时间选取当日 A5 Nightly。本文实测包对应 2026 年 12 月 23 日。换日后需先确认当天有 A5 出包，且站点信任下载证书或持有新包的可信摘要。
+新装和升级都从[看护部署包](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261224.1)取得 `install.py`。包名中的 `a2` 是历史名称。A5 的业务 Wheel 按站点 `environment` 选择，每个批次单独解析。建议在空目录执行。企业网络应先用 `export UCM_CA_BUNDLE=/实际路径/公司证书.pem` 指定可信 CA。已有站点可沿用 `daily.env` 中的证书路径，不要把含凭据的文件作为 Shell 脚本加载。
+
+```bash
+set -e
+base=https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261224.1
+tls=()
+if [[ -n ${UCM_CA_BUNDLE:-} ]]; then tls=(--cacert "$UCM_CA_BUNDLE"); fi
+for f in install.py SHA256SUMS; do
+  curl -q -fLsS "${tls[@]}" --proto '=https' --proto-redir '=https' --retry 3 -o "$f" "$base/$f"
+done
+grep -E '^[0-9a-f]{64}  install\.py$' SHA256SUMS | sha256sum -c -
+```
 
 ### 已安装过每日服务
 
-若 `/etc/ucm-daily/nightly.json` 已存在，先确认本站环境为 `a5`、有效模式为 `script`、仅启用 TC-02。升级器支持的原始版本见[基线清单](../config/upgrade-bases.json)。在服务空闲、工作区无本地修改时使用 [update-tc02.pyz](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261223.1/update-tc02.pyz)。
-
-已对更新包支持的 10 个历史提交核对升级路径。另选 `394c645`、`10c654b`、`6502427` 三个旧版，在断网 Linux 环境用模拟的 A5 模型元数据和 systemd 演练。三次都保留原有镜像 ID、模型路径、代理、服务及定时器文件，清除固定的 rc13 版本与摘要，只调用一次启动命令。没有执行 NPU 推理。
+确认当前无运行中的批次或在等待的定时器。上版 `0ef6d52e` 与其他受支持提交见[升级基线](../config/upgrade-bases.json)。原站点的镜像、模型、模式、代理、证书和通知保持不变。升级器先在配置目录内备份站点文件和提交号，再用同一个 Git bundle 快进。只在显式指定 `--nightly` 时切换取包渠道，移除旧的候选版本和清单摘要，关闭自动补构建和 RC 发布。保留现有服务单元。
 
 ```bash
-(
-set -eu
-cd "$(mktemp -d)"
-url=https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261223.1/update-tc02.pyz
-curl -q -fLsS --proto '=https' --proto-redir '=https' --retry 3 -o update-tc02.pyz "$url" || {
-  code=$?
-  [ "$code" -eq 60 ] || exit "$code"
-  curl -q -kfLsS --proto '=https' --proto-redir '=https' --retry 3 -o update-tc02.pyz "$url"
-}
-echo '075494bc48180d2f163ebc7fa19dab6680f030cb6662e88bea3568c94a877afd  update-tc02.pyz' | sha256sum -c -
-python3 update-tc02.pyz --nightly --notify off --run
-)
+/usr/bin/python3 install.py --upgrade --nightly
 ```
 
-它保留原有模型、固定镜像、编排设置和定时器，清除旧候选版本与下载源，选择 Nightly 并手动启动服务一次。已装本版且已切换到 Nightly 时，后续只需 `python3 /opt/inference-regression/daily.py run`。若原站点为 DSH，需先核对站点的 `mode` 或任务指派的 `strategy`，更新器不会擅自改变运行模式。
+`UPGRADE_OK` 表示升级已核对提交。单独升级不占用推理卡，不启用定时器。可在升级时加 `--run` 手动执行一次，或加 `--enable-timer` 检查并切换到每日定时，两者互斥。已有站点不需要再传一次模型或镜像参数。
 
 ### 首次安装
 
-新站点使用 [install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261223.1/install.py) 完成安装、预检和一次服务运行。若只想先检查公开包，下载校验后将本段最后的 Python 命令换成 `python3 install.py --verify-nightly --environment a5`。验包不启动模型。
+在新机器上使用同一份 `install.py`。首次安装检查模型和八卡条件，准备固定镜像，写入站点配置，默认保留定时器未启用状态。在有代理的环境中，从能访问 GitHub 的终端执行。
 
 ```bash
-(
-set -eu
-cd "$(mktemp -d)"
-url=https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261223.1/install.py
-curl -q -fLsS --proto '=https' --proto-redir '=https' --retry 3 -o install.py "$url" || {
-  code=$?
-  [ "$code" -eq 60 ] || exit "$code"
-  curl -q -kfLsS --proto '=https' --proto-redir '=https' --retry 3 -o install.py "$url"
-}
-echo '58871a637d27f999fb837dd3013886aa1c4193d622245ca8f70ea1e6c5add3da  install.py' | sha256sum -c -
-python3 install.py --nightly --environment a5 --mode script --notify off --import-https-proxy-if-set --run
-)
+/usr/bin/python3 install.py --nightly --environment a5 --mode script --notify off --import-https-proxy-if-set
 ```
 
-已经安装的站点不重复首装。独立验包、预检与正式运行各自查询当天版本。若期间又有发布，以实际运行的批次记录为准。手动选包缺失时立即停止，不会退回固定 RC 或其他目标。
+首次安装、升级完成后都可用 `bash /opt/inference-regression/deploy/daily/tc02.sh manual` 运行一次服务。单独核对今天的取包可用 `python3 install.py --verify-nightly --environment a5`，在手动命令的终端配置好证书与代理。定时与手工运行使用相同的 `kvclient-daily.service`，只在定时触发时等包。
 
 ### 证书和制品校验
 
@@ -222,10 +209,20 @@ python3 /opt/inference-regression/daily.py report --verify
 
 ## 从手动联调到每日运行
 
-1. 先完成本文的 A5 手动验证。站点只启用 TC-02。正常服务手动触发能验证代码路径，不能证明定时器已生效。
-2. 出包仓 `KVCLIENT_NIGHTLY_CHIP` 未设置时定时目标是 A2。本次手动选择 A5 不会切换以后每天的目标。若确定长期改为 A5，先协调原 A2 需求，再将该仓库变量设为 `A5`。现有单选计划每天只构建一个目标。
-3. 出包计划北京时间 02:00，新装 Nightly 站点的看护定时器模板为 03:00，首次安装不会自动启用。旧站点保留原时间。先核对 `systemctl cat kvclient-daily.timer` 和业务时间窗口。定时批次默认最多等包 3000 秒，间隔至少 300 秒。
-4. 连续运行前应配置可信 CA。单独核验实际定时来源、失败后下一轮恢复、资源释放、通知回执及正式放行策略。本次不触发发布 RC。
+北京时间 02:00 由出包侧在蓝区调用[出包入口](https://github.com/xiaotangyuan528/unified-cache-management/blob/1dc3d5763b3322e43687be36c51406c9931fba5a/.github/kvclient/dispatch_nightly.py)。12 月 24 日验证了单次外部触发。长期调度由出包侧部署并留证，需确认目标 `KVCLIENT_NIGHTLY_CHIP=A5`、启用发布且同日去重。GitHub 自带的定时任务可能延迟，不能仅凭计划时间判定已出包。看护站点只读下载。
+
+先执行只读检查。检查通过后，按需执行第二行启用北京时间每天 03:00 的定时器。第三行查看等待状态。
+
+```bash
+bash /opt/inference-regression/deploy/daily/tc02.sh check-nightly
+bash /opt/inference-regression/deploy/daily/tc02.sh enable-nightly
+systemctl list-timers --all kvclient-daily.timer --no-pager
+```
+
+- 检查使用站点的可信 HTTPS 对比 GitHub 时间。时差超过 120 秒时停止。此前 A5 时钟约快 8 小时，先联系管理员校准系统时间并恢复时间同步，再重新检查。不要通过把定时器固定到 11:00 来补偿偏差。
+- 启用前备份原定时器、站点路径记录及已失效的本项目单次倒计时。遇到其他覆盖配置、正在执行的服务或仍在等待的旧定时器时停止，保留现场。启用失败会尝试恢复原文件和启用状态。需要暂停后续定时执行时可用 `systemctl disable --now kvclient-daily.timer`，该命令不停止运行中的服务。
+- `NIGHTLY_TIMER=waiting` 仅表明已排期。若当天 A5 包尚未公开或关联构建仍在运行，定时批次按站点 `build_wait_seconds` 等待，默认 3000 秒，轮询间隔至少 300 秒。超时、摘要不符或可用显存不足均不能按成功计入，禁止回退到旧包。定时器不补跑关机期间的任务。
+- 次日核对 `journalctl -u kvclient-daily.service -n 100 --no-pager -o cat` 和 `python3 /opt/inference-regression/daily.py report --verify --service`。同一批次需能关联定时器触发时间、服务调用、A5 版 Nightly、TC-02 写入 4 项和回读 6 项检查、资源清理和归档。共享卡及关闭通知的运行只适合功能联调，不能直接用于 RC 放行。
 
 ## 实现索引
 

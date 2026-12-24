@@ -8,7 +8,8 @@ ROOT = Path(__file__).resolve().parents[2]
 CONFIG = "config/deployment.json"
 RELEASE_TAG = re.compile(r"tc02-a2-[0-9]{8}\.[1-9][0-9]*")
 REPOSITORY = r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9][A-Za-z0-9._-]*"
-GUIDES = ("README.md", "docs/tc02-download.md", "docs/nightly.md")
+GUIDES = ("README.md", "docs/tc02-download.md", "docs/nightly.md",
+          "docs/nightly-wheel.md", "docs/tc02-a5-nightly.md")
 LINK = re.compile(r"https://github\.com/" + REPOSITORY
                   + r"/(releases/download|releases/tag|tree|blob)/" + RELEASE_TAG.pattern + r"(?![\w.-])")
 

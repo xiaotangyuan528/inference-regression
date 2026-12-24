@@ -26,9 +26,16 @@ def git(root, *args):
 
 
 def read_kit(path):
-    with ZipFile(path) as archive:
-        data = archive.read("framework.bundle")
-        pins = json.loads(archive.read("pins.json"))
+    if path.is_dir():
+        # Only used by the verified install.py tar, never the installed checkout.
+        data = (path / "framework.bundle").read_bytes()
+        pins = json.loads((path / "pins.json").read_bytes())
+        if pins["target"] != (path / "framework-commit.txt").read_text().strip():
+            raise ValueError("安装与升级目标提交不一致")
+    else:
+        with ZipFile(path) as archive:
+            data = archive.read("framework.bundle")
+            pins = json.loads(archive.read("pins.json"))
     if (not isinstance(pins.get("bases"), list) or not pins["bases"]
             or any(not isinstance(base, str) or not re.fullmatch("[0-9a-f]{40}", base) for base in pins["bases"])
             or not re.fullmatch("[0-9a-f]{40}", pins["target"]) or sha256(data).hexdigest() != pins["bundle"]
@@ -130,7 +137,9 @@ def main(argv=None):
                              or args.import_https_proxy or args.insecure_downloads
                              or args.pin_wheel is not None or args.follow_latest or args.nightly):
         raise ValueError("--verify-only 仅校验更新包，请单独使用")
-    pins, data = read_kit(Path(sys.argv[0]))
+    entry = Path(sys.argv[0]).resolve()
+    unpacked = entry.name == "update_tc02.py" and Path(__file__).resolve() == entry
+    pins, data = read_kit(entry.parent if unpacked else entry)
     if args.pin_wheel is not None and (not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+rc[0-9]+", args.pin_wheel)
             or args.pin_wheel not in pins.get("versions", [])):
         raise ValueError("更新包未收录此 Wheel，保留站点原状")
@@ -167,6 +176,14 @@ def main(argv=None):
                                      "kvclient-daily.service"], timeout=20, text=True).strip()
     if state not in {"inactive", "failed"}:
         raise ValueError("每日服务未空闲，本次未更新")
+    if unpacked:
+        info = (site / "daily.env").stat()
+        if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o600:
+            raise ValueError("请先核对原站点 daily.env 的属主和权限，应为 root 所有且权限为 600")
+        timer = subprocess.check_output(["systemctl", "show", "-p", "ActiveState", "--value",
+                                         "kvclient-daily.timer"], timeout=20, text=True).strip()
+        if timer not in {"inactive", "failed"}:
+            raise ValueError("请在维护窗口手动停用正在等待的 kvclient-daily.timer，升级后按需恢复")
     options = []
     if args.notify:
         options += ["--notify", args.notify]
@@ -186,6 +203,16 @@ def main(argv=None):
             options += ["--wheel-manifest-sha256", pins["wheel"]]
         if pins.get("mooncake"):
             options += ["--mooncake-manifest-sha256", pins["mooncake"]]
+    if unpacked:
+        # Keep the pre-upgrade revision and private site settings together, never in reports.
+        previous = git(root, "rev-parse", "HEAD")
+        if previous not in set(pins["bases"]) | {pins["target"]} or git(root, "status", "--porcelain"):
+            raise ValueError("原站点有本地改动或版本未收录，已保留工作区")
+        backup = Path(tempfile.mkdtemp(prefix=".before-upgrade-", dir=site))
+        (backup / "revision").write_text(previous + "\n")
+        for name in ("nightly.json", "daily.env"):
+            shutil.copyfile(site / name, backup / name)
+        print(f"UPGRADE_BACKUP={backup}", flush=True)
     upgrade(root, pins["target"], data, site=site, model=args.by_case or args.model, bases=pins["bases"])
     print("代码和站点已核对，沿用固定镜像及服务单元。", flush=True)
     cli = ["bash", str(root / "deploy/daily/tc02.sh")]

@@ -189,10 +189,14 @@ def update_kit(output, bundle, commit, manifests):
         member.external_attr = 0o100600 << 16
         return member
 
+    updater = git("show", commit + ":deploy/daily/update_tc02.py")
+    metadata = json.dumps(pins, sort_keys=True).encode()
     with ZipFile(output / "update-tc02.pyz", "x") as archive:
-        archive.writestr(entry("__main__.py"), git("show", commit + ":deploy/daily/update_tc02.py"))
-        archive.writestr(entry("pins.json"), json.dumps(pins, sort_keys=True))
+        archive.writestr(entry("__main__.py"), updater)
+        archive.writestr(entry("pins.json"), metadata)
         archive.writestr(entry("framework.bundle"), bundle.read_bytes())
+    # The standalone installer reuses these bytes and the existing bundle in the tar.
+    return {"update_tc02.py": updater, "pins.json": metadata}
 
 
 def build(offline, output, manifest=None, *, tag, revision, branch=None, mooncake_manifest=None, include_cases=()):
@@ -249,7 +253,7 @@ def build(offline, output, manifest=None, *, tag, revision, branch=None, mooncak
         if set(heads) != {commit + " HEAD", commit + " refs/heads/" + branch}:
             raise ValueError("Git checkout changed during packaging")
         files[bundle.name] = bundle
-        update_kit(output, bundle, commit, manifests)
+        files.update(update_kit(output, bundle, commit, manifests))
         files["SHA256SUMS"] = "".join(sha(p) + "  " + k + "\n" for k, p in sorted(files.items())).encode()
         with tarfile.open(archive, "x", format=tarfile.USTAR_FORMAT) as tar:
             for key, value in sorted(files.items()):

@@ -2,11 +2,11 @@
 
 **适用范围**　Linux ARM64、CPython 3.12、UCM Connector、KV Client FAKE。每日套件只启用 TC-02。A2 与 A5 各自选取当天的包，分别记录出包与推理证据。
 
-**本次目标**　先在 A5 950PR 跑通 MiniMax-M2.7 W8A8-QuaRot。详见[A5 联调方案](tc02-a5-nightly.md)。[当天 A5 包](https://github.com/xiaotangyuan528/unified-cache-management/releases/tag/kvclient-nightly/a5-develop-20261223)已公开，下载与安装文件核对已通过，真机联调待执行。
+**本次目标**　先在 A5 950PR 跑通 MiniMax-M2.7 W8A8-QuaRot。详见[A5 联调方案](tc02-a5-nightly.md)。[12 月 24 日 A5 包](https://github.com/xiaotangyuan528/unified-cache-management/releases/tag/kvclient-nightly%2Fa5-develop-20261224-2)已公开，下载与安装文件核对已通过，真机联调待执行。
 
 ## 最短操作路径
 
-从[看护框架下载页](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261223.1)取得 [install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261223.1/install.py) 或已有站点的更新包。按可信摘要校验后使用。
+从[看护框架下载页](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261224.1)取得 [install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261224.1/install.py) ，新装与升级共用同一入口。按可信摘要校验后使用。
 
 ### 先验证取包
 
@@ -18,7 +18,7 @@ python3 install.py --verify-nightly --environment a5
 
 ### A5 新站点与已有站点
 
-首装使用 `python3 install.py --nightly --environment a5 --mode script --notify off --import-https-proxy-if-set --run`。已装站点使用 `python3 update-tc02.pyz --nightly --notify off --run`。更新沿用现有环境、策略和镜像。使用企业代理时参阅[证书和制品校验](tc02-a5-nightly.md#证书和制品校验)。
+首装使用 `python3 install.py --nightly --environment a5 --mode script --notify off --import-https-proxy-if-set --run`。已装站点使用 `python3 install.py --upgrade --nightly --run`。更新沿用现有环境、策略和镜像。使用企业代理时参阅[证书和制品校验](tc02-a5-nightly.md#证书和制品校验)。
 
 ### A2 新站点安装并手动触发一次
 
@@ -35,7 +35,7 @@ python3 install.py --nightly --environment a2 --image 660ce23a8357 --mode script
 
 ### 已有 A2 站点切换
 
-先按[更新已有站点](tc02-download.md#更新已有站点)核对支持的升级基线。旧版用本次 `update-tc02.pyz` 只更新代码，不附加固定版本或启动参数。新版直接执行下面的命令。
+先按[更新已有站点](tc02-download.md#更新已有站点)核对支持的升级基线。旧版用 `python3 install.py --upgrade` 只更新代码，不附加固定版本或启动参数。新版直接执行下面的命令。
 
 ```bash
 cd /opt/inference-regression
@@ -43,15 +43,7 @@ bash deploy/daily/tc02.sh settings --nightly --notify off
 python3 daily.py check && python3 daily.py run
 ```
 
-切换会移除旧候选锁、备用下载源及证书例外，关闭自动补构建和 RC 发布。继续使用原镜像、模型和代理。原定时器维持原状。启用前用 `systemctl cat kvclient-daily.timer` 核对触发时间。若仍为 01:00，可用 `systemctl edit kvclient-daily.timer` 添加如下覆盖项，再核对生效时间和任务窗口。
-
-```ini
-[Timer]
-OnCalendar=
-OnCalendar=*-*-* 03:00:00 Asia/Shanghai
-```
-
-已启用的定时器需要在调整后重新加载并重启定时器才能采用新时间。仅在确认启用后使用 `systemctl enable --now kvclient-daily.timer`。切回按上游提交选候选包用 `bash deploy/daily/tc02.sh settings --follow-latest`。A5 也可通过[固定版本复验](tc02-download.md)做历史对照，复验结果单独存档。
+切换会移除旧候选锁、备用下载源及证书例外，关闭自动补构建和 RC 发布。继续使用原镜像、模型和代理。原定时器维持原状。先用 `bash deploy/daily/tc02.sh check-nightly` 检查时钟和站点。如需切换为北京时间每天 03:00，执行 `bash deploy/daily/tc02.sh enable-nightly`，再核对[触发来源和批次结果](tc02-a5-nightly.md#从手动联调到每日运行)。切回按上游提交选候选包用 `bash deploy/daily/tc02.sh settings --follow-latest`。A5 也可通过[固定版本复验](tc02-download.md)做历史对照，复验结果单独存档。
 
 ## 出包逻辑核对表
 
@@ -93,7 +85,7 @@ OnCalendar=*-*-* 03:00:00 Asia/Shanghai
 | 编译选项 | 在普通用户下用 AArch64 编译器逐项生成汇编。四个 Python 扩展使用镜像默认 Python 路径和 pybind11 生成的可见性参数。AICPU 文件进入源码列表，但其实现受条件编译保护。检查 20 条传输指令只定义 FAKE 提供方。此项不包含最终链接与动态加载。 |
 | Python 打包与安装 | Linux x86_64、Python 3.12、setuptools 75.8.2、wheel 0.45.1，执行官方 PEP 517 入口。以已核对的历史 rc10 原生文件模拟 CMake 安装输出，实际运行 Workflow 的重打包和清单校验代码。检查 414 条 RECORD、五库路径、17 个 ELF 字节不变、`auditwheel show`、离线 `pip --target`、主机暂存及安装证据复核。样包只用于接口测试，未上传或执行其中的 ARM64 库。 |
 | 看护框架 | Linux 执行 `bash scripts/check-daily-offline.sh --dsh`，441 项 Python 和 17 项 Node 测试通过。DSH CLI 对本地模拟网关完成 TC-02 的 7 次决策与扩展示例的 12 次决策。新增测试见 [Nightly 取包](../tests/test_nightly_wheel.py)、[站点切换](../tests/test_tc02_site.py)和[安装入口](../tests/test_first_install.py)。 |
-| 公开下载 | [框架预发布](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261222.3)的 8 份附件均能匿名下载且与发布前的 SHA-256 一致。用回下载的安装器跨北京时间午夜分别查询 20261222 和 20261223。两次查询都发生在首次发布之前，均返回 `NIGHTLY_DOWNLOAD=incomplete` 和退出码 2，无旧包回退。 |
+| 公开下载 | [12 月 22 日第 3 版框架](https://github.com/xiaotangyuan528/inference-regression/tree/6502427a5fb2c31dbc98de7a5e50b7a1ef9a61a1)的 8 份附件均能匿名下载且与发布前的 SHA-256 一致。用回下载的安装器跨北京时间午夜分别查询 20261222 和 20261223。两次查询都发生在首次发布之前，均返回 `NIGHTLY_DOWNLOAD=incomplete` 和退出码 2，无旧包回退。 |
 
 **部署包校验值**
 

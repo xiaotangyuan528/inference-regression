@@ -42,6 +42,8 @@ unit=(systemd-run --wait --quiet --property="EnvironmentFile=$envfile" --propert
 case "$action" in
   settings)
     exec "$python" scripts/daily/tc02_site.py settings "$envfile" "$@" ;;
+  check-nightly|enable-nightly)
+    exec "${unit[@]}" --pipe "$python" scripts/daily/nightly_timer.py "$action" ;;
   check|manual|drill|drill-local)
     for name in kvclient-daily.service kvclient-daily.timer; do
       "$python" scripts/daily/site_layout.py verify "$name"
@@ -90,5 +92,5 @@ case "$action" in
     esac ;;
   report)
     exec "${unit[@]}" --pipe "$python" scripts/daily/tc02_acceptance.py --record "$@" ;;
-  *) echo "Usage: bash deploy/daily/tc02.sh prepare|settings|check|manual|drill|drill-local|report" >&2; exit 64 ;;
+  *) echo "Usage: bash deploy/daily/tc02.sh prepare|settings|check|check-nightly|enable-nightly|manual|drill|drill-local|report" >&2; exit 64 ;;
 esac

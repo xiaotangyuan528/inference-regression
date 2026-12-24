@@ -431,7 +431,7 @@ def settings(target, *args):
         values.update(UCM_AUTO_BUILD="0", UCM_RC_PUBLISH="0")
     save_settings(target, raw, values, remove=legacy)
     if options.nightly:
-        print("已切换到 Nightly。原定时器未变更，启用前请核对触发时间晚于北京时间 02:00。")
+        print("已切换到 Nightly。原定时器未变更，执行 tc02.sh check-nightly 可核对主机时间和定时配置。")
     if options.follow_latest:
         print("已解除站点固定 Wheel，下一轮按上游提交选包。请先运行 python3 daily.py check。")
     print(f"已更新 {target} 的 " + "、".join(values) + "。下一次预检和服务启动时生效。")

@@ -11,11 +11,17 @@
 | **下一步计划** | 1. 核对 A5 时钟和八卡资源，按[定时部署步骤](tc02-a5-nightly.md)用当天的 Nightly 完成一次有归档的 TC-02。<br>2. **[P0 · 最高优先级](#p0-五组用例接入每日看护)**　逐一跑通 TC-01 至 TC-05，固定验证通过的 Docker 成品镜像后逐组加入每日清单。 |
 | **待决策** | [A2 与 A5 能否共用一个 Wheel](#a2-与-a5-能否共用一个-wheel)。建议先验证同包兼容性与性能，再决定是否统一。 |
 
+### 2026-12-24　统一安装与定时入口
+
+- [安装器](../install.py)在生成 Release 时固定 Git 提交和归档摘要。`--upgrade` 复用[同一升级程序](../deploy/daily/update_tc02.py)，接受[受支持基线](../config/upgrade-bases.json)，保留本机模型、镜像和运行策略。新装和升级均可显式选择 `--nightly`。仓库根目录的源码是模板，站点下载 Release 附件。
+- 看护由 `kvclient-daily.service` 读取站点配置，交给 `nightly.py`、Docker 宿主入口和容器内 `run-daily.sh`。Script 直接执行用例步骤，DSH 按运行状态逐步选择动作。`daily.env` 中的 `UCM_DAILY_WHEEL_CHANNEL=nightly` 打开只读取包，[站点环境](../config/nightly-wheel.json)选择芯片，[当日版本选择](../scripts/daily/nightly_wheel.py)按整数序号取最新公开包。每日不触发编译或发布。
+- [定时部署](tc02-a5-nightly.md#从手动联调到每日运行)使用原服务。站点显式启用后按北京时间 03:00 执行。先核对时钟、覆盖配置和服务状态，备份后迁移旧模板。保留既有每日清单，仅执行 TC-02。
+- 离线验证通过 460 项 Python、17 项 Node 测试和编排回环。新入口已只读取得下述 A5 Nightly。A2、A5 与 Script、DSH 四种组合预览均只选择 TC-02。已复核包内 425 条记录、五个运行库、注册接口和工具排除项。长期出包调度、A5 升级及实际定时推理须按各自证据验收。
+
 ### 2026-12-24　首次定时执行和 A5 取包复核
 
 - 北京时间 03:00 的一次性定时器触发了 A5 站点的 Script 服务。批次 `batch.lyf6xoka` 记录八卡剩余显存约 7,138～10,113 MB，低于每卡 50,000 MB 要求，取包前停止。未取得本轮推理、回读或通知证据。主机时钟当时快约八小时，临时倒计时不能替代长期校时。
 - 当日 GitHub 定时构建延至 06:26 启动，构建工具失败。出包侧修复后，10:39 的[外部触发](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51493390931)在 10:45 发布 [A5 第 2 版](https://github.com/xiaotangyuan528/unified-cache-management/releases/tag/kvclient-nightly%2Fa5-develop-20261224-2)。消费端复核官方源码 `ca0eb894b6d6`、版本 `0.1.0.dev20261224002+develop.a5` 和 Wheel 摘要 `5296e44e748ec782b1bbdfb19959bbaa9d2d5e08760bed69c7235c4d95923c66`。该包发布晚于本轮触发，不能计入凌晨的用例结果。
-
 - 合并检查使用隔离 Linux 运行 `bash scripts/check-daily-offline.sh --dsh`，450 项 Python 和 17 项 Node 测试通过。TC-02 DSH 回环完成 7 次决策，扩展用例的 Script 与 DSH 回环也通过。未调用真实网关、Docker 或 NPU。
 
 ### 2026-12-23　按发布记录读取当日 Nightly
@@ -209,7 +215,7 @@ flowchart TB
 
 ### 配置如何合成
 
-1. **调度和机器分开配置。** [定时器](../deploy/daily/kvclient-daily.timer)按宿主机本地时间每天 01:00 触发[同名服务](../deploy/daily/kvclient-daily.service)。服务读取 `/etc/ucm-daily/nightly.json` 覆盖仓库默认值。镜像别名依次从镜像表、环境、站点合并。权重路径依次取站点、环境的 `models[模型名]` 映射。无映射时在 `model_root` 下取用例的 `checkpoint.directory`，未指定时取模型名。正式预检要求本机镜像和权重均可用。
+1. **调度和机器分开配置。** [Nightly 定时器](../deploy/daily/kvclient-nightly.timer)启用后按北京时间每天 03:00 触发，旧版[候选定时器](../deploy/daily/kvclient-daily.timer)按主机本地时间 01:00 触发[同名服务](../deploy/daily/kvclient-daily.service)。服务读取 `/etc/ucm-daily/nightly.json` 覆盖仓库默认值。镜像别名依次从镜像表、环境、站点合并。权重路径依次取站点、环境的 `models[模型名]` 映射。无映射时在 `model_root` 下取用例的 `checkpoint.directory`，未指定时取模型名。正式预检要求本机镜像和权重均可用。
 2. **业务配置逐层继承。** 套件提供场景、题库、后端和推理参数的默认值。单组可覆盖参数，通过 `minimum_deltas` 设指标下限或通过 `verify.py` 追加断言。场景和单组声明的内置检查项合并后须与适配器要求一致。设备数量由用例声明，宿主机只从分配给本任务的卡列表选择，按顺序取前 N 张并预检。
 3. **运行前固定本轮输入。** 宿主机用 `batch.*/plans/<编号>/case.json` 保存解析后的步骤、问答和判据，记录 `planSha256`。可选的 `verify.py` 一起保存并校验摘要。容器只读挂载本组计划和候选，宿主机完成后按原计划核对。
 4. **兼容旧站点。** 旧版含 `cases` 的站点仍保留原有用例选择和路径。切换到版本 2 时，先备份站点文件，迁移模型、镜像和资源映射，把执行范围写入套件，分别预览并核对差异。旧版站点不会自动改用新清单。

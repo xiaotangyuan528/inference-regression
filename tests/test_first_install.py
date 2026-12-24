@@ -77,6 +77,68 @@ class FirstInstall(unittest.TestCase):
         stream.headers = {"Content-Range": f"bytes {first}-{last}/{len(self.raw)}"}
         return stream
 
+    def existing_site(self):
+        self.checkout.mkdir()
+        self.config.mkdir()
+        (self.config / "nightly.json").write_text('{"mode":"script"}')
+        (self.config / "daily.env").write_text("UCM_NOTIFY_WHEN=off\\n")
+
+    def test_upgrade_is_explicit_and_runs_the_verified_bundle_once(self):
+        self.existing_site()
+        with (patch.object(bootstrap, "layout_paths", return_value=(self.checkout, self.config)),
+              patch.object(bootstrap, "check_host") as host,
+              patch.object(bootstrap, "upgrade_site", return_value=0) as update,
+              patch.object(subprocess, "run") as run):
+            options = ["--upgrade", "--archive", str(self.source), "--nightly"]
+            self.assertEqual(bootstrap.main(options), 0)
+            self.assertTrue(host.call_args.kwargs["upgrade"])
+            self.assertTrue(update.call_args.args[1])
+            run.assert_not_called()
+            run.return_value.returncode = 0
+            self.assertEqual(bootstrap.main(options + ["--enable-timer"]), 0)
+            self.assertEqual(run.call_args.args[0][-1], "enable-nightly")
+            run.reset_mock()
+            update.return_value = 2
+            self.assertEqual(bootstrap.main(options + ["--run"]), 2)
+            run.assert_not_called()
+            self.network.assert_not_called()
+
+    def test_invalid_upgrade_never_modifies_or_starts_the_site(self):
+        with self.assertRaisesRegex(ValueError, "--upgrade"):
+            bootstrap.main(["--upgrade"])
+        self.existing_site()
+        for invalid in (["--check"], ["--mode", "dsh"], ["--image", "new"], ["--pin-tested-wheel"],
+                        ["--notify", "off"], ["--download-only"], ["--site-insecure-downloads"]):
+            with self.subTest(options=invalid), self.assertRaises(ValueError):
+                bootstrap.main(["--upgrade", *invalid])
+        with (patch.object(bootstrap, "layout_paths", return_value=(self.checkout, self.config)),
+              patch.object(bootstrap, "check_host"), patch.object(subprocess, "run") as command,
+              self.assertRaisesRegex(ValueError, "不含升级入口")):
+            bootstrap.main(["--upgrade", "--archive", str(self.source)])
+        command.assert_not_called()
+        self.network.assert_not_called()
+
+    def test_activation_and_upgrade_keep_secrets_out_of_the_launcher(self):
+        self.existing_site()
+        with (patch.object(bootstrap, "check_host"), patch.object(subprocess, "run") as command,
+              patch.dict(os.environ, GITHUB_TOKEN="no", GIT_SSL_NO_VERIFY="1", UCM_DSH_API_KEY="no")):
+            command.return_value.returncode = 0
+            self.assertEqual(bootstrap.main(["--enable-timer"]), 0)
+            self.assertEqual(command.call_args.args[0][-1], "enable-nightly")
+            for key in ("GITHUB_TOKEN", "GIT_SSL_NO_VERIFY", "UCM_DSH_API_KEY"):
+                self.assertNotIn(key, command.call_args.kwargs["env"])
+            self.network.assert_not_called()
+
+    def test_upgrade_rechecks_installed_commit_before_manual_run(self):
+        for name in ("update_tc02.py", "pins.json", "framework.bundle"):
+            (self.work / name).write_text("fixture")
+        with (patch.object(subprocess, "run") as command,
+              patch.object(subprocess, "check_output", return_value="b" * 40),
+              self.assertRaisesRegex(ValueError, "提交不一致")):
+            command.return_value.returncode = 0
+            bootstrap.upgrade_site(self.work, True)
+        self.assertEqual(command.call_args.args[0][-1], "--nightly")
+
     def test_temporary_download_exception_never_skips_pinned_digest(self):
         def serve(request, context, timeout):
             self.assertEqual(context.verify_mode, ssl.CERT_NONE)

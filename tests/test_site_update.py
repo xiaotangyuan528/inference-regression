@@ -71,6 +71,21 @@ class Upgrade(unittest.TestCase):
         self.assertEqual(commands, [["settings", "--notify", "off", "--import-https-proxy", "--insecure-downloads",
                                      "--wheel-manifest-sha256", "a"*64], ["manual"]])
 
+    def test_expanded_archive_and_pyz_share_the_same_trust_checks(self):
+        with ZipFile(self.kit) as archive:
+            for name in ("pins.json", "framework.bundle"):
+                (self.base / name).write_bytes(archive.read(name))
+        target = self.base / "framework-commit.txt"
+        target.write_text("b" * 40)
+        self.assertEqual(update.read_kit(self.base), update.read_kit(self.kit))
+        target.write_text("c" * 40)
+        with self.assertRaisesRegex(ValueError, "提交不一致"):
+            update.read_kit(self.base)
+        target.write_text("b" * 40)
+        (self.base / "framework.bundle").write_bytes(b"other")
+        with self.assertRaisesRegex(ValueError, "校验失败"):
+            update.read_kit(self.base)
+
     def test_kit_switches_only_known_versions_and_latest_requires_tls(self):
         self.write_kit(versions=["0.1.0rc16"])
         self.assertEqual(self.invoke(["--pin-wheel", "0.1.0rc16", "--insecure-downloads", "--run"]),
