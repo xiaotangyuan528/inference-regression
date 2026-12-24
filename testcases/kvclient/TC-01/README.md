@@ -6,24 +6,36 @@ vLLM-Ascend → UCM → KV Client → FAKE。缓存方式为非逐层（整 Bloc
 
 ## A5 单机准备
 
-**2026-12-23 进度**　A5 Nightly 已包含 vLLM 的 UCM Connector 和 KV Client FAKE 库。TC-01 仍需适配启动参数、镜像和缓存命名空间，当前可预览，尚未在 A5 上验收。沿用 TC-02 的站点，保持每日清单不变。
+**先单独试跑。** 每日清单仍只启用 TC-02。新环境的模型启动、缓存写入、重启回读和业务答案都需要在 A5 实机确认。
 
-| 条件 | 已知信息和核对方法 |
+| 条件 | 试跑行为 |
 |---|---|
-| 模型 | 现场提供的根目录为 `/home/models/DeepSeek-V4.1-Flash/`。检查 `config.json`、分词器、权重索引及所有分片。若文件位于下级目录，在 `/etc/ucm-daily/nightly.json` 的 `models["DeepSeek-V4.1-Flash"]` 填实际目录，容器内只读挂载到 `/models/daily`。 |
-| 引擎和镜像 | 宿主机提供驱动、Docker、模型和资源。vLLM 与 vLLM-Ascend 由镜像提供。核实支持 DeepSeek 的基础镜像，在 [plain 构建分支](../../../scripts/build-daily-image.sh#L30-L38)准备看护镜像，固定 `images.vllm` 的完整 ID。当前 [镜像预检](../../../scripts/daily/images.py#L117-L130) 会拒绝直接使用带 `swiglu_recipe` 标签的 TC-02 镜像。 |
-| 资源与启动 | 现场参考为单机 8 张 950PR，DP8、TP1、专家并行、V2、`deepseek_v4_fp8`、`deepseek_v41`、Block 128。核对 Engram 的 CPU 卸载、DP 共享、主机内存与共享内存。先在不接 UCM 的情况下用同一镜像验证推理。参考 [v0.30.0 指南](https://docs.vllm.ai/projects/ascend/en/v0.30.0/tutorials/models/DeepSeek-V4.1-Flash.html) 和 [950PR 单机说明](https://docs.vllm.ai/projects/ascend/en/latest/tutorials/models/DeepSeek-V4.1-Flash.html)，实际参数以现场版本为准。 |
-| 框架差距 | 当前 [设备校验](../../../tasks/daily/case_config.py#L23-L30) 要求 TP 等于卡数，[引擎适配器](../../../tasks/daily/engine_adapters.py)未支持该量化和 DP 参数。需要补充并行拓扑、参数组装和对应验收后再运行。仅设置模型目录无法解决。 |
-| UCM 整块回读 | `use_layerwise: false`。实际走 FAWA 双存储时，[官方同版示例](https://github.com/ModelEngine-Group/unified-cache-management/blob/eb325cc539097468a2382c3ffca08f1f578a740c/examples/ucm_config_asu.yaml#L26-L34)使用字符串映射 `kv_ns_ids: {fa: "100", wa: "101"}`，必须匹配实际后缀。旧资料中的数字列表会被拒绝。按环境生成映射，保留 TC-02 单命名空间。 |
+| 模型 | 默认从 `/home/models/DeepSeek-V4.1-Flash/` 读取。支持直接存放和下级两层内的唯一权重目录。检查配置、分词器、索引和每个分片。多份权重时用 `--model` 指向有 `config.json` 的目录。只读挂载至 `/models/daily`。 |
+| 镜像 | [A5 配置](../../../environments/profiles/a5/profile.deepseek-v41-dp8.yaml)锁定 `quay.io/ascend/vllm-ascend:v0.34.0rc1-a5` 的 ARM64 摘要和 ID。缺失时按摘要拉取，主机需能访问 Quay。核对驱动与 CANN 9.3.0 的兼容性。使用 [plain 工具层](../../../scripts/build-daily-image.sh)，不添加 MiniMax 补丁。已安装 TC-02 的镜像不会被替换。 |
+| 资源 | 8 张 950 系列卡，TP1、DP8、专家并行、V2、Block 128。共享试跑按最忙卡计算统一预算，每卡预留 8 GiB，配置上限 90%。Engram 表卸载到 CPU，由 DP 共享，需给主机预留足够内存。`--shm-size 512g` 是共享内存上限。 |
+| 运行 | 参考 [vLLM-Ascend 950PR 和 950DT 指南](https://docs.vllm.ai/projects/ascend/en/v0.34.0rc/tutorials/models/DeepSeek-V4.1-Flash.html)和[同版 UCM 单机示例](https://github.com/ModelEngine-Group/unified-cache-management/blob/eb325cc539097468a2382c3ffca08f1f578a740c/docs/docs-site/docs/en/user-guide/model-tour/vllm/deepseek/index.md#L2124-L2244)。使用单机内部负载均衡、回环接口、短文本和 eager 模式。关闭本地前缀缓存，保留 UCM 外部缓存。 |
+| 缓存 | `use_layerwise: false`。按[同版 ASU 示例](https://github.com/ModelEngine-Group/unified-cache-management/blob/eb325cc539097468a2382c3ffca08f1f578a740c/examples/ucm_config_asu.yaml#L26-L34)分别给 FA、WA 设置字符串命名空间。使用 KV Client FAKE，保留重启前的数据。 |
 
-在已装 A5 站点用 `python3 /opt/inference-regression/daily.py plan --case TC-01` 预览。预览不会加载模型。完成上述适配后才在 Nightly 站点做单组预检和试跑，分别核对写入 5 项和回读 6 项。下文指定 rc16 的命令只用于历史版本对照。
+## 独立试跑
 
-## 如何运行和判定
+下载[试跑包](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc01-a5-20261223.1)并按发布说明核对 SHA-256。宿主机需要 Python 3.9 及以上、Git、Docker、昇腾驱动和 `npu-smi`。在有权使用的八卡机器上执行以下命令。
 
-1. 保持[每日清单](../suite.yaml)不变。按[运行说明](../../README.md)准备 `images.vllm` 的固定镜像和权重目录。在已安装站点用 `python3 daily.py replay 0.1.0rc16 --case TC-01 --check` 预检，确认具备资源后去掉 `--check` 试跑。
-2. 核对本轮Wheel 及其源码版本，安装后启动引擎。使用[固定问答](../../common/datasets/workshop.json)发起首次请求。检查 UCM 整块保存回调和写入字节增量。
-3. 保留 FAKE 文件，重启引擎后重放同一请求。检查整块回读回调、外部命中 token 和加载字节增量。
-4. 两次最终回答均需匹配参考答案之一，读写无相关错误。回读必须观察到本轮新建文件的实际读取。公共条件见[场景](../../common/scenarios/cache_restart_readback.yaml)，本组额外检查见 [case.yaml](case.yaml) 的 acceptance。
-5. 对照两阶段的 test-report.json、observations.json 和 io.json 检查结果。缺失必要证据记未完成，已取得的业务断言不通过记失败。
+```bash
+python3 run-tc01.pyz
+```
 
-在站点运行 `python3 daily.py report --verify` 核对本次归档。与另一组一起预检可使用 `python3 daily.py replay 0.1.0rc16 --group kvclient/ucm-next --check`。每组独立通过后再改每日清单。
+- `--plan` 只预览编排和用例，不访问网络、Docker 或 NPU。`--check` 准备镜像并做环境与当日包预检，不启动推理。默认直接运行用例，每次都创建新目录。
+- `--work-root` 可指定已有的工作盘父目录，默认 `/home`。已有本次生成的成品镜像时，传入 `--image sha256:完整镜像ID` 复用。首次构建复用 [ARM64 工具归档](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261223.1)中的 Node、DSH、wrapt，支持用 `--tools-archive` 指定相同归档。只提取工具并核对摘要。
+- 使用北京时间当天最新有效的 A5 Nightly。当天没有包、证书例外下没有匹配的独立摘要、包身份或附件不匹配时停止。不会自动改用 A2 或历史 RC。Docker 拉取镜像使用宿主机的仓库信任配置。
+- 入口依次调用 `nightly.py`、Docker 宿主机入口、容器内 Workflow。模式为 `script`，不使用真实 DSH 网关。镜像自检使用本地模拟响应。不安装系统服务、不通知、不发布、不改每日清单。
+
+## 通过条件与排查
+
+1. 确认本轮只启用 TC-01，核对 Wheel 的目标、源码提交及摘要。下载、安装、首次启动、写入、重启、回读均需成功。
+2. **写入 5/5**。执行[固定问答](../../common/datasets/workshop.json)。回答正确，无缓存错误，整块保存回调与 FAKE 配置有效，创建新对象，写入字节增加。
+3. **回读 6/6**。保留 FAKE 数据重启引擎，再发相同请求。回答正确，无缓存错误，整块加载回调与 FAKE 配置有效，外部命中 token 和加载字节均增加，实际读取了本轮写入的对象。
+4. 两次启动的 TP、DP、量化、缓存模式与命名空间一致，批次为 `DAILY_STATUS=passed` 且 `SERVICE_EXIT=0`。仅有 HTTP 200、预检成功或 DSH 工具自检通过都不足以判定功能通过。
+
+命令输出的 `TRIAL_WORK` 指向本轮独立目录。查看其中的 `plan.json` 和 `reports/ucm-daily/batch.*/summary.json`。使用输出的 `DAILY_RUN` 和 `RUN_ID` 定位本轮 `output/`，查看 `write-engine.log`、`readback-engine.log`、对应的 `*-argv.json`、`*-ucm.yaml` 以及 `write/test-report.json`、`readback/test-report.json`。
+
+本轮只验证 A5 上的 TC-01。通过后再单独验证 MiniMax 的权重、算子和逐层缓存。

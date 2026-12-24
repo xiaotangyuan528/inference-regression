@@ -1,0 +1,178 @@
+"""Set up one isolated, pinned Docker image and delegate execution to nightly.py."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+
+import tc02_site as site
+import checkpoints
+import images
+import plans
+import preflight
+import toolchain
+
+ROOT = plans.ROOT
+# The signed-off ARM64 tools are independent of the older archive's framework and model.
+TOOLS_URL = ("https://github.com/xiaotangyuan528/inference-regression/releases/download/"
+             "tc02-a2-20261223.1/tc02-a2.tar")
+TOOLS_SHA = "a275d40ded5ff1ab916a68bc73137affa4188c38731e282b2ffed89db080ea01"
+
+
+def checkpoint(directory):
+    """Accept the model root or a single vendor snapshot, never search outside its tree."""
+    directory = Path(directory).resolve()
+    if not directory.is_dir():
+        raise ValueError(f"模型目录 {directory} 不存在。请用 --model 指定权重目录")
+    if (directory / "config.json").is_file():
+        return directory
+    found = set()
+    for pattern in ("*/config.json", "*/*/config.json"):
+        for config in directory.glob(pattern):
+            if (config.is_file() and directory in config.resolve().parents
+                    and any(config.parent.glob("*.safetensors*"))):
+                found.add(config.resolve().parent)
+    if len(found) != 1:
+        raise ValueError(f"{directory} 找到 {len(found)} 份候选权重。请用 --model 指定含 config.json 的唯一目录")
+    return found.pop()
+
+
+def tools(work, archive):
+    if archive is None:
+        archive = work / "tools.tar"
+        print("下载固定版本的 ARM64 工具，约 237 MB。只提取工具文件。")
+        cmd = ["curl", "-q", "-fLsS", "--proto", "=https", "--proto-redir", "=https",
+               "--retry", "2", "--connect-timeout", "15", "--max-time", "1800", "-o", str(archive)]
+        ca = os.getenv("UCM_CA_BUNDLE")
+        if ca:
+            cmd.extend(["--cacert", ca])
+        result = subprocess.run([*cmd, TOOLS_URL])
+        if result.returncode == 60 and not ca:
+            print("工具下载证书不受信任，仅重试公开工具归档，并强制校验独立 SHA-256。")
+            subprocess.run([*cmd, "-k", TOOLS_URL], check=True)
+        else:
+            result.check_returncode()
+    digest = hashlib.sha256()
+    with archive.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+        if digest.hexdigest() != TOOLS_SHA:
+            raise ValueError("工具归档 SHA-256 不符。请取消 --tools-archive 或提供相同版本")
+        stream.seek(0)
+        target = work / "tools"
+        target.mkdir()
+        pins = toolchain.read()
+        with tarfile.open(fileobj=stream, mode="r:") as bundle:
+            for name in toolchain.packages(pins):
+                entry = bundle.getmember("tc02-a2/tools/" + name)
+                if not entry.isfile():
+                    raise ValueError("无效工具文件 " + name)
+                with bundle.extractfile(entry) as source, (target / name).open("xb") as output:
+                    shutil.copyfileobj(source, output)
+        (target / "dsh.sha256").write_text(pins["dsh_sha"] + "\n", encoding="ascii")
+    return str(target)
+
+
+def prepare_image(args, row, work, config):
+    profile = row["profile"]
+    base, source = images.pinned_spec(profile["base_image"])
+    if args.image:
+        pinned, _ = images.pinned_spec(args.image)
+        os.environ["UCM_DAILY_IMAGE"] = pinned
+    else:
+        print("检查 A5 基础镜像，缺少时按 ARM64 摘要拉取", source)
+        images.image_metadata(base, source)
+        os.environ["ENGINE_IMAGE"] = base
+    site.inputs(config, "--shared")
+    if args.image:
+        return pinned
+    os.environ["UCM_DAILY_TOOLS_DIR"] = tools(work, args.tools_archive)
+    output = "kvclient-daily:trial-" + work.name.lower()
+    subprocess.run(["bash", "scripts/build-daily-image.sh", "plain"], check=True,
+                   env=dict(os.environ, OUTPUT_IMAGE=output))
+    image = subprocess.check_output(["docker", "image", "inspect", output, "--format", "{{.Id}}"],
+                                    text=True, timeout=30).strip()
+    return images.pinned_spec(image)[0]
+
+
+def save_trial(path, spec, row, model, image=None):
+    # Only --case selects a trial. The scheduled scope still comes from the unmodified suite.
+    spec.pop("enabled_cases", None)
+    if model:
+        checkpoints.bind(spec, row["profile"], model)
+    if image:
+        spec["images"][row["image"]] = image
+    with path.open("x", encoding="utf-8") as stream:
+        json.dump(spec, stream, indent=2)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("case")
+    parser.add_argument("environment")
+    parser.add_argument("--model", type=Path)
+    parser.add_argument("--tools-archive", type=Path)
+    parser.add_argument("--image")
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--plan", action="store_true")
+    action.add_argument("--check", action="store_true")
+    args = parser.parse_args()
+    work = ROOT.parent
+    if (not re.fullmatch(r"[a-z0-9-]+\.[a-zA-Z0-9_-]+", work.name)
+            or ROOT.name != "app" or (work / "nightly.json").exists()):
+        raise ValueError("请通过独立试跑部署包创建新的工作目录")
+    config = work / "nightly.json"
+    os.environ.update(UCM_INSTALL_CASE=args.case, UCM_INSTALL_ENVIRONMENT=args.environment,
+                      UCM_INSTALL_MODE="script", UCM_INSTALL_NIGHTLY="1", UCM_INSTALL_NOTIFY="off",
+                      UCM_DAILY_WHEEL_CHANNEL="nightly", UCM_NOTIFY_WHEN="off",
+                      UCM_AUTO_BUILD="0", UCM_RC_PUBLISH="0", UCM_INSTALL_WORK_ROOT=str(work),
+                      UCM_DOCKER_WORK_ROOT=str(work), UCM_DAILY_ARCHIVE=str(work / "reports/ucm-daily"))
+    defaults = plans.read(ROOT / "config/install-defaults.json")[args.environment]
+    os.environ["UCM_SHARED_HBM_RESERVE_GIB"] = str(defaults["shared_hbm_reserve_gib"])
+    spec = site.site_template("--shared")
+    name, cfg, row = site.bootstrap_case(spec)
+    site.validate_wheel_scope(cfg)
+    profile = row["profile"]
+    if name != args.case or "base_image" not in profile or profile.get("image_recipe"):
+        raise ValueError("本入口只支持已固定原生基础镜像的单用例")
+    print(f"{name} | {cfg['environment']} | script | Nightly | {profile['model']} | "
+          f"TP{profile['tensor_parallel_size']} DP{profile.get('data_parallel_size', 1)} | 共享联调，不通知、不发布")
+    command = [sys.executable, "-u", "scripts/daily/nightly.py", str(config), "--case", name, "--shared"]
+    if args.plan:
+        save_trial(config, spec, row, args.model, args.image)
+        return subprocess.call([*command, "--plan"])
+    for exe in ("docker", "npu-smi", "bash", "curl", "tar", "sha256sum"):
+        if not shutil.which(exe):
+            raise ValueError("缺少宿主机命令 " + exe)
+    model = checkpoint(args.model or row["model"])
+    print("核对权重与分词器", model)
+    preflight.check_model(dict(row, model=str(model)), name, "请用 --model 指定完整权重目录")
+    os.environ["UCM_MODEL"] = str(model)
+    image = prepare_image(args, row, work, config)
+    images.Catalog().prepare(image, None, profile, None)
+    save_trial(config, spec, row, model, image)
+    print(f"TRIAL_IMAGE={image}\nTRIAL_CONFIG={config}\nTRIAL_REPORT_ROOT={os.environ['UCM_DAILY_ARCHIVE']}")
+    with (work / "plan.json").open("x", encoding="utf-8") as stream:
+        subprocess.run([*command, "--plan"], stdout=stream, check=True)
+    plan = plans.read(work / "plan.json")
+    case = plan["cases"][name]
+    if not (plan["enabledCases"] == [name] and plan["mode"] == "script"
+            and plan["selection"]["source"] == "nightly" and plan["environment"] == args.environment
+            and case["model"] == str(model) and not case["exclusive"] and case["imagePinConfigured"]):
+        raise ValueError("预览计划与单用例 Nightly 配置不符")
+    if args.check:
+        command.append("--check")
+    os.execv(sys.executable, command)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError, tarfile.TarError) as exc:
+        print("本次试跑准备未完成", exc, file=sys.stderr)
+        sys.exit(2)

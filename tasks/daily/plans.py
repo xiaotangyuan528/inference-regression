@@ -134,9 +134,9 @@ def launch_binding(case, bindings, env):
     fields = {"model", "variant", "tensor_parallel_size"}
     for entry in variants:
         keys(entry, fields | {"image", "expert_parallel", "profile"}, "environment binding")
-        if not fields <= set(entry):
+        if not (fields <= set(entry) or set(entry) == {"model", "profile"}):
             raise ValueError("Incomplete environment binding")
-        if all(case.get(field) == entry[field] for field in fields):
+        if all(case.get(field) == entry.get(field) for field in fields):
             if selected is not None:
                 raise ValueError("Ambiguous environment binding")
             selected = entry
@@ -182,7 +182,9 @@ def compile_case(root, suite, name, defaults=None, *, environment=None, bindings
             case["resource_profile"] = read(beneath(folder, tuning))
         settings = case["resource_profile"]
         if isinstance(settings, dict):
-            for key in ("engine_options", "expert_parallel", "image_recipe"):
+            for key in ("engine_options", "expert_parallel", "image_recipe", "image", "base_image",
+                        "npu_count", "tensor_parallel_size", "data_parallel_size", "quantization",
+                        "reasoning_parser", "kv_ns_ids"):
                 if key in settings:
                     case[key] = settings.pop(key)
             if "image_recipe" in case and (case["engine"] != "vllm_ascend"
@@ -192,7 +194,7 @@ def compile_case(root, suite, name, defaults=None, *, environment=None, bindings
     for key in ("image", "model", "model_type", "dataset", "scenario"):
         if not isinstance(case[key], str) or not NAME.fullmatch(case[key]):
             raise ValueError(f"Invalid {key}")
-    for key in ("max_model_len", "max_answer_tokens", "npu_count", "tensor_parallel_size"):
+    for key in ("max_model_len", "max_answer_tokens", "npu_count", "tensor_parallel_size", "data_parallel_size"):
         if key in case and (type(case[key]) is not int or case[key] < 1):
             raise ValueError(f"Invalid {key}")
     if (case["max_answer_tokens"] >= case["max_model_len"] or type(case["expert_parallel"]) is not bool
@@ -210,9 +212,11 @@ def compile_case(root, suite, name, defaults=None, *, environment=None, bindings
     keys(case.get("runtime", {}), TIMINGS, "case runtime")
     if any(type(v) is not int or v <= 0 for v in case.get("runtime", {}).values()):
         raise ValueError("Runtime settings must be positive integers")
+    if "data_parallel_size" in case and not {"tensor_parallel_size", "npu_count"} <= case.keys():
+        raise ValueError("Data parallelism requires explicit TP and device count")
     if ("tensor_parallel_size" in case and "npu_count" in case
-            and case["tensor_parallel_size"] != case["npu_count"]):
-        raise ValueError("TP must match the requested device count")
+            and case["tensor_parallel_size"] * case.get("data_parallel_size", 1) != case["npu_count"]):
+        raise ValueError("TP × DP must match the requested device count")
     minima = case.get("minimum_deltas", {})
     scenario = read(beneath(root, "common", "scenarios", case["scenario"] + ".yaml"))
     keys(scenario, {"steps", "required"}, "scenario")
@@ -429,7 +433,8 @@ def identities(cfg, raw):
             case_hashes[name] = None
             continue
         profile = row["profile"]
-        deployment_fields = {"npu_policy", "runtime", "image_recipe", "image", "expert_parallel", "engine_options"}
+        deployment_fields = {"npu_policy", "runtime", "image_recipe", "image", "expert_parallel",
+                             "engine_options", "base_image", "kv_ns_ids", "data_parallel_size"}
         case_hashes[name] = digest({k: v for k, v in profile.items() if k not in deployment_fields})
         launch = {**cfg["defaults"], **row}
         spec = connector_adapters.artifact(profile)
@@ -443,6 +448,9 @@ def identities(cfg, raw):
                          expertParallel=profile["expert_parallel"], engineOptions=profile.get("engine_options"))
         if profile.get("image_recipe"):
             placement["imageRecipe"] = profile["image_recipe"]
+        for key in ("base_image", "kv_ns_ids", "data_parallel_size"):
+            if key in profile:
+                placement[key] = profile[key]
         if service:
             placement["service"] = row[service]
         if spec.interface:

@@ -30,7 +30,7 @@ from assembly import ExecutionInstance, expand_case
 import promotion
 import releases
 from evidence import decision_failure, document, service_context, verify_decisions
-from case_evidence import verify_run, verify_engine_args
+from case_evidence import verify_run, verify_engine_args, verify_store
 import preflight
 import public_downloads
 import host_paths
@@ -91,7 +91,9 @@ def verify_runtime(session, name, row, resources=None):
     expected["model_path"] = "/models/daily"
     if document(session / "case.json") != expected:
         raise ValueError("Running model profile differs from the selected case")
-    verify_engine_args(session / (session / "run-id").read_text().strip(), expected)
+    run = session / (session / "run-id").read_text().strip()
+    verify_engine_args(run, expected)
+    verify_store(run, expected)
     return framework
 
 
@@ -456,7 +458,8 @@ def describe_check(folder, env):
                   if env.get("UCM_AUTO_BUILD") == "1" else "当前未启用自动出包。"))
         if entry.get("resources"):
             data = entry["resources"]
-            print(f"IMAGE={data['image']} MODEL={data['model']} TP={data['tpSize']} "
+            dp = f"DP={data['dpSize']} " if data.get("dpSize", 1) > 1 else ""
+            print(f"IMAGE={data['image']} MODEL={data['model']} TP={data['tpSize']} {dp}"
                   f"VARIANT={data.get('modelVariant', 'default')}")
             if data.get("modelPath"):
                 print(f"模型路径 {data['modelPath']}，权重 {data['weightBytes'] / 2**30:.2f} GiB")
@@ -500,6 +503,10 @@ def preview(config, *, shared=False, options=None, env=None):
                 model=row["model"], checkpoint=profile.get("checkpoint", {}), modelType=profile["model_type"],
                 transferMode=profile.get("transfer_mode", "layerwise" if profile["layerwise"] else "block"),
                 devices=row.get("devices", cfg["defaults"]["devices"]),
+                tpSize=profile.get("tensor_parallel_size", len(row.get("devices", cfg["defaults"]["devices"]).split(","))),
+                dpSize=profile.get("data_parallel_size", 1), expertParallel=profile.get("expert_parallel"),
+                shmSize=row.get("shm_size", cfg["defaults"].get("shm_size")),
+                baseImage=profile.get("base_image"), kvNamespaces=profile.get("kv_ns_ids"),
                 exclusive=cfg["defaults"].get("exclusive", True),
                 minFreeHBMmb=row.get("min_free_hbm_mb", cfg["defaults"]["min_free_hbm_mb"]),
                 launchEnv=row.get("launch_env", {}), launchEnvSource=row.get("launch_env_source", {}),

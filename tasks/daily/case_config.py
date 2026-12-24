@@ -26,8 +26,8 @@ def resolve(case_id, model, devices, visible_count=None, variant=None, profile=N
         raise ValueError(f"Assigned {len(cards)} NPUs, but the runtime sees {visible_count}")
     if len(set(cards)) != len(cards) or len(cards) != case["npu_count"]:
         raise ValueError(f"{case_id} requires {case['npu_count']} distinct NPUs")
-    if case["tensor_parallel_size"] != len(cards):
-        raise ValueError("TP must match the assigned NPU count")
+    if case["tensor_parallel_size"] * case.get("data_parallel_size", 1) != len(cards):
+        raise ValueError("TP × DP must match the assigned NPU count")
     raw = (Path(model) / "config.json").read_bytes()
     model_config = json.loads(raw)
     if variant is None:

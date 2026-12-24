@@ -2,6 +2,8 @@
 vllm_ascend:
   image: vllm
   variants:
+    - model: DeepSeek-V4.1-Flash
+      profile: deepseek-v41-dp8
     - model: MiniMax-M2.7
       variant: w8a8
       tensor_parallel_size: 8

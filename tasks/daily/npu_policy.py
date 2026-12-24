@@ -9,6 +9,14 @@ LAUNCH_ENV = {
     "UCM_ASCEND_INIT": r"[01]",
     "HCCL_OP_EXPANSION_MODE": r"AIV|AI_CPU|HOST|CCU_SCHED",
     "HCCL_BUFFSIZE": r"[1-9][0-9]{0,4}",
+    "VLLM_USE_V2_MODEL_RUNNER": r"[01]",
+    "TASK_QUEUE_ENABLE": r"[01]",
+    "OMP_PROC_BIND": r"true|false",
+    "OMP_NUM_THREADS": r"[1-9][0-9]{0,2}",
+    "HCCL_CONNECT_TIMEOUT": r"[1-9][0-9]{0,4}",
+    "HCCL_EXEC_TIMEOUT": r"[1-9][0-9]{0,4}",
+    "VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS": r"[1-9][0-9]{0,4}",
+    "VLLM_ENGINE_READY_TIMEOUT_S": r"[1-9][0-9]{0,4}",
     "PYTORCH_NPU_ALLOC_CONF": r"expandable_segments:(True|False)",
 }
 
@@ -16,12 +24,14 @@ LAUNCH_ENV = {
 def settings(engine, tuning, resources, overrides):
     """A case can request a higher HBM floor, never relax site isolation or inject commands."""
     field, _ = BUDGETS[engine]
-    if not isinstance(tuning, dict) or set(tuning) - {field, "min_free_hbm_mb", "launch_env"}:
+    if not isinstance(tuning, dict) or set(tuning) - {field, "min_free_hbm_mb", "launch_env", "shm_size"}:
         raise ValueError("Invalid per-engine resource profile")
     validate(tuning)
     selected = {}
     if field in tuning:
         selected[field] = overrides.get(field, tuning[field])
+    if "shm_size" in tuning:
+        selected["shm_size"] = overrides.get("shm_size", tuning["shm_size"])
     if "min_free_hbm_mb" in tuning:
         floors = (resources["min_free_hbm_mb"], tuning["min_free_hbm_mb"])
         if any(type(v) is not int or v <= 0 for v in floors):

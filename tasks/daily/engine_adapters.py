@@ -20,17 +20,41 @@ class Engine:
     quant_flag: str = ""
 
 
-def engine_options(case):
-    """Allow only typed adapter options, never raw CLI arguments from profiles."""
+def option_groups(case):
+    """Closed set of vLLM options. Each group is checked separately on both starts."""
     if "engine_options" not in case:
-        return []
+        return
     options = case["engine_options"]
-    if (case["engine"] != "vllm_ascend" or not isinstance(options, dict)
-            or set(options) != {"fusion_ops_gmmswigluquant"}
-            or type(options["fusion_ops_gmmswigluquant"]) is not bool):
-        raise ValueError("无效的 engine_options，vLLM-Ascend 融合开关须为布尔值")
-    config = {"ascend_fusion_config": options}
-    return ["--additional-config", json.dumps(config, sort_keys=True, separators=(",", ":"))]
+    if case["engine"] != "vllm_ascend" or not isinstance(options, dict) or not options:
+        raise ValueError("Invalid vLLM-Ascend engine_options")
+    for key, value in options.items():
+        if key == "fusion_ops_gmmswigluquant" and type(value) is bool:
+            key, value = "additional_config", {"ascend_fusion_config": {key: value}}
+        elif key == "prefix_caching" and type(value) is bool:
+            yield ["--enable-prefix-caching" if value else "--no-enable-prefix-caching"]
+            continue
+        elif key in ("block_size", "max_num_batched_tokens") and type(value) is int and value > 0:
+            value = str(value)
+        elif key == "tokenizer_mode" and value == "deepseek_v41":
+            pass
+        elif (key == "engram_config" and isinstance(value, dict)
+              and set(value) == {"cpu_offload", "dp_shared_memory"}
+              and all(type(v) is bool for v in value.values())):
+            pass
+        elif (key == "speculative_config" and isinstance(value, dict)
+              and set(value) == {"method", "num_speculative_tokens", "enforce_eager"}
+              and value["method"] == "dspark" and value["enforce_eager"] is True
+              and type(value["num_speculative_tokens"]) is int and value["num_speculative_tokens"] > 0):
+            pass
+        else:
+            raise ValueError(f"Invalid vLLM-Ascend engine_options.{key}")
+        if isinstance(value, dict):
+            value = json.dumps(value, sort_keys=True, separators=(",", ":"))
+        yield ["--" + key.replace("_", "-"), value]
+
+
+def engine_options(case):
+    return [token for group in option_groups(case) for token in group]
 
 
 def validate_launch(case):
@@ -38,6 +62,8 @@ def validate_launch(case):
     engine = ENGINES[case["engine"]]
     variant = case.get("model_variant", case.get("variant", "default"))
     if (variant not in engine.variants or case.get("quantization") not in engine.quantizations
+            or ("data_parallel_size" in case and (case["engine"] != "vllm_ascend"
+                or type(case["data_parallel_size"]) is not int or case["data_parallel_size"] < 1))
             or (case.get("expert_parallel") and not engine.expert_flag)
             or (case.get("reasoning_parser") and not engine.parser_flag)):
         raise ValueError(f'{case["engine"]} 无法按声明的权重、量化、专家并行或解析器参数启动，请核对用例')
@@ -47,8 +73,10 @@ def required_flags(case):
     """Describe required option/value pairs independently of the generated command."""
     validate_launch(case)
     engine = ENGINES[case["engine"]]
-    if "engine_options" in case:
-        yield engine_options(case), "引擎配置"
+    for group in option_groups(case):
+        yield group, "引擎配置"
+    if "data_parallel_size" in case:
+        yield ["--data-parallel-size", str(case["data_parallel_size"])], "数据并行度"
     if case.get("tensor_parallel_size"):
         yield [engine.tp_flag, str(case["tensor_parallel_size"])], "并行度"
     if case.get("expert_parallel"):
@@ -67,9 +95,12 @@ def engine_args(case):
         "--tensor-parallel-size", str(case["tensor_parallel_size"]),
         "--max-model-len", str(case["max_model_len"]),
         "--max-num-seqs", "1",
-        "--enable-prefix-caching",
-        "--enforce-eager",
     ]
+    if "prefix_caching" not in case.get("engine_options", {}):
+        args.append("--enable-prefix-caching")
+    args.append("--enforce-eager")
+    if "data_parallel_size" in case:
+        args.extend(("--data-parallel-size", str(case["data_parallel_size"])))
     if case.get("reasoning_parser"):
         args.extend(("--reasoning-parser", case["reasoning_parser"]))
     if case["quantization"] is not None:
@@ -103,7 +134,7 @@ ENGINES = {
     "vllm_ascend": Engine(
         ("vllm", "vllm_ascend"), ("gpu_memory_utilization", "--gpu-memory-utilization"),
         vllm, "--tensor-parallel-size", variants=("default", "fp8", "w8a8"),
-        quantizations=(None, "ascend"), expert_flag="--enable-expert-parallel",
+        quantizations=(None, "ascend", "deepseek_v4_fp8"), expert_flag="--enable-expert-parallel",
         parser_flag="--reasoning-parser", quant_flag="--quantization"),
     "sglang": Engine(("sglang",), ("mem_fraction_static", "--mem-fraction-static"), sglang, "--tp-size"),
 }

@@ -37,9 +37,35 @@ def verify_engine_args(run, profile):
             raise ValueError(f"{phase} 专家并行与站点配置不符")
         for expected, label in checks:
             flag = expected[0]
+            if flag in ("--enable-prefix-caching", "--no-enable-prefix-caching") and sum(
+                    arg.split("=", 1)[0] in ("--enable-prefix-caching", "--no-enable-prefix-caching")
+                    for arg in args) != 1:
+                raise ValueError(f"{phase} 本地前缀缓存参数冲突")
             if (args.count(flag) != 1 or any(x.startswith(flag + "=") for x in args)
                     or args[args.index(flag):args.index(flag) + len(expected)] != expected):
                 raise ValueError(f"{phase} {label}参数与站点配置不符")
+
+
+def verify_store(run, expected):
+    if "kv_ns_ids" not in expected:
+        return
+    from fake_store import check_store
+    output = run / "output"
+    for phase in engine_logs(expected):
+        args = json.loads((output / (phase + "-argv.json")).read_text(encoding="utf-8"))
+        saved = output / (phase + "-ucm.yaml")
+        if args.count("--kv-transfer-config") != 1:
+            raise ValueError("Missing UCM transfer arguments")
+        transfer = json.loads(args[args.index("--kv-transfer-config") + 1])
+        if (transfer.get("kv_connector") != "DailyConnector"
+                or transfer["kv_connector_extra_config"]["UCM_CONFIG_FILE"] != str(saved)):
+            raise ValueError("UCM transfer configuration mismatch")
+        config = plans.read(saved)
+        connector, = config["ucm_connectors"]
+        store = connector["ucm_connector_config"]
+        check_store(store)
+        if (config.get("use_layerwise") is not False or store.get("kv_ns_ids") != expected["kv_ns_ids"]):
+            raise ValueError("FAWA store namespace or transfer mode mismatch")
 
 
 def verify_case(folder, name, row, candidate, *, kind, mode):
@@ -71,7 +97,7 @@ def verify_case(folder, name, row, candidate, *, kind, mode):
                    for key in ("engine", "model", "layerwise", "transfer_mode", "workflow", "acceptance",
                                "prompt", "report_version", "verifier_sha256", "suite", "npu_policy", "checkpoint", "image_recipe",
                                "minimum_deltas", "max_model_len", "max_answer_tokens", "reasoning_parser",
-                               "engine_options", "backend"))
+                               "engine_options", "backend", "data_parallel_size", "kv_ns_ids", "base_image"))
             or not re.fullmatch("sha256:[0-9a-f]{64}", image)
             or (session / "image-id.txt").read_text().strip() != image):
         raise ValueError("Case or pinned image mismatch")
@@ -90,6 +116,9 @@ def verify_case(folder, name, row, candidate, *, kind, mode):
     run = session / identifier
     if "tpSize" in resources and profile.get("tensor_parallel_size") != resources["tpSize"]:
         raise ValueError("Unexpected tensor parallel size")
+    if "data_parallel_size" in expected and resources.get("dpSize") != expected["data_parallel_size"]:
+        raise ValueError("Unexpected data parallel size")
+    verify_store(run, expected)
     verify_engine_args(run, dict(expected, tensor_parallel_size=profile["tensor_parallel_size"]))
     history = verify_run(run, name, expected, mode)
     if any(row.get(key) != value for key, value in history.items()):
