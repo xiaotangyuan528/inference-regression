@@ -547,7 +547,7 @@ python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 
 ### 制品组装与用例隔离方案
 
-**2026-12-25 · 方案已补充统一工作目录，待实施。** 当前先处理 TC-04。恢复时可说“继续制品组装与用例隔离方案，连同统一工作目录，按 P0、P1、P2 在独立分支一起实施”。开始前核对最新主线和 A5 现场结果。保持 A5 北京时间 03:00、Script、共享八卡、关闭通知、TC-02 → TC-01 的正式指派。保留现有 Workflow、Script 和 DSH 两条执行路径，不改出包仓。
+**2026-12-25 · 独立分支实施中。** 已对主线 `0f31e2d` 完成[五轮评审和基线验证](daily-assembly-review.md)。保持 A5 北京时间 03:00、Script、共享八卡、关闭通知、TC-02 → TC-01 的正式指派。保留现有 Workflow、Script 和 DSH 两条执行路径，不改出包仓。
 
 #### 组装与复用规则
 
