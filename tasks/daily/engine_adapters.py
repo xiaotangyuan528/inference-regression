@@ -29,7 +29,8 @@ def sglang_options(case, options):
         "kv_cache_dtype": ("fp8_e4m3",), "dtype": ("bfloat16",),
         "speculative_algorithm": ("DSPARK",), "speculative_draft_attention_backend": ("ascend",),
     }
-    flags = {"enable_dp_lm_head", "disable_multimodal", "disable_shared_experts_fusion"}
+    flags = {"enable_dp_lm_head", "disable_multimodal", "language_model_only",
+             "disable_shared_experts_fusion"}
     positive = {"page_size", "max_running_requests", "watchdog_timeout", "max_prefill_tokens",
                 "chunked_prefill_size", "speculative_num_draft_tokens", "speculative_dspark_block_size",
                 "attn_dp_size", "ep_size"}

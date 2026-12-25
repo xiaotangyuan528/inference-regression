@@ -259,6 +259,21 @@ class A5Trial(unittest.TestCase):
             with self.subTest(option=option), self.assertRaises(ValueError):
                 engine_adapters.validate_launch(dict(case, engine_options={**case["engine_options"], **option}))
 
+    def test_sglang_text_loading_is_an_explicit_profile_choice(self):
+        for mode in ("script", "dsh"):
+            cases = site(mode)["cases"]
+            for name, row in cases.items():
+                tokens = engine_adapters.engine_options(row["profile"])
+                self.assertEqual(tokens.count("--language-model-only"), int(name == "TC-04"))
+            other = cases["TC-05"]["profile"]
+            # No dependency on case ID, model or connector in the option renderer.
+            for key in ("language_model_only", "disable_multimodal"):
+                profile = dict(other, engine_options={key: True})
+                self.assertEqual(engine_adapters.engine_options(profile), ["--" + key.replace("_", "-")])
+            for invalid in ("true", 1, None):
+                with self.assertRaisesRegex(ValueError, "language_model_only"):
+                    engine_adapters.engine_options(dict(other, engine_options={"language_model_only": invalid}))
+
     def test_both_launch_commands_and_transfer_tampering(self):
         for name in NAMES:
             row = self.row(name)
@@ -287,6 +302,10 @@ class A5Trial(unittest.TestCase):
                     self.assertNotIn("--enable-hierarchical-cache", args)
                     linker = json.loads(args[args.index(flag)+1])
                     if name == "TC-04":
+                        self.assertEqual(args.count("--language-model-only"), 1)
+                        self.assertNotIn("--disable-multimodal", args)
+                        self.assertNotIn("--language-only", args)
+                        self.assertEqual(args[args.index("--moe-a2a-backend")+1], "deepep")
                         self.assertEqual(linker["load_mode"], "prefetch")
                         self.assertEqual(linker["linker_extra_config"]["load_mode"], "prefetch")
                         self.assertEqual(linker["prefetch_policy"], "wait_complete")
@@ -297,6 +316,14 @@ class A5Trial(unittest.TestCase):
                 argv = session / (phase + "-engine-argv.json")
                 argv.write_text(json.dumps(args))
             case_evidence.verify_engine_args(run, profile)
+            if name == "TC-04":
+                for which in ("write", "readback"):
+                    path = session / (which + "-engine-argv.json")
+                    original = path.read_text()
+                    path.write_text(original.replace("--language-model-only", "--disable-multimodal"))
+                    with self.assertRaises(ValueError):
+                        case_evidence.verify_engine_args(run, profile)
+                    path.write_text(original)
             args[args.index(flag)+1] = "{}"
             argv.write_text(json.dumps(args))
             with self.assertRaises(ValueError):

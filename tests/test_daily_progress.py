@@ -78,6 +78,19 @@ class Health(unittest.TestCase):
             code, stats = engine.wait(self.log, 0, 1, 10)
         self.assertEqual((code, stats["kvAvailableGiB"]), ("kv-cache-memory", -1.48))
 
+    def test_vision_backend_failure_precedes_secondary_process_exit(self):
+        error = ("ValueError: V4.1 vision supports TP/EP/DP and prefill CP without PP; "
+                 "MoE A2A requires MegaMoE (CUDA, or aiter MegaMoEv2 on ROCm without CP)")
+        warnings = "UserWarning: Triton is not supported on current platform\n" * 16
+        tail = "\nEOFError\nReceived sigquit from a child process.\nkill_process_tree called\n"
+        self.log.write_text(warnings + tail)
+        self.assertEqual(engine.diagnose(self.log, "engine-exited"), "engine-exited")
+        self.assertIsNone(engine.failure_code(warnings + error + tail))
+        self.log.write_bytes(b"x" * (engine.BLOCK - 32) + b"\n" + error.encode() + tail.encode())
+        detail = progress.details(self.run, "start", {})["failure"]
+        self.assertEqual(detail["code"], "vision-moe-backend")
+        self.assertNotIn("kill_process_tree", json.dumps(detail))
+
     def test_specific_triton_diagnosis_on_failure_only(self):
         markers = ("ValueError: Expected dtype ['fp16', 'fp32'] but got bf16\n"
                    "triton.compiler.errors.CompilationError: at 38:19:\n"

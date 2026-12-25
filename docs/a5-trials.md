@@ -102,6 +102,14 @@ TC-04 的旧成品 `f06603e5ec83` 在运行 `81fb019e-168f-4b0d-8538-0fc0e9f85ec
 
 TC-04 可用新版启动包加 `--image` 和上述完整 ID 复用成品。TC-05 需独立准备 UCM 成品。两组均需实测写入和重启回读。
 
+### 纯文本模型加载
+
+A5 的 `/home/tc04-a5.jf6tc4mu` 使用成品 `056056fd6858`、框架 `641bd7e3802c` 和 Script。单卡探测返回 `entry=image`、`DEVICE_PROBE=ready`，业务容器也打印了 `ASCEND_INIT=image`。Master 进入 Serving。运行 `c4db179a-5319-4c55-9646-acb7eb1c0366` 的 `output/write-engine.log` 第 339 行出现视觉编码器与 MoE A2A 不兼容的异常，其他七个进程同样失败。后续 `EOFError` 和父进程退出发生在这些异常之后。
+
+该版本的 [SGLang 模型配置](https://github.com/sgl-project/sglang/blob/bed7194cd1e4b8c4be9f5e6b9bb005459f645af1/python/sglang/srt/configs/model_config.py#L1335-L1347)把 `--disable-multimodal` 和 `--language-model-only` 分开处理。[视觉塔构建条件](https://github.com/sgl-project/sglang/blob/bed7194cd1e4b8c4be9f5e6b9bb005459f645af1/python/sglang/srt/models/deepseek_v4.py#L5207-L5221)使用[跳过视觉塔的判断](https://github.com/sgl-project/sglang/blob/bed7194cd1e4b8c4be9f5e6b9bb005459f645af1/python/sglang/srt/runtime_context.py#L562-L574)。本组只发文本请求，因此在[模型运行配置](../environments/profiles/a5/profile.deepseek-mooncake.yaml)启用 `language_model_only`，用引擎的原生能力跳过视觉塔，保留语言模型的 DeepEP。其他引擎和配置不受影响。涉及图像输入时需另行确认引擎及并行方式。
+
+复跑时检查 `output/write-engine-argv.json` 和 `output/readback-engine-argv.json` 均有 `--language-model-only` 和 `--moe-a2a-backend deepep`。仍须分别核对写入与重启回读的业务报告。
+
 ### 一次准备 TC-05 和 TC-04 的镜像
 
 在 A5 缓存好通过单卡检查的基础镜像后，使用同版启动包逐组执行 `--prepare-image`。两组共用基础镜像，Mooncake 组另建 Store。仅构建不会映射 NPU、读取模型、启动 Master 或下载 Nightly。保留各自的 `TRIAL_IMAGE` 及日志。

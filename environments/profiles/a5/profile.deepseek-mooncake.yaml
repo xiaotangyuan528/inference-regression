@@ -12,7 +12,8 @@ engine_options:
   ep_size: 8
   moe_a2a_backend: deepep
   enable_dp_lm_head: true
-  disable_multimodal: true
+  # This text workload needs no vision tower. DeepEP remains enabled for the language model.
+  language_model_only: true
   kv_cache_dtype: fp8_e4m3
   page_size: 128
   chunked_prefill_size: 8192
