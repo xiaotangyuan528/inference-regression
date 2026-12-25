@@ -10,7 +10,9 @@ A5 独立 Script 批次 `batch.yvjk_fhv`，运行 `c4db179a-5319-4c55-9646-acb7e
 
 SGLang 适配器支持按运行配置声明 `language_model_only: true`。A5 上的 DeepSeek 纯文本配置选用它，保留 DeepEP、Mooncake 和八卡并行参数。其他模型不自动继承该选项。Script 和 DSH 均按配置生成启动参数，首次启动和重启的归档都需包含该参数。没有修改引擎、权重、测试定义或正式站点。
 
-Linux 离线通过 522 项 Python、17 项 Node 测试及 Script、DSH 回环。用镜像版本的 SGLang 构造条件和模拟配置复现了旧参数的异常，验证新参数跳过视觉塔。完整 A5 加载与读写待实测。
+**当前独立试跑版** [20261225.5](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc03-05-a5-20261225.5) 对应 [`cec7ace1b795`](https://github.com/xiaotangyuan528/inference-regression/commit/cec7ace1b7951e87cc0a664b18f8aea1738b0427)。已从公开下载地址核对全部五份附件。[复用成品的命令](a5-trials.md#复用已构建的-tc-04-成品)和批量准备脚本均指向该版本。
+
+Linux 离线通过 522 项 Python、17 项 Node 测试及 Script、DSH 回环。用公开权重配置和镜像版本对应的 SGLang 源码离线核对架构名转换及视觉编码器的构造条件。模拟 A5 和 DeepEP 时，旧参数复现异常，新参数跳过视觉塔。完整 A5 加载与读写待实测。
 
 ### 2026-12-25　SGLang 成品复用镜像原始入口
 
@@ -20,7 +22,7 @@ A5 单卡对照确认，同一 TC-04 成品 `056056fd6858` 在框架覆盖入口
 
 对于任一环境的 `engines.<引擎>`，允许声明 `base_image` 和 `launch_env`。显式模型配置可以指定其他基础镜像。启动变量按环境资源、引擎、模型配置、站点资源的顺序覆盖。预览通过 `launchEnvSource` 标出实际来源。每条计划独立持有镜像信息，部署摘要包含最终镜像和启动变量。回归使用临时测试目录增加一个全新模型，验证无需登记模型绑定即可继承。另验证 SGLang 的非法启动变量不会阻止 vLLM 用例组装。
 
-**当前独立试跑版** [20261225.4](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc03-05-a5-20261225.4) 对应 [`641bd7e3802c`](https://github.com/xiaotangyuan528/inference-regression/commit/641bd7e3802cb9bdeeec61f6784a6c80bb9709c9)。公开下载的五份附件均已核对摘要。[复用成品的命令](a5-trials.md#复用已构建的-tc-04-成品)和批量准备脚本均指向该版本。Linux 离线通过 520 项 Python、17 项 Node 测试，Script 回环覆盖 11 步，DSH 两次回环分别完成 7 次和 12 次决策。启动包模拟 30 种情形，包含成品初始化失败时在启动模型前停止。
+**上版验证记录** [20261225.4](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc03-05-a5-20261225.4) 对应 [`641bd7e3802c`](https://github.com/xiaotangyuan528/inference-regression/commit/641bd7e3802cb9bdeeec61f6784a6c80bb9709c9)。公开下载的五份附件均已核对摘要。Linux 离线通过 520 项 Python、17 项 Node 测试，Script 回环覆盖 11 步，DSH 两次回环分别完成 7 次和 12 次决策。启动包模拟 30 种情形，包含成品初始化失败时在启动模型前停止。
 
 ### 2026-12-25　A5 的 SGLang 运行环境检查
 
