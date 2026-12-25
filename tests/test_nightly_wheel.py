@@ -318,6 +318,47 @@ class NightlyTests(unittest.TestCase):
             provider.select(1797868800, "a2", wait=20)
         sleep.assert_called_once_with(20)
 
+    def test_a5_timer_waits_through_0622_build_and_late_publish(self):
+        site = nightly.plans.load(ROOT / "config/a5-ucm-site.json")
+        start = 1798138800  # 2026-12-25 03:00 Asia/Shanghai
+        self.assertEqual(contract.business_date(start), "20261225")
+        elapsed = 0
+        attempts = []
+
+        def tick(seconds):
+            nonlocal elapsed
+            elapsed += seconds
+
+        def lookup(day, environment):
+            attempts.append((day, environment))
+            if elapsed < 3 * 3600 + 31 * 60 + 59:
+                raise provider.NotReady("尚未发布")
+            return {"repositories": {"wheel": {"status": "ready"}}}
+
+        with patch.object(provider, "resolve", side_effect=lookup), patch.object(provider.time, "sleep", tick), \
+                patch.object(provider.time, "monotonic", lambda: elapsed), redirect_stdout(io.StringIO()):
+            data = nightly.candidate_inputs.select(Selection(), {"wheel"}, ENV, self.root,
+                                                    site, False, {}, started=start, timed=True)
+        self.assertEqual(data["repositories"]["wheel"]["status"], "ready")
+        self.assertEqual(elapsed, 3 * 3600 + 40 * 60)
+        self.assertEqual(attempts, [("20261225", "a5")] * 23)
+
+    def test_only_timer_recovers_temporary_query_failures_and_stops_on_integrity_error(self):
+        with patch.object(provider, "resolve", side_effect=[
+                HTTPError(API, 502, "gateway", {}, None), TimeoutError(), ValueError("摘要不符")]), \
+                patch.object(provider.time, "sleep") as sleep, self.assertRaisesRegex(ValueError, "摘要"):
+            provider.select(1798138800, "a5", wait=18000, interval=600, env=ENV)
+        self.assertEqual([c.args[0] for c in sleep.call_args_list], [600, 600])
+        for error, wait in ((HTTPError(API, 503, "unavailable", {}, None), 0),
+                            (HTTPError(API, 401, "denied", {}, None), 18000),
+                            (HTTPError(API, 404, "missing", {}, None), 18000),
+                            (HTTPError(API, 503, "later", {"Retry-After": "900"}, None), 600),
+                            (OSError("local error"), 18000)):
+            with patch.object(provider, "resolve", side_effect=error), \
+                    patch.object(provider.time, "sleep") as sleep, self.assertRaises(type(error)):
+                provider.select(1798138800, "a5", wait=wait, env=ENV)
+            sleep.assert_not_called()
+
     def test_timer_uses_server_clock_for_quota_and_keeps_a_single_business_date(self):
         headers = {"Date": "Fri, 25 Dec 2026 02:00:00 GMT", "X-RateLimit-Remaining": "0",
                    "X-RateLimit-Reset": "1798164600"}

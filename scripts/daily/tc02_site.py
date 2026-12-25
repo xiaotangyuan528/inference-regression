@@ -364,6 +364,45 @@ def save_settings(target, raw, values, *, remove=()):
             temp.unlink(missing_ok=True)
 
 
+def nightly_window(path, wait, poll):
+    """Edit only the installed site's existing scheduling knobs. Never re-arm a timer."""
+    if not nightly_wheel.enabled(os.environ):
+        raise ValueError("仅适用于 Nightly 站点")
+    wait, poll = int(wait), int(poll)
+    if not 300 <= poll <= 600 or wait < poll:
+        raise ValueError("轮询需为 300 至 600 秒，等包时间至少覆盖一次轮询")
+    info = path.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+            or info.st_mode & 0o022 or info.st_nlink != 1):
+        raise ValueError("请检查 nightly.json 的文件类型、属主和权限")
+    original = path.read_bytes()
+    site = plans.read(path, original)
+    if site.get("version") != 2:
+        raise ValueError("仅支持版本 2 的 nightly.json")
+    changed = dict(site, build_wait_seconds=wait, build_poll_seconds=poll)
+    cfg = plans.site_config(changed)
+    validate_wheel_scope(cfg)
+    nightly_wheel.check_policy(os.environ, cfg["environment"])
+    rows = {k: {**cfg["defaults"], **cfg["cases"][k]} for k in nightly.matrix.enabled_cases(cfg)}
+    budget = nightly.batch_limits(rows, cfg)
+    if budget.get("remainingSeconds", 0) <= 0:
+        raise ValueError("等包和串行用例的总预算超出服务时限，请缩短等包时间")
+    if changed != site:
+        with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+            proposed = Path(tmp) / path.name
+            proposed.write_text(json.dumps(changed, indent=2, ensure_ascii=False) + "\n", encoding="utf8")
+            if info.st_gid != os.getegid():
+                os.chown(proposed, info.st_uid, info.st_gid)
+            proposed.chmod(stat.S_IMODE(info.st_mode))
+            if not os.path.samestat(info, path.lstat()) or path.read_bytes() != original:
+                raise ValueError("nightly.json 已变动，未覆盖")
+            with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".nightly-before-window-", delete=False) as saved:
+                saved.write(original)
+            print(f"WINDOW_BACKUP={saved.name}")
+            proposed.replace(path)
+    print(f"NIGHTLY_WINDOW=ready WAIT_SECONDS={wait} POLL_SECONDS={poll} 下次定时看护生效")
+
+
 def github_read(target, login):
     """Verify before replacing a site credential. Never take the token in argv or the environment."""
     raw = private_settings(target)
@@ -657,7 +696,7 @@ if __name__ == "__main__":
     try:
         action, filename, *args = sys.argv[1:]
         {"defaults": install_defaults, "site-inputs": site_inputs, "seed-site": seed_site, "verify": verify, "configure": configure, "settings": settings,
-         "check-upgrade": check_upgrade, "add-case": add_case, "github-read": github_read,
+         "check-upgrade": check_upgrade, "add-case": add_case, "github-read": github_read, "nightly-window": nightly_window,
          "init": init_tc02, "inputs": inputs}[action](Path(filename), *args)
     except Problems as exc:
         for issue in exc.issues:

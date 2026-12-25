@@ -97,6 +97,8 @@ bash /opt/inference-regression/deploy/daily/tc02.sh manual
 
 #### 2026 年 12 月 25 日首次正式调度
 
+12 月 24 日，[第 1 次构建](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51453079781)失败且发布步骤跳过。[第 2 次构建](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51493390931)由蓝区脚本单次触发并发布。同日 A5 只有一份公开包。12 月 25 日上午复核时，只有 GitHub 定时运行记录，蓝区每日 02:00 仍缺少长期运行回执。
+
 - 服务日志显示 `DISPATCHED=20261225`。A5 的 `ce18f9a` 版本启动 Script 批次 `batch.94c6sa33`。日志摘录没有时间戳，无法据此核定触发秒数。
 - 在 `release-selection` 阶段匿名 GitHub API 额度耗尽。结果为 `incomplete`，退出码 2，通知关闭。没有选定 Wheel，TC-02、TC-01 均未启动。现场证据为 `/home/kvclient-daily/reports/ucm-daily/batch.94c6sa33/summary.json` 对应的服务日志。
 - [构建 51677655695](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51677655695)于北京时间 06:22:45 创建并开始，[A5 第 1 版](https://github.com/xiaotangyuan528/unified-cache-management/releases/tag/kvclient-nightly/a5-develop-20261225)于 06:31:54 发布。即使额度充足，按 03:00 开始和默认 50 分钟等待，也会先超时。

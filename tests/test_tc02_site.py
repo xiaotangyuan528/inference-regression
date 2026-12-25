@@ -26,6 +26,50 @@ class Site(unittest.TestCase):
                         UCM_XIAOLUBAN_RECEIVER="user", UCM_XIAOLUBAN_TOKEN="example-token")
 
     @unittest.skipUnless(os.name == "posix", "Linux file owner and modes")
+    def test_nightly_window_edits_only_wait_policy_with_idempotent_backup(self):
+        path = self.folder / "nightly.json"
+        template = site.plans.read(ROOT / "config/a5-ucm-site.json")
+        original = {k: v for k, v in template.items() if k not in ("build_wait_seconds", "build_poll_seconds")}
+        raw = json.dumps(original).encode()
+        path.write_bytes(raw)
+        path.chmod(0o640)
+        env = {"UCM_DAILY_WHEEL_CHANNEL": "nightly"}
+        with patch.dict(os.environ, env, clear=True), contextlib.redirect_stdout(io.StringIO()) as out:
+            site.nightly_window(path, "18000", "600")
+            site.nightly_window(path, "18000", "600")
+        self.assertEqual(out.getvalue().count("WINDOW_BACKUP="), 1)
+        self.assertIn("NIGHTLY_WINDOW=ready", out.getvalue())
+        backup, = self.folder.glob(".nightly-before-window-*")
+        self.assertEqual(backup.read_bytes(), raw)
+        self.assertEqual(backup.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(path.stat().st_mode & 0o777, 0o640)
+        self.assertEqual(site.plans.read(path), template)
+        with contextlib.redirect_stdout(io.StringIO()) as plan:
+            self.assertEqual(site.nightly.preview(path, env=env), 0)
+        plan = json.loads(plan.getvalue())
+        self.assertEqual(plan["scheduledCases"], ["TC-02", "TC-01"])
+        self.assertEqual(plan["budget"]["buildWaitSeconds"], 18000)
+        self.assertEqual(plan["budget"]["configuredSeconds"], 37200)
+
+    @unittest.skipUnless(os.name == "posix", "Linux file owner and modes")
+    def test_nightly_window_rejects_wrong_channel_out_of_budget_or_non_regular_site(self):
+        path = self.folder / "nightly.json"
+        raw = (ROOT / "config/a5-ucm-site.json").read_bytes()
+        path.write_bytes(raw)
+        path.chmod(0o600)
+        for channel, wait, poll in (("candidate", "18000", "600"), ("nightly", "18000", "299"),
+                                    ("nightly", "18000", "601"), ("nightly", "299", "300"),
+                                    ("nightly", "70000", "600")):
+            with patch.dict(os.environ, {"UCM_DAILY_WHEEL_CHANNEL": channel}, clear=True), self.assertRaises(ValueError):
+                site.nightly_window(path, wait, poll)
+        link = self.folder / "link.json"
+        link.symlink_to(path)
+        with patch.dict(os.environ, {"UCM_DAILY_WHEEL_CHANNEL": "nightly"}, clear=True), self.assertRaises(ValueError):
+            site.nightly_window(link, "12000", "300")
+        self.assertEqual(path.read_bytes(), raw)
+        self.assertEqual(list(self.folder.glob(".nightly-before-window-*")), [])
+
+    @unittest.skipUnless(os.name == "posix", "Linux file owner and modes")
     def test_readonly_nightly_token_install_rotate_disable_and_rollback(self):
         config = self.folder / "nightly.json"
         config.write_bytes((ROOT / "config/a5-ucm-site.json").read_bytes())

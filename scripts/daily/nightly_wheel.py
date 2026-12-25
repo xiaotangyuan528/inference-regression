@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 from datetime import datetime
+from http.client import IncompleteRead
 from urllib.error import HTTPError
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -219,6 +220,10 @@ def select(started, environment, *, wait=0, interval=300, env=None):
     day = contract.business_date(started)
     deadline = time.monotonic() + wait
     reader = None
+    if env is not None:
+        identity = "configured" if env.get(nightly_github.TOKEN_FILE) else "anonymous"
+        print(f"NIGHTLY_QUERY={day} TARGET={environment} AUTH={identity} "
+              f"WAIT_SECONDS={wait} POLL_SECONDS={interval}", flush=True)
     while True:
         try:
             if reader is None and env is not None:
@@ -229,20 +234,34 @@ def select(started, environment, *, wait=0, interval=300, env=None):
         except NotReady as exc:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
+                if wait:
+                    raise NotReady(f"{exc}，等包窗口 {wait} 秒已结束，未启动用例") from None
                 raise
-            print(str(exc) + "，等待下一轮检查。", flush=True)
-            time.sleep(min(interval, remaining))
-        except HTTPError as exc:
+            seconds = min(interval, remaining)
+            print(f"{exc}，{seconds:.0f} 秒后再查，剩余窗口 {remaining:.0f} 秒。", flush=True)
+            time.sleep(seconds)
+        except (OSError, IncompleteRead) as exc:
             if env is None:
                 raise
-            seconds = nightly_github.retry_seconds(exc)
-            if seconds is None:
-                if exc.code in (403, 429) and (exc.headers or {}).get("X-RateLimit-Remaining") == "0":
-                    raise ValueError("GitHub API 额度已用完，无法确定恢复时间。请稍后重试") from None
+            http = isinstance(exc, HTTPError)
+            seconds = nightly_github.retry_seconds(exc) if http else None
+            remaining = deadline - time.monotonic()
+            if seconds is not None:
+                if seconds > remaining:
+                    raise ValueError(f"GitHub API 限流，当前等待时间不足。请至少 {seconds} 秒后重试") from None
+                reason = "GitHub API 限流"
+            elif http and exc.code in (403, 429) and (exc.headers or {}).get("X-RateLimit-Remaining") == "0":
+                raise ValueError("GitHub API 额度已用完，无法确定恢复时间。请稍后重试") from None
+            elif remaining > 0 and download.transient(exc):
+                # The short per-request retries are exhausted. Only the timer has a wait budget.
+                # Never replay rejected access, failed TLS checks or invalid release evidence.
+                if http and (exc.headers or {}).get("Retry-After"):
+                    raise
+                seconds = min(interval, remaining)
+                reason = f"GitHub HTTP {exc.code}" if http else "GitHub 连接暂时中断"
+            else:
                 raise
-            if seconds > deadline - time.monotonic():
-                raise ValueError(f"GitHub API 限流，当前等待时间不足。请至少 {seconds} 秒后重试") from None
-            print(f"GitHub API 限流，{seconds} 秒后重试 {day} 的 Nightly，尚未启动用例。", flush=True)
+            print(f"{reason}，{seconds:.0f} 秒后重试 {day} 的 Nightly，尚未启动用例。", flush=True)
             time.sleep(seconds)
 
 

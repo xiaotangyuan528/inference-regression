@@ -37,7 +37,7 @@ def problem(exc):
     # Never forward subprocess output, credential files, response bodies or signed URLs.
     if isinstance(exc, HTTPError):
         if exc.code == 403 and exc.headers and exc.headers.get("X-RateLimit-Remaining") == "0":
-            return "GitHub API 请求次数已用完，请在额度恢复后重试。蓝区出包可用 delivery.py --build"
+            return "GitHub API 请求次数已用完，请在额度恢复后重试。查询限流无法判断是否已有包。"
         return f"GitHub HTTP {exc.code}"
     issue = network_issue(exc)
     if issue:

@@ -40,7 +40,21 @@ systemd-run --wait --pipe --quiet -p EnvironmentFile=/etc/ucm-daily/daily.env -p
 
 只有正式定时批次会等待。遇到 GitHub API 限流时，使用响应中的 `Retry-After` 或 GitHub 的 `Date` 与 `X-RateLimit-Reset` 计算剩余时间。恢复时间超出等待窗口时，批次记为未完成。身份验证、版本或摘要错误不会触发换包。
 
-共享代理限流和出包延迟要分别处理。站点默认等待 3,000 秒。如果需要保留 03:00 的启动时间并允许等到 08:00，可在 `/etc/ucm-daily/nightly.json` 顶层设置 `"build_wait_seconds": 18000`、`"build_poll_seconds": 600`。这两个值只调整等包窗口和查询间隔，手动执行和预检仍立即返回当前结果。取包日期始终按本批开始时的北京时间固定。
+### A5 缺包处理
+
+先看 `NIGHTLY_QUERY` 的日期、机型和等待秒数。账号用量以 `NIGHTLY_API=authenticated` 的返回值为准。查不到发布记录时，先区分限流、未发布和校验失败。查询限流不能证明需要重新构建。
+
+通用站点默认等待 3,000 秒。[A5 双用例示例](../config/a5-ucm-site.json)设置为 18,000 秒，每 600 秒查一次。已有 Nightly 站点如需采用相同设置，可在宿主机执行以下命令。
+
+```bash
+bash /opt/inference-regression/deploy/daily/tc02.sh nightly-window 18000 600
+```
+
+命令打印 `WINDOW_BACKUP` 后只更新本站 `nightly.json` 的 `build_wait_seconds` 和 `build_poll_seconds`，重复执行相同设置不会重复备份。恢复原值可用原来的设置重新运行，或在服务空闲时恢复备份。只调整选包阶段，03:00 的排期保持不变。手动执行和预检不等待发包。
+
+定时选择只认本批开始时的北京时间日期和指定机型。包未发布、发布任务尚在运行、临时网络故障或有明确恢复时间的限流都在同一窗口内重试。认证失败、权限不足、证书或摘要不符直接停止。若窗口结束仍未拿到合格包，记录 `incomplete`，不执行用例、不回退旧包。取到当天最高序号并验证后，两个用例共用这一份制品。
+
+补包由出包方在蓝区执行 [dispatch_nightly.py --run](https://github.com/xiaotangyuan528/unified-cache-management/blob/1dc3d5763b3322e43687be36c51406c9931fba5a/.github/kvclient/dispatch_nightly.py#L196-L254)。在构建中或已发布时不重复派发。手动 Nightly 留空 `daily_date` 会允许另发一版，仅用于明确要求重建的情况。A5 只读账号不需要出包权限。
 
 ### A5 新站点与已有站点
 
