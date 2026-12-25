@@ -4,6 +4,16 @@
 
 ## 01 目标与当前进展
 
+### 2026-12-25　A5 五组模型核对与 Mooncake 正式接入边界
+
+[模型检查入口](../scripts/daily/inspect_models.py)从用例清单编译所有配置，只读取站点的环境与模型路径。检查主模型规格、量化描述、分词器、索引和 safetensors 文件头。TC-01 和 TC-04 分别核对引擎要求，复用同一目录的分片扫描。任何一组不完整都会继续检查其余组。该入口不分配设备，不触发 Workflow，也不将文件检查计为功能通过。
+
+公开的 [GLM-5.3 W8A8](https://modelscope.cn/models/Eco-Tech/GLM-5.3-w8a8) 与 [W8A8C8](https://modelscope.cn/models/Eco-Tech/GLM-5.3-w8a8c8) 配置内容相同，主权重量化类型均为 `W8A8_DYNAMIC`，大小均约 712 GiB。后者另含 71 条注意力 KV 量化标记。TC-05 使用普通 ModelSlim W8A8，不能只看名字、文件总量或主类型。核对实际导出时只用注意力 KV 标记判断，单有 indexer 标记不代表 KV 量化。三份 GLM 真实元数据核对与 511 项 Python、17 项 Node、两组 DSH 本地回环均已完成，A5 实际文件完整性待现场检查。
+
+**正式接入前的约束**　正式分支的定时入口目前只允许 Wheel 站点。TC-03 的 rc4 插件不能当作当日 Wheel 的结果。接入前需独立处理插件版本与 Store、临时 Master 生命周期和每类制品的失败隔离。A5 的既有 TC-02 → TC-01 站点指派、03:00 排期和出包仓保持原样。
+
+**Mooncake 过渡方案，尚未启用**　合入社区前可按日解析 [nrj868/Mooncake 的 develop](https://github.com/nrj868/Mooncake/tree/develop)，将一次选中的 Store 提交、KV Client 源码、编译环境与配置作为构建输入。仅在输入变化时重建相应产物。TC-03 和 TC-04 共享版本对，各自保留推理基础镜像。12 月 25 日核对时已验证的 `80cfb69d` 与 develop 的 `1aec3291` 插件接口头文件内容相同，源码树不同。当前清单要求插件与 Store 的 Mooncake 提交一致。新版本缺失或构建失败时记录对应组未完成，禁止把历史版本冒充新版本。正式合入后再评估官方来源及交付方式。
+
 ### 2026-12-25　TC-03 首轮实机通过，TC-04 和 TC-05 复用 P250 基础镜像
 
 - **TC-03**　A5 独立 Script 试跑 `a34a45f5-8676-4666-b070-c5a8ce14d097` 使用 vLLM-Ascend、GLM-5.3-Flash W8A8_MXFP8、Mooncake 插件 rc4 和 KV Client FAKE。写入 4/4、重启回读 5/5，验证到本轮文件和外部命中。成品镜像为 `sha256:8ff03a60b2dd8fc2b9c9aaef7420989be504313ff563d626a02df830537c2991`。详见[首轮凭据](a5-trials.md#tc-03-的-a5-首轮凭据)。这组待复跑，未修改现有定时服务。

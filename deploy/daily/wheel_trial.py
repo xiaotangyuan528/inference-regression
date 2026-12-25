@@ -28,9 +28,29 @@ def unpack(package, work, settings):
     return app
 
 
+def inspect_models(package, settings):
+    """An inventory kit never enters the inference launcher, even with no arguments."""
+    with tempfile.TemporaryDirectory(prefix="kv-models-") as tmp:
+        app = unpack(package, Path(tmp), settings)
+        print("MODEL_FRAMEWORK=" + settings["commit"], flush=True)
+        return subprocess.call([sys.executable, "-I", "-B", "-u", str(app / "scripts/daily/inspect_models.py"),
+                                settings["environment"], *sys.argv[1:]])
+
+
 def main():
     if sys.version_info < (3, 9):
         raise ValueError("需要 Python 3.9 或以上版本")
+    os.umask(0o077)
+    for key in list(os.environ):
+        if ((key.startswith("UCM_") and key != "UCM_CA_BUNDLE") or key.startswith("GIT_")
+                or key in {"GH_TOKEN", "GITHUB_TOKEN", "HARNESS_ALLOW_INSECURE_TLS", "PYTHONPATH",
+                           "ENGINE_IMAGE", "OUTPUT_IMAGE"}):
+            os.environ.pop(key)
+    os.environ.update(GIT_TERMINAL_PROMPT="0", PYTHONDONTWRITEBYTECODE="1")
+    with zipfile.ZipFile(sys.argv[0]) as package:
+        settings = json.loads(package.read("trial.json"))
+        if settings["case"] is None:
+            sys.exit(inspect_models(package, settings))
     parser = argparse.ArgumentParser(description="独立运行一个 Docker 用例，不修改当前站点或定时器")
     parser.add_argument("--work-root", type=Path, help="本次独立工作目录的父目录")
     parser.add_argument("--model", type=Path, help="模型根目录或包含 config.json 的权重目录")
@@ -48,17 +68,9 @@ def main():
         parser.error("复用成品镜像无需指定工具归档或镜像缓存")
     if args.probe_device and (args.tools_archive or args.model):
         parser.error("单卡验证无需 --model 或 --tools-archive")
-    os.umask(0o077)
-    for key in list(os.environ):
-        if ((key.startswith("UCM_") and key != "UCM_CA_BUNDLE") or key.startswith("GIT_")
-                or key in {"GH_TOKEN", "GITHUB_TOKEN", "HARNESS_ALLOW_INSECURE_TLS", "PYTHONPATH",
-                           "ENGINE_IMAGE", "OUTPUT_IMAGE"}):
-            os.environ.pop(key)
-    os.environ.update(GIT_TERMINAL_PROMPT="0", PYTHONDONTWRITEBYTECODE="1")
     if not shutil.which("git"):
         raise ValueError("缺少 git")
     with zipfile.ZipFile(sys.argv[0]) as package:
-        settings = json.loads(package.read("trial.json"))
         parent = args.work_root or Path(settings["parent"])
         if not parent.is_absolute() or not parent.is_dir():
             raise ValueError("请用 --work-root 指定已存在的绝对目录")

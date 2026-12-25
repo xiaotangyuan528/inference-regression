@@ -16,6 +16,12 @@ def modelslim(folder, profile, method, nested):
         raise ValueError(f"量化配置与 {profile} 不符，请检查 config.json")
     raw = desc.read_bytes()
     data = json.loads(raw)
+    # Both GLM W8A8 and W8A8C8 exports declare W8A8_DYNAMIC for the weights.
+    # A separate attention KV scheme is not part of the plain W8A8 profile.
+    if profile == "modelslim" and isinstance(data, dict) and any(
+            key.endswith(".self_attn.quant_type") and value in ("INT8_DYNAMIC", "INT8")
+            for key, value in data.items()):
+        raise ValueError("发现 INT8 KV 缓存量化标记（C8），当前配置需要普通 W8A8 权重")
     if not isinstance(data, dict) or data.get("model_quant_type") not in allowed:
         raise ValueError(f"quant_model_description.json 中的 model_quant_type 与 {profile} 不符")
     weights = [v for k, v in data.items() if k.endswith(".weight")]
