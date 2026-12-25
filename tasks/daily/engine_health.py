@@ -12,6 +12,7 @@ import time
 MESSAGES = {
     "sglang-kernel-symbol": "SGLang 的 libsgl_kernel_npu.so 存在未解析符号，请核对镜像内 torch、torch-npu 和 sgl-kernel-npu 的配套版本",
     "ascend-hybm-load": "CANN E39011，设备加载 cann-hybm-compat.tar.gz 失败，请核对镜像和宿主机驱动的兼容性",
+    "ascend-soc-init": "CANN aclInit 507008，获取 SoC 版本失败，请核对镜像入口、CANN 初始化和设备挂载",
     "ascend-runtime-context": "NPU 初始化失败，运行时没有可用的设备上下文，请检查此前的 CANN 和驱动日志",
     "kv-cache-memory": "KV cache memory exhausted during engine startup. KV 缓存分配失败",
     "ascend-host-register": "KV Client 主机内存映射失败，CANN 107000 参数校验错误，请检查锁页标志及设备指针",
@@ -56,6 +57,8 @@ BLOCK = 128 * 1024
 HYBM_FAILURE = re.compile(r"\bE39011\b[^\r\n]{0,160}Failed to load the package cann-hybm-compat\.tar\.gz\b", re.I)
 CONTEXT_FAILURE = re.compile(r"\baclrtGetMemInfo\b[^\r\n]{0,180}\berror code is 107002\b", re.I)
 KERNEL_SYMBOL = re.compile(r"\b(?:OS|Import)Error:[^\r\n]{0,320}\blibsgl_kernel_npu\.so:\s*undefined symbol:")
+ACL_INIT_UNSUPPORTED = re.compile(r"\baclInit,\s*error code is 507008\b")
+SOC_FAILURE = re.compile(r"Failed to obtain the SOC version\b|init SoC version failed\b", re.I)
 
 
 def bounded_text(path, *, tail=False):
@@ -79,6 +82,7 @@ def diagnose(path, fallback=None):
         return fallback
     flags = set()
     context_failure = False
+    acl_unsupported = soc_failure = False
     markers = {"ValueError: Expected dtype ['fp16', 'fp32'] but got bf16",
                "swiglu_quant.py", "tl.sigmoid(x1)", "triton.compiler.errors.CompilationError"}
     try:
@@ -100,6 +104,10 @@ def diagnose(path, fallback=None):
                     return "ascend-hybm-load"
                 if KERNEL_SYMBOL.search(text):
                     return "sglang-kernel-symbol"
+                acl_unsupported |= bool(ACL_INIT_UNSUPPORTED.search(text))
+                soc_failure |= bool(SOC_FAILURE.search(text))
+                if acl_unsupported and soc_failure:
+                    return "ascend-soc-init"
                 context_failure |= bool(CONTEXT_FAILURE.search(text))
                 flags.update(m for m in markers if m in text)
                 if flags == markers:

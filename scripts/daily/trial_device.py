@@ -52,7 +52,7 @@ for module in modules:
 """
 
 
-def command(image, physical, cidfile, label, *, imports=(), native=False):
+def command(image, physical, cidfile, label, *, imports=(), native=False, base=False):
     if not re.fullmatch(r"sha256:[0-9a-f]{64}", image) or not re.fullmatch(r"[0-9]+", physical):
         raise ValueError("设备探测需要固定镜像 ID 和单个物理卡号")
     args = ["docker", "run", "--rm", "--network", "none", "--cidfile", str(cidfile),
@@ -65,9 +65,12 @@ def command(image, physical, cidfile, label, *, imports=(), native=False):
     for item in ("/usr/local/dcmi", "/usr/local/bin/npu-smi", "/etc/hccn.conf"):
         if Path(item).exists():
             args.extend(["-v", f"{item}:{item}:ro"])
-    # Retain the vendor entrypoint for a base image. For a finished image use
-    # the same Python environment as the harness, without the vendor entrypoint.
-    entry = [image, "python3"] if native else ["--entrypoint", "python", image]
+    # Keep the stock base check. Probe the prepared image through the same Bash
+    # and Python as the case, with the initialization supplied by its ENTRYPOINT.
+    if native:
+        entry = [image, "python3"] if base else [image, "/bin/bash", "-c", 'exec python "$@"', "probe"]
+    else:
+        entry = ["--entrypoint", "python", image]
     program = PROBE + IMPORT_PROBE if imports else PROBE
     return [*args, *entry, "-B", "-u", "-c", program, *imports]
 
@@ -86,14 +89,15 @@ def cleanup(cidfile, label):
         subprocess.run(["docker", "rm", "--force", cid], check=True, timeout=30)
 
 
-def probe(work, image, devices, *, imports=(), native=False):
+def probe(work, image, devices, *, imports=(), native=False, base=False):
     physical = devices.split(",")[0]
-    stem = "base-device-probe" if native else "device-probe"
+    stem = "base-device-probe" if base else "device-probe"
     log = work / (stem + ".log")
     cidfile = work / (stem + ".cid")
     label = uuid.uuid4().hex
-    args = command(image, physical, cidfile, label, imports=imports, native=native)
-    print(f"DEVICE_PROBE=start host={physical} image={image} log={log}", flush=True)
+    args = command(image, physical, cidfile, label, imports=imports, native=native, base=base)
+    entry = "image" if native else "direct"
+    print(f"DEVICE_PROBE=start host={physical} image={image} entry={entry} log={log}", flush=True)
     with log.open("xb") as stream:
         try:
             result = subprocess.run(args, stdout=stream, stderr=subprocess.STDOUT, timeout=180)

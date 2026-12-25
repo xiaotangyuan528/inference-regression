@@ -74,7 +74,7 @@ TC-04 和 TC-05 共用 [SGLang 昇腾镜像](https://ascend.github.io/sglang/) �
 | `cann9.2.0-950-B091` | 1.5.0.dev20261217 | `06ea849906c4` | 未实测 |
 | `cann9.3.0-950-20261216` | 1.3.1 | `58002122a796` | HYBM 与 TC-01 的样本一致，本站点未导入 |
 | `cann9.3.0.P250-950-20261222.post1` | 1.5.0.dev20261220 | `7ab14e119ee4` | 单卡能读显存，基础镜像和成品均无法加载 NPU 算子 |
-| **`cann9.3.0.P250-950-20261222`** | 1.5.0.dev20261220 | `7ab14e119ee4` | Torch 2.15 候选，需在 A5 验证基础镜像和两份成品 |
+| **`cann9.3.0.P250-950-20261222`** | 1.5.0.dev20261220 | `7ab14e119ee4` | 原始入口下基础镜像和 TC-04 成品的单卡显存及算子导入通过。TC-05 成品待验 |
 | `cann9.3.0.P250-950-20261223` | 1.5.0.dev20261220 | `7ab14e119ee4` | 未实测 |
 
 ### 先验证 SGLang 运行环境
@@ -93,6 +93,14 @@ TC-04 的旧成品 `f06603e5ec83` 在运行 `81fb019e-168f-4b0d-8538-0fc0e9f85ec
 - 先用 `--probe-device` 验证基础镜像。用原始入口初始化分配的第一张卡，读取显存后实际导入 `sglang.launch_server`、`sglang.srt.model_loader` 和 `sgl_kernel_npu`。日志在 `TRIAL_WORK/base-device-probe.log`。未启动 HTTP 服务，未加载权重。
 - 成品验证用 `--image` 加完整 ID 和 `--probe-device`。通过基础镜像标签和工具、连接器检查后，在成品 Python 环境复查同样的导入。日志在 `TRIAL_WORK/device-probe.log`。两组的成品分开核对。不要通过 `TORCH_USE_RTLD_GLOBAL`、预加载其他镜像的动态库或改动测试断言来使镜像通过。
 - 通过时每个模块都有一行 `DEVICE_IMPORT=ready`，最后出现 `DEVICE_PROBE=ready`。缺少任何一项、显存值异常或进程非零退出时停止。本检查不证明模型推理或缓存读写通过。
+
+### 成品镜像初始化
+
+本轮 A5 工作目录为 `/home/tc04-a5.xm36chbt`。基础镜像 `0b962524e50f` 的 `base-device-probe.log` 显示显存可读，三个模块均已导入。成品 `sha256:056056fd6858763e1a9877f4c0681de574565e7f867a7c33365f94a41d5cd723` 沿用相同入口及 HYBM 文件。旧启动包覆盖成品的 ENTRYPOINT，`device-probe.log` 显示在 `torch.npu.set_device(0)` 内发生 `aclInit 507008` 和 `Failed to obtain the SOC version`。同一个成品使用原生入口执行 Bash 和 Python，返回 `HBM_OK (131564331008, 132338679808)`、`KERNEL_OK`。该对照未启动推理。
+
+按 [SGLang 对应版本的说明](https://github.com/sgl-project/sglang/blob/bed7194cd1e4b8c4be9f5e6b9bb005459f645af1/docs/cookbook/autoregressive/DeepSeek/DeepSeek-V4_1.mdx#L124-L129)，该镜像的入口负责初始化 CANN 和 ATB。两个 A5 SGLang 环境配置指定 `launch_env.UCM_ASCEND_INIT: image`。基础、成品单卡检查和用例容器由镜像入口执行传入命令。检查日志会出现 `entry=image`，用例容器启动时会出现 `ASCEND_INIT=image`。限定所选镜像的入口需能转交传入的命令。其他配置仍可使用 `"0"` 直接运行或 `"1"` 手工加载原有工具链。
+
+TC-04 可用新版启动包加 `--image` 和上述完整 ID 复用成品。TC-05 需独立准备 UCM 成品。两组均需实测写入和重启回读。
 
 ### 一次准备 TC-05 和 TC-04 的镜像
 

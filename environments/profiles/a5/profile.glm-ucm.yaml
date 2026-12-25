@@ -24,5 +24,6 @@ engine_options:
   disable_shared_experts_fusion: true
   watchdog_timeout: 1800
 launch_env:
+  UCM_ASCEND_INIT: image
   HCCL_BUFFSIZE: "1000"
   PYTORCH_NPU_ALLOC_CONF: "expandable_segments:True"

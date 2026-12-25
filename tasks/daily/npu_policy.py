@@ -6,7 +6,8 @@ from engine_adapters import ENGINES
 BUDGETS = {name: engine.memory for name, engine in ENGINES.items()}
 FIELDS = {"exclusive", "launch_env", *(field for field, _ in BUDGETS.values())}
 LAUNCH_ENV = {
-    "UCM_ASCEND_INIT": r"[01]",
+    # 0 keeps the direct shell, 1 sources the legacy toolkit, image delegates to the vendor ENTRYPOINT.
+    "UCM_ASCEND_INIT": r"[01]|image",
     "HCCL_OP_EXPANSION_MODE": r"AIV|AI_CPU|HOST|CCU_SCHED",
     "HCCL_BUFFSIZE": r"[1-9][0-9]{0,4}",
     "VLLM_USE_V2_MODEL_RUNNER": r"[01]",

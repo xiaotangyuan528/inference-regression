@@ -77,14 +77,17 @@ class DeviceTrial(unittest.TestCase):
     def test_sglang_vendor_and_finished_import_the_same_modules_without_loader_overrides(self):
         self.assertEqual(manual_trial.ENGINES["sglang"].device_imports, SG_MODULES)
         self.assertEqual(manual_trial.ENGINES["vllm_ascend"].device_imports, ())
-        for native in (True, False):
-            cmd = self.simulate(HBM + IMPORTED, imports=SG_MODULES, native=native)
-            self.assertEqual("--entrypoint" not in cmd, native)
+        for base in (True, False):
+            cmd = self.simulate(HBM + IMPORTED, imports=SG_MODULES, native=True, base=base)
+            self.assertNotIn("--entrypoint", cmd)
+            start = cmd[cmd.index(IMAGE):cmd.index("-B")]
+            expected = [IMAGE, "python3"] if base else [IMAGE, "/bin/bash", "-c", 'exec python "$@"', "probe"]
+            self.assertEqual(start, expected)
             self.assertNotIn("TORCH_USE_RTLD_GLOBAL", str(cmd))
             self.assertNotIn("LD_PRELOAD", str(cmd))
             self.assertNotIn("--env-file", cmd)
             self.assertNotIn("--privileged", cmd)
-            program = cmd.index("-c") + 1
+            program = cmd.index("-c", cmd.index("-B")) + 1
             npu = Mock()
             npu.mem_get_info.return_value = 131586052096, 132338679808
             output = io.StringIO()
@@ -106,7 +109,7 @@ class DeviceTrial(unittest.TestCase):
                 self.simulate(sample, rc, imports=SG_MODULES)
             (self.work / "device-probe.log").unlink()
         with self.assertRaisesRegex(ValueError, "libsgl_kernel_npu.so.*未解析符号") as error:
-            self.simulate(HBM + "private\n" + SYMBOL, 1, imports=SG_MODULES, native=True)
+            self.simulate(HBM + "private\n" + SYMBOL, 1, imports=SG_MODULES, native=True, base=True)
         self.assertNotIn("private", str(error.exception) + self.stdout.getvalue())
         self.assertNotIn("DEVICE_PROBE=ready", self.stdout.getvalue())
         log = self.work / "base-device-probe.log"
@@ -114,6 +117,22 @@ class DeviceTrial(unittest.TestCase):
         self.assertIsNone(engine_health.failure_code(SYMBOL))
         log.write_text(SYMBOL.replace("libsgl_kernel_npu", "libother"))
         self.assertEqual(engine_health.diagnose(log, "engine-exited"), "engine-exited")
+
+    def test_soc_init_diagnostic_needs_both_acl_code_and_device_message(self):
+        acl = "RuntimeError: NPU function error: aclInit, error code is 507008\n"
+        soc = "[Error]: Failed to obtain the SOC version.\n"
+        with self.assertRaisesRegex(ValueError, "aclInit 507008.*SoC.*入口") as error:
+            self.simulate(acl + "private\n" + soc, 1, imports=SG_MODULES, native=True)
+        self.assertNotIn("private", str(error.exception) + self.stdout.getvalue())
+        self.assertNotIn("DEVICE_PROBE=ready", self.stdout.getvalue())
+        log = self.work / "device-probe.log"
+        self.assertEqual(engine_health.diagnose(log, "engine-exited"), "ascend-soc-init")
+        self.assertIsNone(engine_health.failure_code(acl + soc))
+        for partial in (acl, soc, acl.replace("aclInit", "aclrtOther") + soc):
+            log.write_text(partial)
+            self.assertEqual(engine_health.diagnose(log, "engine-exited"), "engine-exited")
+        log.write_text(acl + "x" * engine_health.BLOCK + "\n[Init][Version]init SoC version failed.")
+        self.assertEqual(engine_health.diagnose(log), "ascend-soc-init")
 
     def test_hybm_error_precedes_secondary_context_failure(self):
         with self.assertRaisesRegex(ValueError, "E39011.*cann-hybm-compat"):
@@ -171,7 +190,8 @@ class DeviceTrial(unittest.TestCase):
                 (self.work / "device-probe.log").unlink()
 
     def test_probe_gates_build_and_reused_images(self):
-        row = {"profile": {"engine": "sglang", "base_image": {"id": BASE, "source": SOURCE}}}
+        row = {"profile": {"engine": "sglang", "base_image": {"id": BASE, "source": SOURCE}},
+               "launch_env": {"UCM_ASCEND_INIT": "image"}}
         config = self.work / "nightly.json"
         args = SimpleNamespace(prepare_image=False, image=None, image_cache=None, probe_device=True)
         with patch.dict(os.environ), patch.object(manual_trial, "prepare_base"), \
@@ -180,7 +200,7 @@ class DeviceTrial(unittest.TestCase):
                 patch.object(manual_trial.images.Catalog, "prepare") as prepare:
             for store in (None, "c" * 40):
                 self.assertIsNone(manual_trial.prepare_image(args, row, self.work, config, "4,5", store))
-                probe.assert_called_with(self.work, BASE, "4,5", imports=SG_MODULES, native=True)
+                probe.assert_called_with(self.work, BASE, "4,5", imports=SG_MODULES, native=True, base=True)
             inputs.assert_not_called()
             prepare.assert_not_called()
             args.probe_device = False
@@ -201,10 +221,11 @@ class DeviceTrial(unittest.TestCase):
             args.prepare_image = False
             probe.side_effect = None
             self.assertEqual(manual_trial.prepare_image(args, row, self.work, config, "0"), IMAGE)
-            probe.assert_called_once_with(self.work, IMAGE, "0", imports=SG_MODULES, native=False)
+            probe.assert_called_once_with(self.work, IMAGE, "0", imports=SG_MODULES, native=True, base=False)
 
     def test_fresh_image_checks_both_environments_and_build_only_uses_no_device(self):
-        row = {"profile": {"engine": "sglang", "base_image": {"id": BASE, "source": SOURCE}}}
+        row = {"profile": {"engine": "sglang", "base_image": {"id": BASE, "source": SOURCE}},
+               "launch_env": {"UCM_ASCEND_INIT": "image"}}
         args = SimpleNamespace(prepare_image=False, image=None, image_cache=None,
                                probe_device=False, tools_archive=None)
         with patch.dict(os.environ), patch.object(manual_trial, "prepare_base"), \
@@ -221,5 +242,5 @@ class DeviceTrial(unittest.TestCase):
                     image = manual_trial.prepare_image(args, row, self.work, self.work / "config", "3,5", store)
                     self.assertEqual(image, IMAGE)
                     self.assertEqual(probe.call_args_list, [] if build_only else [
-                        call(self.work, BASE, "3,5", imports=SG_MODULES, native=True),
-                        call(self.work, IMAGE, "3,5", imports=SG_MODULES)])
+                        call(self.work, BASE, "3,5", imports=SG_MODULES, native=True, base=True),
+                        call(self.work, IMAGE, "3,5", imports=SG_MODULES, native=True)])

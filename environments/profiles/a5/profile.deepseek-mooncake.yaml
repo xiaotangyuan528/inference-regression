@@ -28,6 +28,7 @@ engine_options:
   speculative_num_draft_tokens: 6
   watchdog_timeout: 1800
 launch_env:
+  UCM_ASCEND_INIT: image
   SGLANG_RAGGED_VERIFY_MODE: static
   SGLANG_HICACHE_MOONCAKE_REUSE_TE: "0"
   ASCEND_USE_FIA: "1"

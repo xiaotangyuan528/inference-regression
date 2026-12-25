@@ -144,7 +144,14 @@ cleanup_host_container() {
     timeout --kill-after=5s 40s docker stop --time 20 "${BASH_REMATCH[1]}" || echo 'Check this session for residual resources' >&2
   fi
 }
-"${watchdog[@]}" docker run "${args[@]}" --label "kvclient.daily.run=$id" --entrypoint /bin/bash "$image" -c '
+# With an initializing image ENTRYPOINT, /bin/bash must be its command, not its replacement.
+case ${UCM_ASCEND_INIT:-0} in
+  image) launch=("$image" /bin/bash) ;;
+  0|1) launch=(--entrypoint /bin/bash "$image") ;;
+  *) echo 'UCM_ASCEND_INIT must be 0, 1 or image' >&2; exit 2 ;;
+esac
+printf 'ASCEND_INIT=%s\n' "${UCM_ASCEND_INIT:-0}"
+"${watchdog[@]}" docker run "${args[@]}" --label "kvclient.daily.run=$id" "${launch[@]}" -c '
   set -eu
   if [[ ${UCM_ASCEND_INIT:-0} == 1 ]]; then
     set +u

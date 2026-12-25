@@ -15,6 +15,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/daily"))
 import manual_trial
+import matrix
 import cache_evidence as evidence
 import case_config
 import case_evidence
@@ -94,6 +95,25 @@ class A5Trial(unittest.TestCase):
         for name in NAMES:
             self.assertNotIn("weight_format", a2["cases"][name]["profile"])
         self.assertNotIn("transfer_mode", a2["cases"]["TC-04"]["profile"])
+
+    def test_only_opted_in_images_keep_their_entrypoint_in_both_modes(self):
+        inputs = dict(UCM_ASCEND_INIT="1", UCM_DAILY_WHEEL_BASE="https://example.org/wheel",
+                      UCM_DAILY_MOONCAKE_BASE="https://example.org/plugin",
+                      UCM_DAILY_MC_SHA="c" * 40, UCM_DAILY_SDK_SHA="d" * 40)
+        for mode in ("script", "dsh"):
+            cfg = site(mode)
+            for name, row in cfg["cases"].items():
+                effective = {**cfg["defaults"], **row, "mooncake": "/tmp/mooncake.json"}
+                env = matrix.case_environment(name, effective, inputs)
+                if name in ("TC-04", "TC-05"):
+                    self.assertEqual(env["UCM_ASCEND_INIT"], "image")
+                    self.assertEqual(row["launch_env_source"]["UCM_ASCEND_INIT"], "profile")
+                else:
+                    self.assertNotIn("UCM_ASCEND_INIT", env)
+        row = dict(self.row("TC-04"), mooncake="/tmp/mooncake.json")
+        for bad in ("bash", "image -c", "IMAGE", True):
+            with self.subTest(value=bad), self.assertRaisesRegex(ValueError, "launch_env"):
+                matrix.case_environment("TC-04", dict(row, launch_env={"UCM_ASCEND_INIT": bad}), inputs)
 
     def test_imported_sglang_base_needs_no_tag_or_registry_download(self):
         for name in ("TC-04", "TC-05"):

@@ -60,6 +60,28 @@ exit 125
         self.assertFalse((session / "notification.json").exists())
         return record
 
+    def test_image_entrypoint_preserves_command_order_and_selected_strategy(self):
+        for mode in ("script", "dsh"):
+            for init in ("image", "0", "1"):
+                with self.subTest(mode=mode, init=init):
+                    self.env.update(UCM_BATCH_MODE=mode, UCM_ASCEND_INIT=init)
+                    self.invoke(125, mode)
+                    self.index.unlink()
+                    args = (self.root / "args").read_text()
+                    image = self.env["UCM_DAILY_IMAGE"]
+                    if init == "image":
+                        self.assertNotIn("--entrypoint", args)
+                        self.assertIn(f"\n{image}\n/bin/bash\n-c\n", args)
+                    else:
+                        self.assertIn(f"\n--entrypoint\n/bin/bash\n{image}\n-c\n", args)
+                    self.assertTrue(args.endswith(f"\ndaily\n{mode}\n"))
+                    self.assertEqual("\nUCM_DSH_API_KEY\n" in args, mode == "dsh")
+
+    def test_unknown_init_does_not_run_a_container(self):
+        self.env["UCM_ASCEND_INIT"] = "bad"
+        self.invoke(2)
+        self.assertFalse((self.root / "args").exists())
+
     def test_build_context_is_limited_and_cli_test_is_offline(self):
         self.stub("docker", """
 case "$1" in
