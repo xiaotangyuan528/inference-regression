@@ -2,7 +2,9 @@
 
 **A5 双用例每日看护**　[追加 TC-01 或首次安装](docs/a5-ucm-daily.md) · [站点配置](config/a5-ucm-site.json)。先运行 MiniMax 逐层读写，再运行 DeepSeek 整 Block 读写，每批只取一份 A5 Nightly Wheel。[查看进度](docs/a5-ucm-daily.md#查看当前进度) · [确认账号取包](docs/nightly-wheel.md#验证最近一批是否用了站点令牌) · [北京时间排期](docs/beijing-schedule.md)。
 
-**MiniMax-M2.7 每日看护**　[在 A5 上运行 TC-02](docs/tc02-a5-nightly.md) · [出包与取包规则](docs/nightly-wheel.md) · [下载 install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261225.4/install.py)。使用 `python3 install.py --verify-nightly --environment a5` 在本机检查当日 A5 包。A2 使用 `--environment a2`。预检和手动执行在缺包时停止。正式定时服务可按配置等待，启用补包的 A5 站点还会核对是否需要触发一次构建。
+**A5 三用例独立联调**　[一键试跑与查看结果](docs/a5-assembly-trial.md) · [组装与隔离设计](docs/daily-harness-design.md#制品组装与用例隔离方案)。TC-02、TC-01 复用当天 Nightly Wheel，TC-03 独立取固定 Mooncake 插件。按北京时间和批次归档，正式站点的指派和排期保持不变。
+
+**MiniMax-M2.7 每日看护**　[在 A5 上运行 TC-02](docs/tc02-a5-nightly.md) · [出包与取包规则](docs/nightly-wheel.md) · [下载 install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261225.4/install.py)。使用 `python3 install.py --verify-nightly --environment a5` 在本机检查当日 A5 包。A2 使用 `--environment a2`。预检和手动执行遇到缺包时，对应制品的使用方直接报未完成。正式定时服务可按配置等待，启用补包的 A5 站点还会核对是否需要触发一次构建。
 
 **A5 首次安装**　使用下载并核对过的 Release 安装器，执行 `python3 install.py --nightly --environment a5 --mode script --notify off --import-https-proxy-if-set`。新装、升级共用同一份归档和框架提交，默认不启用定时器。历史 rc13 已在 A5 手动验证写入 4/4、回读 6/6，参见[问题复盘与证据](docs/tc02-a5-trial.md)。
 

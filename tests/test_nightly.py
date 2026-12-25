@@ -329,7 +329,7 @@ class Nightly(unittest.TestCase):
                 model["text_config"] = dict(text, model_type=shape["text_model_type"])
             else:
                 model.update(text)
-        if variant == "fp8" or case.get("quantization") == "deepseek_v4_fp8":
+        if variant == "fp8" or case.get("quantization") == "deepseek_v4_fp8" or case.get("weight_format") == "deepseek_fp8":
             model.update(quantization_config=dict(quant_method="fp8"))
         if case.get("weight_format") in {"w8a8_mxfp8", "modelslim"}:
             method = "W8A8_MXFP8" if case["weight_format"] == "w8a8_mxfp8" else "W8A8_DYNAMIC"
@@ -390,6 +390,13 @@ class Nightly(unittest.TestCase):
                 (output / (task + "-engine.log")).write_bytes(raw.encode())
                 evidence.update(callbacks=cache_evidence.range_events(raw), engine_log_span=[0, len(raw.encode())])
                 observed.update(metrics={cache_evidence.EXTERNAL: 3})
+            elif case.get("weight_format") and case.get("transfer_mode") == "direct_prefetch":
+                evidence["callbacks"] = ["prefetch-save" if task == "write" else "prefetch-load"]
+            elif case.get("weight_format") and case.get("transfer_mode") == "direct_batch_write_layer_load":
+                layers = case["checkpoint"]["num_hidden_layers"]
+                evidence["callbacks"] = ["direct-save"] if task == "write" else [
+                    f"direct-load:{rank}:{layers}:{layer}"
+                    for rank in range(case["tensor_parallel_size"]) for layer in range(layers)]
             nightly.save(folder / "io.json", evidence)
             nightly.save(folder / "observations.json", observed)
         self.write_model(case, Path(env["UCM_MODEL"]), env["UCM_DAILY_MODEL_VARIANT"])
@@ -397,12 +404,20 @@ class Nightly(unittest.TestCase):
                                        variant=env["UCM_DAILY_MODEL_VARIANT"], profile=case)
         profile["model_path"] = "/models/daily"
         nightly.save(session / "case.json", profile)
+        if profile.get("transfer_mode") == "direct_prefetch":
+            import plugin
+            plugin.install(output)
         for engine in ("write-engine", "readback-engine"):
             argv = (engine_args(profile) if profile["engine"] == "vllm_ascend" else
                     ["--tp-size", str(profile["tensor_parallel_size"]), *nightly.npu_policy.arguments(profile)])
             if profile.get("transfer_mode") == "layerwise_ranges":
                 import connector_adapters
                 argv += connector_adapters.vllm_transfer(profile, output, {}, {})
+            if profile.get("transfer_mode") == "direct_prefetch":
+                import launch_case
+                linker_env = dict(MC_EXTERNAL_STORE_PLUGIN=str(output / "runtime/plugin" / plugin.PLUGIN),
+                                  UCM_MOONCAKE_CONFIG=env["UCM_MOONCAKE_CONFIG"])
+                argv = launch_case.command(profile, output, "18081", {}, linker_env)
             if "kv_ns_ids" in profile or (profile["connector"] == "ucm" and profile.get("weight_format")):
                 import fake_store
                 import launch_case

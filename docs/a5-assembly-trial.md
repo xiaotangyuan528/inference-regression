@@ -1,0 +1,59 @@
+# A5 混合制品与用例隔离验收
+
+使用[独立试跑包](https://github.com/xiaotangyuan528/inference-regression/releases/tag/a5-assembly-20261225.1)和[包内指派](../config/trials/a5-assembly.json)。代码提交为 `34c1d0d9123425e0b02104e9da7a368722d2c2d1`。现有正式站点仍在北京时间 03:00 执行 TC-02 → TC-01。独立试跑不会升级 `/opt/inference-regression`、修改 `/etc/ucm-daily`、调整主机时钟或改变正式排期。
+
+| 顺序 | 模型 | 引擎与连接器 | 取包要求 | 写入和回读检查 |
+|---|---|---|---|---|
+| TC-02 | MiniMax-M2.7 W8A8 | vLLM-Ascend、UCM | 当天 A5 Nightly Wheel | 4 + 6 |
+| TC-01 | DeepSeek-V4.1-Flash | vLLM-Ascend、UCM | 与 TC-02 版本和文件摘要相同 | 5 + 6 |
+| TC-03 | GLM-5.3-Flash W8A8 MXFP8 | vLLM-Ascend、Mooncake | 固定插件 0.1.0rc4，独立 Master | 4 + 5 |
+
+三组都使用 FAKE。每组单独创建容器，挂载固定镜像对应的权重与本组制品。按同一组的写入数据做重启回读。运行 `scripts/daily/manual_batch.py` 和 `nightly.py`，经 `scripts/run-a2-docker-daily.sh` 执行相同的 Workflow。Script 顺序执行，不需要 DSH 网关。DSH 的回环证据见[评审记录](daily-assembly-review.md)，本包仅验收 Script。
+
+## 在 A5 上启动
+
+以 root 在已安装的 A5 宿主机执行。请在共享八卡可用、远离正式批次的时间段运行。正式服务正在执行时命令会退出。此包复用本地三份成品镜像、模型、站点代理、证书与只读取包凭据。不会构建镜像或补触发 Nightly。临时服务名固定，正在运行时重复提交会被 systemd 拒绝。
+
+```bash
+systemd-run --collect --expand-environment=no --unit=kvclient-a5-assembly -p EnvironmentFile=/etc/ucm-daily/daily.env -p UMask=0077 /bin/bash -euo pipefail -c '
+case $(systemctl show -p ActiveState --value kvclient-daily.service) in inactive|failed) ;; *) echo "正式看护忙，未启动试跑"; exit 2;; esac
+root=${UCM_DOCKER_WORK_ROOT:-/home/kvclient-daily}
+[[ "$root" == /* && "$root" != / && "$(realpath -m -- "$root/packages")" == "$root/packages" ]]
+mkdir -p -- "$root/packages"
+cd "$(mktemp -d "$root/packages/accept.XXXXXXXX")"
+curl -q -fLsS --cacert "$UCM_CA_BUNDLE" --proto "=https" --proto-redir "=https" --retry 3 -o run-a5-assembly.pyz https://github.com/xiaotangyuan528/inference-regression/releases/download/a5-assembly-20261225.1/run-a5-assembly.pyz
+echo "8f91e0f63379abdc1144e733f4a6df58c893839dd44c03f714e934677ffb3a0b  run-a5-assembly.pyz" | sha256sum -c -
+echo "KIT=$PWD/run-a5-assembly.pyz"
+exec /usr/bin/python3 -I -B -u run-a5-assembly.pyz --run
+'
+```
+
+看到 `Running as unit` 表示任务已经交给 systemd。断开终端后仍会执行。用下面的命令查看进度。按 Ctrl+C 只退出查看。
+
+```bash
+journalctl -u kvclient-a5-assembly.service -n 50 -f -o cat
+```
+
+只想看静态计划时，将启动命令末行的 `--run` 改成 `--plan`。要检查模型、镜像、设备和取包元数据，可改成 `--check`。这两种操作均不会启动模型。预览日期受主机时钟影响，执行和预检会用受信 HTTPS 返回的 GitHub 时间核对北京时间日期。
+
+## 如何验收
+
+运行结束后，提取最近一次提交的关键日志。查看日志不需要凭据。
+
+```bash
+journalctl -u kvclient-a5-assembly.service --no-pager -o cat | awk '
+/^Started / {s=""}
+/^(KIT=|TRIAL_FRAMEWORK=|TRIAL_CASES=|BATCH_REPORT=|TRIAL_NIGHTLY_DATE=|DAILY_MODE=|NIGHTLY_API=|NIGHTLY=|Verified |Running TC-|RUN_ID=|\[TC-0[123]\] 各步骤耗时|批次未完成|DAILY_STATUS=|TRIAL_REVIEW=|正式看护忙|kvclient-a5-assembly.service:|run-a5-assembly.pyz:)/ {s=s $0 ORS}
+END {printf "%s",s}'
+```
+
+1. 核对 `TRIAL_FRAMEWORK`、`TRIAL_CASES` 和 `DAILY_MODE=script`。预期实际执行三组，每组有自己的运行 ID。
+2. 必须同时看到 `DAILY_STATUS=passed`、`SERVICE_EXIT=0`、`TRIAL_REVIEW.status=verified` 和 `caseStatus=passed`。单独的 `verified` 只说明证据匹配，失败批次也可以存有完整证据。
+3. 在 `TRIAL_REVIEW.runs` 中，TC-02 和 TC-01 的 `artifact` 为 `wheel`，版本、源码及文件摘要一致。TC-03 为 `mooncake`，版本 `0.1.0rc4`，文件摘要 `2312f8b693b417cab8f6e2dcd793a5265e9ab74401d994a078df6357d9c5f892`，Store 提交 `80cfb69d8e04fc5a1c0c3ddcda628b95fbc1fb1c`。不同制品的源码可以不同。
+4. `functionalEvidence` 和 `resourcesReleased` 均包含全部三组，`trial=true`、`resourcePolicy=shared`、`notification=disabled`、`rc=not-applicable`。这是共享联调，正式定时接入和 RC 放行需另行确认。
+
+报告保存在 `BATCH_REPORT` 指向的 `summary.json`。例如 `/home/kvclient-daily/2026-12-26/trial-140000-abcdefgh/` 中有三个用例目录。各组的 `report.json` 记录自己的阶段和制品，`work/daily.*/<runId>/output` 存放原始证据。使用独立归档盘时，以日志中的实际路径为准。试跑启动包支持在动作后增加 `--work-root /data/kvclient-daily` 指定完整工作目录。正式站点的配置方法见[工作目录](daily-harness-design.md#制品组装与用例隔离方案)。
+
+如果当天 Wheel 还未发布，手动试跑不会等包、退回昨天或触发补包，TC-03 仍可运行。若插件、模型或一组容器出错，查看对应组的 `phase` 和 `error`。健康组可继续，整批保留失败。定时看护的等包和补触发策略只作用于已明确启用该能力的正式 A5 定时批次。
+
+重查证据时，使用启动日志中的 `KIT` 全路径和汇总 JSON 中的 `batch` 字段。运行 `/usr/bin/python3 -I -B "$KIT" --report "$BATCH"` 前需将这两个变量设为本轮值。若工作目录不同，还需指定本次试跑相同的 `--work-root`。复核不重新执行推理。

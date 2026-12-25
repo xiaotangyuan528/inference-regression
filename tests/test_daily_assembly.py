@@ -97,12 +97,15 @@ class Mixed(unittest.TestCase):
         host.plan["candidates"] = dict(wheel=self.wheel, mooncake=dict(lock=digest(host.plugin_raw)))
         self.feed.calls.clear()
 
-    def a5_site(self, *, wheel=None, free=(123000,) * 6):
+    def a5_site(self, *, wheel=None, free=(123000,) * 6, names=None):
         from test_trial_budget import host as npu_info
         self.site = plans.read(ROOT / "config/trials/a5-assembly.json")
+        if names:
+            self.site["enabled_cases"] = list(names)
         cfg = plans.site_config(self.site)
         for name, row in cfg["cases"].items():
-            if name in NAMES:
+            if name in self.site["enabled_cases"]:
+                self.site["images"].setdefault(row["image"], "sha256:" + digest(name.encode()))
                 folder = self.host.root / Path(row["model"]).name
                 folder.mkdir(exist_ok=True)
                 checkpoints.bind(self.site, row["profile"], str(folder))
@@ -222,6 +225,56 @@ class Mixed(unittest.TestCase):
                 for name in NAMES:
                     self.assertTrue((self.folder / name / "report.json").is_file())
                     self.assertEqual(Path(report["cases"][name]["session"]).parent, self.folder / name / "work")
+
+    def test_a5_all_profiles_share_two_inputs_and_keep_five_independent_receipts(self):
+        names = [*NAMES, "TC-04", "TC-05"]
+        self.env["UCM_SHARED_HBM_RESERVE_GIB"] = "8"
+        self.a5_site(names=names, free=[121000] * 20)
+        for mode in ("script", "dsh"):
+            self.site["mode"] = mode
+            self.calls.clear()
+            with self.subTest(mode=mode):
+                report = self.launch()
+                self.assertEqual(report["executionOrder"], names)
+                self.assertEqual(self.calls, names)
+                self.assertEqual(len({row["runId"] for row in report["cases"].values()}), 5)
+                self.assertEqual(set(report["repositories"]), {"wheel", "mooncake"})
+                self.assertEqual(len([u for u in self.downloads if u.endswith(".whl")]), 1)
+                self.assertEqual(len([u for u in self.downloads if u.endswith(".tar.gz")]), 1)
+                self.assertEqual(report["budget"]["configuredSeconds"], 66000)
+                self.assertEqual(report["budget"]["remainingSeconds"], 6000)
+                review = batch_view.review(self.folder, report)
+                self.assertEqual((review["status"], review["caseStatus"]), ("verified", "passed"), review)
+                self.assertEqual(review["functionalEvidence"], names)
+                self.assertEqual(review["resourcesReleased"], names)
+                self.assertEqual(review["rc"], "not-applicable")
+
+    def test_failed_master_preflight_and_low_memory_do_not_cancel_other_consumers(self):
+        names = [*NAMES, "TC-04", "TC-05"]
+        self.env["UCM_SHARED_HBM_RESERVE_GIB"] = "8"
+        self.a5_site(names=names, free=[121000] * 4 + [100000] + [121000] * 5)
+        self.failures["TC-02"] = ValueError("unavailable model")
+        attempts = []
+
+        def isolated(image, path, receipt, **kwargs):
+            attempts.append(path)
+            if len(attempts) == 1:
+                raise OSError("master not ready")
+            return self.master(image, path, receipt, **kwargs)
+
+        with patch.object(batch_cases.mooncake_master, "master", side_effect=isolated):
+            report = self.launch(2)
+        self.assertEqual([p.parent.parent.name for p in attempts], ["TC-03", "TC-04"])
+        self.assertEqual(self.calls, ["TC-01", "TC-04"])
+        self.assertEqual({k: v["phase"] for k, v in report["cases"].items()}, {
+            "TC-02": "preflight", "TC-01": "passed", "TC-03": "master-start",
+            "TC-04": "passed", "TC-05": "configuration"})
+        self.assertIn("100000 MiB", report["cases"]["TC-05"]["error"])
+        self.assertTrue(report["cases"]["TC-04"]["master"]["removed"])
+        self.assertEqual(report["status"], "incomplete")
+        review = batch_view.review(self.folder, report)
+        self.assertEqual((review["status"], review["caseStatus"]), ("verified", "incomplete"), review)
+        self.assertEqual(review["functionalEvidence"], self.calls)
 
     def test_check_never_downloads_or_starts_master_or_inference(self):
         result = self.launch(check=True)
