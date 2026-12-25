@@ -1,8 +1,14 @@
 # 核心功能每日构建守护 Harness 方案与进展
 
-更新于 2026-12-24 · [用例清单与接入规范](../testcases/README.md) · [A2 部署与验收](nightly.md) · [A5 联调记录](tc02-a5-trial.md) · [其余四组的 A2 权重选择](a2-model-feasibility.md) · [历史验证记录](daily-evidence-history.md) · [框架解耦审查与实施清单](daily-decoupling-review.md)
+更新于 2026-12-25 · [用例清单与接入规范](../testcases/README.md) · [A2 部署与验收](nightly.md) · [A5 联调记录](tc02-a5-trial.md) · [其余四组的 A2 权重选择](a2-model-feasibility.md) · [历史验证记录](daily-evidence-history.md) · [框架解耦审查与实施清单](daily-decoupling-review.md)
 
 ## 01 目标与当前进展
+
+### 2026-12-25　TC-03 首轮实机通过，TC-04 和 TC-05 复用 P250 基础镜像
+
+- **TC-03**　A5 独立 Script 试跑 `a34a45f5-8676-4666-b070-c5a8ce14d097` 使用 vLLM-Ascend、GLM-5.3-Flash W8A8_MXFP8、Mooncake 插件 rc4 和 KV Client FAKE。写入 4/4、重启回读 5/5，验证到本轮文件和外部命中。成品镜像为 `sha256:8ff03a60b2dd8fc2b9c9aaef7420989be504313ff563d626a02df830537c2991`。详见[首轮凭据](a5-trials.md#tc-03-的-a5-首轮凭据)。这组待复跑，未修改现有定时服务。
+- **TC-04 和 TC-05**　A5 已载入 SGLang `cann9.3.0.P250-950-20261222.post1`，0 号卡返回 `HBM_OK`。[试跑包 20261225.1](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc03-05-a5-20261225.1)按源码 `ae182745f345` 和完整镜像 ID 复用该基础环境。两组的成品分开构建，TC-04 还需与插件匹配的 Store。[批量准备脚本](../deploy/daily/prepare-trial-images.sh)只触发镜像准备，单组失败不会拦住另一组。TC-04 复用 TC-01 权重，TC-05 需要完整版 GLM-5.3 的 W8A8 ModelSlim 权重。
+- **验证边界**　全量离线 505 项 Python、17 项 Node、两组 DSH 本地回环通过。三组试跑的 21 个隔离场景通过。使用公开附件和模拟 Docker 验证双镜像构建及任一组下载失败。仅 TC-03 新增了实际推理证据。试跑用 `manual_trial.py → nightly.py → Docker → Script Workflow`，DSH 和正式每日指派保持不变。
 
 ### 2026-12-24　TC-03、TC-04 共用的 Mooncake 镜像依赖安装
 
@@ -25,7 +31,7 @@ A5 的 TC-04 独立试跑在构建 Mooncake Store 镜像时中止。APT 已下�
 |---|---|
 | **目标** | 1. 每日使用最新源码对应的候选包验证 KV Client 核心功能，失败时可定位到版本、请求和步骤。<br>2. 在已有执行能力内，新增、停用或删除用例只改测试目录。不同环境复用同一套调度、执行、验收和归档机制。 |
 | **进展** | A5 已跑通 TC-02 和 TC-01，按站点指派串行执行。通用套件仍默认只启用 TC-02。TC-03、TC-04、TC-05 通过独立 Script 入口进行验证，尚未加入该站点每日任务。 |
-| **下一步计划** | **[P0 · 五组用例接入](#p0-五组用例接入每日看护)**　先在 A5 用修复版试跑 TC-04，然后核对两组 GLM 权重并试跑 TC-03 和 TC-05。每组先验证读写，再固定成品镜像并复跑，最后更新站点指派。 |
+| **下一步计划** | **[P0 · 五组用例接入](#p0-五组用例接入每日看护)**　复用成品复跑 TC-03，在 A5 逐组验证 TC-04 和 TC-05。每组先验证读写，再固定成品镜像并复跑，最后更新站点指派。 |
 | **待决策** | [A2 与 A5 能否共用一个 Wheel](#a2-与-a5-能否共用一个-wheel)。建议先验证同包兼容性与性能，再决定是否统一。 |
 
 ### 2026-12-23　待讨论：A5 成品镜像由仓库统一交付
@@ -490,8 +496,8 @@ python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 |---|---|---|---|---|
 | TC-01 | vLLM-Ascend ＋ UCM | DeepSeek-V4.1-Flash | A5 整 Block 两轮独立试跑和双用例试跑均通过，写入 5/5、回读 6/6 | A5 已固定镜像并启用 |
 | TC-02 | vLLM-Ascend ＋ UCM | MiniMax-M2.7 W8A8 | [A5 脚本模式 rc13](tc02-a5-trial.md)和 A5 Nightly 双用例试跑均通过，逐层写入 4/4、重启回读 6/6 | A5 已固定镜像并启用 |
-| TC-03 | vLLM-Ascend ＋ Mooncake | GLM-5.3-Flash | [A5 试跑包](a5-trials.md)已通过离线演练，待核对 Flash 权重、实测逐层读写 | 待固定、待启用 |
-| TC-04 | SGLang ＋ Mooncake | DeepSeek-V4.1-Flash | 已构建 A5 试跑镜像，首个执行批次未完成。[独立入口](a5-trials.md)继续定位并验证写入与重启预取 | 待固定、待启用 |
+| TC-03 | vLLM-Ascend ＋ Mooncake | GLM-5.3-Flash | [A5 首轮](a5-trials.md)写入 4/4、重启回读 5/5，保留镜像待复跑 | 待固定、待启用 |
+| TC-04 | SGLang ＋ Mooncake | DeepSeek-V4.1-Flash | B051 启动失败，P250 单卡探测通过。[独立入口](a5-trials.md)待验证写入与重启预取 | 待固定、待启用 |
 | TC-05 | SGLang ＋ UCM | GLM-5.3 | [A5 试跑包](a5-trials.md)已通过离线演练，待核对 W8A8 权重、实测集中写入与逐层加载 | 待固定、待启用 |
 
 - [ ] **逐组跑通。** 五组均须实际经过 KV Client 和 FAKE，核对两次回答、缓存写入、重启后外部命中和加载证据。每组保留运行 ID、制品版本、配置及报告。预检通过不计入功能通过。
