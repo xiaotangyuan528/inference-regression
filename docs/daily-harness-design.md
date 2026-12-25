@@ -12,9 +12,13 @@
 
 [A5 预检包与试跑包 20261225.2](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc03-05-a5-20261225.2)基于 `3829e022850f`，五个附件已从公开链接回读并逐字节核验。[A5 使用命令](a5-trials.md#在-a5-核对全部模型)通过隔离环境的初次执行和本地复检。使用真实的 GLM 模型配置、量化描述及索引，模拟分片与分词器，验证完整、截断、C8 权重和只读边界。新版本三组试跑做了 21 个离线场景。现场仍需确认模型下载和分片完整性。
 
-**正式接入前的约束**　正式分支的定时入口目前只允许 Wheel 站点。TC-03 的 rc4 插件不能当作当日 Wheel 的结果。接入前需独立处理插件版本与 Store、临时 Master 生命周期和每类制品的失败隔离。A5 的既有 TC-02 → TC-01 站点指派、03:00 排期和出包仓保持原样。
+**正式接入前的约束**　在隔离 Linux 环境中分别核对 [main 的站点预检](https://github.com/xiaotangyuan528/inference-regression/blob/edf359894954d0b9fe6ce63a8e3630361b66f88a/scripts/daily/tc02_site.py#L292-L296)和试跑分支 `7a96a7ae`。Script 和 DSH 两种模式都能预览 TC-02 → TC-01 → TC-03 的顺序，但只有前两组的组合通过 Nightly 制品范围检查。模拟 Wheel 已就绪，直接调用[选包逻辑](https://github.com/xiaotangyuan528/inference-regression/blob/edf359894954d0b9fe6ce63a8e3630361b66f88a/scripts/daily/candidate_inputs.py#L44-L61)仍将 Mooncake 标记为未完成。两个分支的相关回归分别通过 147 和 143 项。未连接 DSH 网关或执行三组真机推理。接入前需处理插件与 Store 版本匹配、临时 Master 启停和不同制品的失败隔离。
 
-**Mooncake 过渡方案，尚未启用**　合入社区前可按日解析 [nrj868/Mooncake 的 develop](https://github.com/nrj868/Mooncake/tree/develop)，将一次选中的 Store 提交、KV Client 源码、编译环境与配置作为构建输入。仅在输入变化时重建相应产物。TC-03 和 TC-04 共享版本对，各自保留推理基础镜像。12 月 25 日核对时已验证的 `80cfb69d` 与 develop 的 `1aec3291` 插件接口头文件内容相同，源码树不同。[个人 Fork 现有插件工作流](https://github.com/xiaotangyuan528/Mooncake/blob/137619f02753ebe9b55d6304746ac73fb791b887/.github/workflows/kvclient-plugin.yml)通过标签触发，两个源码版本固定，只编译插件和 SDK。Store、Master 和传输引擎由[镜像构建脚本](../docker/mooncake/build-store.sh)生成。当前清单要求插件与 Store 的 Mooncake 提交一致。新版本缺失或构建失败时记录对应组未完成，禁止把历史版本冒充新版本。正式合入后再评估官方来源及交付方式。
+**Mooncake 正式合入后再定取包方式**　TC-03、TC-04 独立试跑先共用[固定版本](../config/trial-candidates.json)的插件 `0.1.0rc4`、KV Client `9ab97778` 和 Mooncake `80cfb69d`，各自使用匹配的推理镜像。暂不每日跟踪个人分支，不改 A5 正式看护。待相关改动合入 Mooncake 官方仓库，再根据官方是否提供配套的 Store、Master 和 KV Client 插件，选择下载成品或自行构建。届时还需复核版本匹配、重启回读及制品失败隔离。
+
+**版本核对**　12 月 25 日核对时，[nrj868/Mooncake 的 develop](https://github.com/nrj868/Mooncake/commit/1aec32910b1510ac6a73a282c56a0e225018e47b) 已到 `1aec3291`。它与已跑通的 `80cfb69d` 插件接口头文件内容相同，源码树不同。[现有插件工作流](https://github.com/xiaotangyuan528/Mooncake/blob/137619f02753ebe9b55d6304746ac73fb791b887/.github/workflows/kvclient-plugin.yml#L34-L50)由标签触发，固定两份源码。[镜像构建脚本](../docker/mooncake/build-store.sh)单独构建 Store、Master 和传输引擎。[安装检查](../tasks/daily/plugin.py)要求镜像内 Store 的 Mooncake 提交与插件清单一致。旧包结果只归属已验证的版本组合。
+
+**后续换源时复查**　[插件 Dockerfile](https://github.com/xiaotangyuan528/Mooncake/blob/137619f02753ebe9b55d6304746ac73fb791b887/.github/kvclient/Dockerfile#L7-L17)仅构建 `kvclient_mooncake_plugin` 再安装 `ucm` 组件。KV Client [`d1616001` 的安装清单](https://github.com/ModelEngine-Group/unified-cache-management/blob/d161600131afa84133c91e09e11655289198209a/kv_semantics/src/CMakeLists.txt#L174-L196)还需要 `kv_ns_size_tool`，插件目标不会生成它。用 CMake 3.31.6 和 Ninja 生成 Linux ARM64 构建图，以占位文件复核安装规则。旧版通过，新版仅有插件依赖时缺少该工具，补齐对应目标的输出后通过。两版按现有归档规则均只选取 4 个动态库和 `kv_metrics.yaml`，工具无需入包。此检查未实际编译新版 ARM64 库或执行 A5 推理。
 
 ### 2026-12-25　TC-03 首轮实机通过，TC-04 和 TC-05 复用 P250 基础镜像
 
