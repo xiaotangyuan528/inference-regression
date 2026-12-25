@@ -7,8 +7,8 @@
 | 项目 | 汇报内容 |
 |---|---|
 | **目标** | 1. 每日使用最新源码对应的候选包验证 KV Client 核心功能，失败时可定位到版本、请求和步骤。<br>2. 在已有执行能力内，新增、停用或删除用例只改测试目录。不同环境复用同一套调度、执行、验收和归档机制。 |
-| **进展** | 1. A5 [正式定时服务](a5-ucm-daily.md#北京时间调度现场记录)已跑通 **2/5 组**。现场 Script 批次 `batch._5tpbdfr` 使用账号取得当日 Nightly，两个用例同批通过，资源释放和定时来源已核实。<br>2. [A5 双用例配置](../config/a5-ucm-site.json)按 TC-02 → TC-01 串行执行，两组分别绑定成品镜像。通用套件仍默认仅跑 TC-02。 |
-| **下一步计划** | 1. 核实 A5 站点[重新应用 03:00 排期](beijing-schedule.md)后的下次目标。观察次日取包，在实际缺包时核对补包和去重。<br>2. 其余[三组用例](#p0-五组用例接入每日看护)先独立试跑，优先复用 DeepSeek 权重验证 TC-04。 |
+| **进展** | 1. A5 [正式定时服务](a5-ucm-daily.md#北京时间调度现场记录)已跑通 **2/5 组**。现场 Script 批次 `batch._5tpbdfr` 使用账号取得当日 Nightly，两个用例同批通过，资源释放和定时来源已核实。<br>2. [A5 双用例配置](../config/a5-ucm-site.json)按 TC-02 → TC-01 串行执行。该站点已[恢复每天北京时间 03:00](a5-ucm-daily.md#2026-年-12-月-25-日恢复凌晨排期)。通用套件仍默认仅跑 TC-02。 |
+| **下一步计划** | 1. 核对 12 月 26 日 03:00 这一批的调度、取包和回归结果。实际缺包时核对补包和去重。<br>2. 其余[三组用例](#p0-五组用例接入每日看护)先独立试跑，优先复用 DeepSeek 权重验证 TC-04。 |
 | **待决策** | [A2 与 A5 能否共用一个 Wheel](#a2-与-a5-能否共用一个-wheel)。建议先验证同包兼容性与性能，再决定是否统一。 |
 
 ### P0 官方出包接入前核对
@@ -33,7 +33,9 @@
 
 [11:10 验证版](https://github.com/xiaotangyuan528/inference-regression/blob/9f20b42278ad8c695b67533f22d0f517e365706e/deploy/daily/beijing_schedule.py)使用正常的 `kvclient-beijing-clock.service`、`kvclient-daily.timer` 和 `kvclient-daily.service`。现场 [`batch._5tpbdfr`](a5-ucm-daily.md#2026-年-12-月-25-日持续看护的账号取包验证) 确认账号认证、当日 A5 Wheel、TC-02 → TC-01、资源释放与归档。两组使用 `0.1.0.dev20261225001+develop.a5`。脚本模式的定时来源和服务日志均核验通过。共享执行、通知关闭，未验证 DSH、故障恢复、通知或 RC 放行。
 
-通过后，[提交 88d2193](https://github.com/xiaotangyuan528/inference-regression/commit/88d2193971e3b0b5eab8e31ee51d9c3cb6a827b4) 将 A5 的 `A5_TIME` 从 11:10 改回 03:00。升级包和首次安装器使用[同一版框架](../config/deployment.json)。已核对 8 个公开附件，并[演练两种升级入口](a5-ucm-daily.md#隔离环境回归)。后续版本可从该提交升级，见[可升级版本清单](../config/upgrade-bases.json)。站点在空闲时[重新应用排期](beijing-schedule.md)，现场重新排期与次日执行分别核对。
+通过后，[提交 88d2193](https://github.com/xiaotangyuan528/inference-regression/commit/88d2193971e3b0b5eab8e31ee51d9c3cb6a827b4) 将 A5 的 `A5_TIME` 从 11:10 改回 03:00。升级包和首次安装器使用[同一版框架](../config/deployment.json)。已核对 8 个公开附件，并[演练两种升级入口](a5-ucm-daily.md#隔离环境回归)。后续版本可从该提交升级，见[可升级版本清单](../config/upgrade-bases.json)。
+
+北京时间 12:31，A5 已升级并[确认新目标](a5-ucm-daily.md#2026-年-12-月-25-日恢复凌晨排期)为 2026 年 12 月 26 日 03:00，业务日为 `20261226`。沿用原服务和固定镜像，未调整整机时间。该回执只确认排期，后续按实际批次核验结果。
 
 ### 2026-12-25　首次调度停在选包阶段
 

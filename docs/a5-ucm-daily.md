@@ -133,7 +133,21 @@ A5 使用[正式调度脚本 9f20b42](https://github.com/xiaotangyuan528/inferen
 
 两组报告的版本都是 `0.1.0.dev20261225001+develop.a5`，源码提交均为 `d161600131afa84133c91e09e11655289198209a`。本批为 Script，`trial=false`，`service.result=passed`，`serviceJournal=true`，`timerJournal=true`。这些记录共同确认本批由正式定时器触发。站点启用 `UCM_DAILY_NIGHTLY_DISPATCH=1`。首次查询已有当日包，未触发第二次构建。
 
-本次使用共享卡，通知关闭，未执行 RC 放行。`localRecovery=unconfirmed` 表示缺少可配对的本地故障恢复演练。11:10 通过后，仓库的 A5 目标时间改回北京时间 03:00。站点切换仍须[应用新版排期](beijing-schedule.md)并核对下一次目标，次日执行结果另行归档。
+本次使用共享卡，通知关闭，未执行 RC 放行。`localRecovery=unconfirmed` 表示缺少可配对的本地故障恢复演练。
+
+#### 2026 年 12 月 25 日恢复凌晨排期
+
+北京时间 12:31，A5 校验并应用[升级包](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261225.4)，框架提交为 `88d2193971e3b0b5eab8e31ee51d9c3cb6a827b4`。现场确认沿用固定镜像和服务单元，站点继续按 Script 串行运行 TC-02 → TC-01，通知关闭。
+
+| 现场回执 | 含义 |
+| --- | --- |
+| `Beijing 11:10 target 2026-12-26T11:10:00+08:00` | 切换前读到的旧目标 |
+| `CLOCK_BACKUP=/var/lib/kvclient-beijing-clock/before-slot-qrhs7eal` | 切换前的调度脚本和服务单元备份 |
+| `BEIJING_TIMER=waiting Beijing 03:00 target 2026-12-26T03:00:00+08:00` | 已核对调度服务正在运行、已启用开机启动，且新目标为次日北京时间 03:00 |
+
+本次按[北京时间补偿方案](beijing-schedule.md)设置排期，未调整主机时钟。主机快 28,796 秒，偏差不变时预计显示 12 月 26 日 10:59:56。原定时器处于 `inactive disabled`，残留的两分钟设置未在倒计时。到点后由补偿服务启动原定时器，无需手动启用第二次。
+
+本次回执确认排期生效。12 月 26 日的取包、双用例结果和资源释放须按[实际批次报告](#查看当前进度)另行核实。
 
 ### 隔离环境回归
 
