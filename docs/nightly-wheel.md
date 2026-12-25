@@ -1,8 +1,8 @@
 # KV Client Nightly 出包审查与每日看护
 
-**适用范围**　Linux ARM64、CPython 3.12、UCM Connector、KV Client FAKE。每日套件只启用 TC-02。A2 与 A5 各自选取当天的包，分别记录出包与推理证据。
+**适用范围**　Linux ARM64、CPython 3.12、UCM Connector、KV Client FAKE。通用套件默认启用 TC-02，A5 双用例站点按 TC-02、TC-01 顺序串行执行。同一批次只取一次对应机型的当日包。
 
-**本次目标**　先在 A5 950PR 跑通 MiniMax-M2.7 W8A8-QuaRot。详见[A5 联调方案](tc02-a5-nightly.md)。[12 月 24 日 A5 包](https://github.com/xiaotangyuan528/unified-cache-management/releases/tag/kvclient-nightly%2Fa5-develop-20261224-2)已公开，下载与安装文件核对已通过，真机联调待执行。
+**A5 进度**　[两组用例已通过同批试跑](a5-ucm-daily.md#两分钟倒计时双用例同批通过)。已安装的站点可以选择[只读查询](#定时服务使用只读账号)或[定时补包](#a5-定时补包)。两种方式都只在配置或轮换令牌时需要人工输入。配置前先确认部署版本的 `tc02.sh` 支持相应命令。
 
 ## 最短操作路径
 
@@ -36,7 +36,32 @@ systemd-run --wait --pipe --quiet -p EnvironmentFile=/etc/ucm-daily/daily.env -p
 
 轮换时重新执行 `github-read 登录名`。令牌失效、账号不符或无权限时会停止取包。执行 `bash /opt/inference-regression/deploy/daily/tc02.sh github-read --disable` 可恢复匿名查询。此操作保留令牌文件，退役时还应在 GitHub 撤销令牌。
 
-### 处理额度耗尽和迟发包
+### A5 定时补包
+
+使用支持 `github-dispatch` 的更新包升级已装 A5 站点。管理员只需在首次配置时执行以下两条命令。无需再执行 `github-read`。第一条备份并更新等包窗口，第二条在交互终端提示输入专用令牌。配置时只发 GET 请求，不启动推理或修改现有定时器。
+
+```bash
+bash /opt/inference-regression/deploy/daily/tc02.sh nightly-window 18000 600
+bash /opt/inference-regression/deploy/daily/tc02.sh github-dispatch xiaotangyuan528
+```
+
+在出包仓所有者账号下[创建专用细粒度令牌](https://github.com/settings/personal-access-tokens/new?name=a5-nightly-dispatch&target_name=xiaotangyuan528&expires_in=90&contents=read&actions=write&variables=read)。选 **Only select repositories**，只勾选 `xiaotangyuan528/unified-cache-management`。使用 [Actions 读写](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event)、[Variables 只读](https://docs.github.com/en/rest/actions/variables#get-a-repository-variable)、Contents 只读、默认 Metadata 只读。Actions 写权限覆盖该仓库的工作流，站点程序限制为一个指定的 Nightly 工作流。若站点只能持有只读凭据，请使用上一节的命令。
+
+看到 `NIGHTLY_API=authenticated`、`NIGHTLY_DISPATCH_CHECK` 和 `GITHUB_DISPATCH=ready` 表示账号与只读检查通过。实际派发才能验证 Actions 写权限。令牌保存在 `/etc/ucm-daily/github-nightly-dispatch.token`，由 root 持有，权限 0600。`daily.env` 只增加账号、令牌文件路径和 `UCM_DAILY_NIGHTLY_DISPATCH=1`。服务每次启动从文件读取，不从控制台读取。令牌失效时任务报告错误，绝不会等待人工输入。到期前再次运行第二条命令轮换，确认新令牌有效后撤销旧令牌。
+
+正式定时选包先读取完整 Release 列表，只有当天 A5 包确实缺失时才执行出包仓 [dispatch_nightly.py 的派发逻辑](https://github.com/xiaotangyuan528/unified-cache-management/blob/1dc3d5763b3322e43687be36c51406c9931fba5a/.github/kvclient/dispatch_nightly.py#L196-L262)。脚本在配置时按固定提交下载，执行前复核 SHA-256。它再次检查发布和在建任务。发起构建前还要核对 GitHub 服务端的北京日期与本批日期。每批最多发送一次 POST。手动、预检、联调、演练和 A2 都不会发起补包。
+
+| 日志 | 后续动作 |
+| --- | --- |
+| `NIGHTLY_DISPATCH=in_progress` | 已在构建，等发布 |
+| `NIGHTLY_DISPATCH=already_published` | 并发检查期间已发布，立即重新选包 |
+| `NIGHTLY_DISPATCH=dispatched` | GitHub 已接受请求，按运行 ID 跟踪，继续等待发包 |
+| `NIGHTLY_DISPATCH=unconfirmed` | 写请求结果不明，只继续查包，不重发请求 |
+| `NIGHTLY_API_HTTP=403` 或 `429` | 核对数字字段 LIMIT、USED、REMAINING、RESET。RESET 为 UTC 时间戳。不会记录令牌或响应正文 |
+
+批次目录的 `nightly-dispatch.json` 只记录派发检查结果，最终是否通过请查 `summary.json`。执行 `bash /opt/inference-regression/deploy/daily/tc02.sh github-dispatch --disable` 可停止补包并保留账号查询。若还需收回写权限，请换用只读令牌并在 GitHub 撤销旧令牌。
+
+### A5 缺包处理
 
 只有正式定时批次会等待。遇到 GitHub API 限流时，使用响应中的 `Retry-After` 或 GitHub 的 `Date` 与 `X-RateLimit-Reset` 计算剩余时间。恢复时间超出等待窗口时，批次记为未完成。身份验证、版本或摘要错误不会触发换包。
 
@@ -54,7 +79,7 @@ bash /opt/inference-regression/deploy/daily/tc02.sh nightly-window 18000 600
 
 定时选择只认本批开始时的北京时间日期和指定机型。包未发布、发布任务尚在运行、临时网络故障或有明确恢复时间的限流都在同一窗口内重试。认证失败、权限不足、证书或摘要不符直接停止。若窗口结束仍未拿到合格包，记录 `incomplete`，不执行用例、不回退旧包。取到当天最高序号并验证后，两个用例共用这一份制品。
 
-补包由出包方在蓝区执行 [dispatch_nightly.py --run](https://github.com/xiaotangyuan528/unified-cache-management/blob/1dc3d5763b3322e43687be36c51406c9931fba5a/.github/kvclient/dispatch_nightly.py#L196-L254)。在构建中或已发布时不重复派发。手动 Nightly 留空 `daily_date` 会允许另发一版，仅用于明确要求重建的情况。A5 只读账号不需要出包权限。
+出包方仍可独立使用 `dispatch_nightly.py --run`。A5 无需另设定时器。手动 Nightly 留空 `daily_date` 会允许另发一版，仅用于明确要求重建的情况。A5 只读账号不需要出包权限。
 
 ### A5 新站点与已有站点
 

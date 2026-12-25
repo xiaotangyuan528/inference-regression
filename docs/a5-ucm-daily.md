@@ -102,7 +102,7 @@ bash /opt/inference-regression/deploy/daily/tc02.sh manual
 - 服务日志显示 `DISPATCHED=20261225`。A5 的 `ce18f9a` 版本启动 Script 批次 `batch.94c6sa33`。日志摘录没有时间戳，无法据此核定触发秒数。
 - 在 `release-selection` 阶段匿名 GitHub API 额度耗尽。结果为 `incomplete`，退出码 2，通知关闭。没有选定 Wheel，TC-02、TC-01 均未启动。现场证据为 `/home/kvclient-daily/reports/ucm-daily/batch.94c6sa33/summary.json` 对应的服务日志。
 - [构建 51677655695](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51677655695)于北京时间 06:22:45 创建并开始，[A5 第 1 版](https://github.com/xiaotangyuan528/unified-cache-management/releases/tag/kvclient-nightly/a5-develop-20261225)于 06:31:54 发布。即使额度充足，按 03:00 开始和默认 50 分钟等待，也会先超时。
-- 工作站通过现有账号独立核验了 `0.1.0.dev20261225001+develop.a5`。源码 `d161600131afa84133c91e09e11655289198209a`，Wheel SHA-256 为 `f00b433135e698da00291824a240f5b1baee3540ef07602d1480a74245289b47`。此结果仅证明发布后可以取包。后续按[只读账号和等待窗口](nightly-wheel.md#定时服务使用只读账号)处理，现场定时执行结果待核验。
+- 工作站通过现有账号独立核验了 `0.1.0.dev20261225001+develop.a5`。源码 `d161600131afa84133c91e09e11655289198209a`，Wheel SHA-256 为 `f00b433135e698da00291824a240f5b1baee3540ef07602d1480a74245289b47`。此结果仅证明发布后可以取包。后续可选用[定时补包与账号取包](nightly-wheel.md#a5-定时补包)，首次录入后由服务自动读取，现场定时执行结果待核验。
 
 ### 隔离环境回归
 

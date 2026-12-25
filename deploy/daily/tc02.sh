@@ -44,10 +44,10 @@ case "$action" in
     [[ $# == 2 && $1 =~ ^[1-9][0-9]{0,5}$ && $2 =~ ^[1-9][0-9]{0,2}$ ]] ||
       { echo '用法 tc02.sh nightly-window 等包秒数 轮询秒数' >&2; exit 2; }
     exec "${unit[@]}" --pipe "$python" scripts/daily/tc02_site.py nightly-window "$config" "$@" ;;
-  github-read)
+  github-read|github-dispatch)
     [[ $# == 1 && ( $1 == --disable || $1 =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,38}$ ) ]] ||
-      { echo '用法 tc02.sh github-read GitHub登录名 或 tc02.sh github-read --disable。不要将令牌写进命令。' >&2; exit 2; }
-    exec "${unit[@]}" --pty "$python" scripts/daily/tc02_site.py github-read "$envfile" "$1" ;;
+      { echo "用法 tc02.sh $action GitHub登录名 或 tc02.sh $action --disable。不要将令牌写进命令。" >&2; exit 2; }
+    exec "${unit[@]}" --pty "$python" scripts/daily/tc02_site.py "$action" "$envfile" "$1" ;;
   settings)
     exec "$python" scripts/daily/tc02_site.py settings "$envfile" "$@" ;;
   check-nightly|enable-nightly)
@@ -100,5 +100,5 @@ case "$action" in
     esac ;;
   report)
     exec "${unit[@]}" --pipe "$python" scripts/daily/tc02_acceptance.py --record "$@" ;;
-  *) echo "Usage: bash deploy/daily/tc02.sh prepare|settings|github-read|nightly-window|check|check-nightly|enable-nightly|manual|drill|drill-local|report" >&2; exit 64 ;;
+  *) echo "Usage: bash deploy/daily/tc02.sh prepare|settings|github-read|github-dispatch|nightly-window|check|check-nightly|enable-nightly|manual|drill|drill-local|report" >&2; exit 64 ;;
 esac

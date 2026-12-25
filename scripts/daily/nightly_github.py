@@ -1,4 +1,4 @@
-"""Read only GitHub release metadata. Keep site tokens and workstation Git logins separate."""
+"""Read GitHub metadata. Keep site tokens and workstation Git logins separate."""
 from email.utils import parsedate_to_datetime
 import json
 import os
@@ -13,6 +13,20 @@ import download
 
 USER = "UCM_DAILY_GITHUB_USER"
 TOKEN_FILE = "UCM_DAILY_GITHUB_TOKEN_FILE"
+DISPATCH = "UCM_DAILY_NIGHTLY_DISPATCH"
+
+
+def log_quota(error):
+    """Keep the evidence for an API rejection without URLs, tokens or response bodies."""
+    if error.code not in (403, 429) or not (error.url or "").startswith("https://api.github.com/"):
+        return
+    headers = error.headers or {}
+    fields = []
+    for name in ("Limit", "Used", "Remaining", "Reset"):
+        number = headers.get("X-RateLimit-" + name, "")
+        if re.fullmatch("[0-9]{1,12}", number):
+            fields.append(f"{name.upper()}={number}")
+    print(f"NIGHTLY_API_HTTP={error.code}", *fields, flush=True)
 
 
 def retry_seconds(error):
@@ -29,6 +43,8 @@ def retry_seconds(error):
                 delays.append(int(headers["X-RateLimit-Reset"]) - int(server.timestamp()) + 1)
         except (KeyError, TypeError, ValueError, OverflowError, OSError):
             pass
+    if not delays and error.code == 429:
+        return 60
     return max(60, *delays) if delays else None
 
 
@@ -62,7 +78,7 @@ def _credential(login, repository):
     return token.decode("ascii")
 
 
-def service_reader(env, repository):
+def service_token(env):
     """Only the host may read the dedicated token. Never borrow a publisher's credential."""
     login, filename = env.get(USER, ""), env.get(TOKEN_FILE, "")
     if not login and not filename:
@@ -72,7 +88,7 @@ def service_reader(env, repository):
     path = Path(filename)
     if not path.is_absolute() or path.resolve() != path or any(
             env.get(k) and Path(env[k]).resolve() == path for k in ("UCM_BUILD_TOKEN_FILE", "UCM_RC_TOKEN_FILE")):
-        raise ValueError(f"{TOKEN_FILE} 必须指向单独的只读令牌文件，请勿复用出包或发布凭据")
+        raise ValueError(f"{TOKEN_FILE} 必须指向单独的站点令牌文件，请勿复用出包或发布凭据")
     try:
         fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
         with os.fdopen(fd, "rb") as source:
@@ -85,8 +101,14 @@ def service_reader(env, repository):
     except OSError:
         raise ValueError(f"无法读取 {TOKEN_FILE}，请检查宿主机上的令牌文件") from None
     if not re.fullmatch(rb"[!-~]{1,4096}", raw):
-        raise ValueError(f"{TOKEN_FILE} 内容无效，请使用单行只读令牌")
-    return metadata_reader(login, repository, token=raw.decode("ascii"))
+        raise ValueError(f"{TOKEN_FILE} 内容无效，请使用单行令牌")
+    return raw.decode("ascii")
+
+
+def service_reader(env, repository):
+    token = service_token(env)
+    if token is not None:
+        return metadata_reader(env[USER], repository, token=token)
 
 
 def metadata_reader(login, repository, *, token=None):
@@ -94,7 +116,7 @@ def metadata_reader(login, repository, *, token=None):
     site = token is not None
     if site:
         if not re.fullmatch(r"[!-~]{1,4096}", token):
-            raise ValueError("只读令牌格式无效")
+            raise ValueError("站点令牌格式无效")
     else:
         token = _credential(login, repository)
     opener = build_opener(_NoRedirect())
@@ -119,18 +141,19 @@ def metadata_reader(login, repository, *, token=None):
         except HTTPError as exc:
             if exc.code == 401:
                 if site:
-                    raise ValueError("Nightly 只读令牌失效，请用 tc02.sh github-read 重新配置") from None
+                    raise ValueError("Nightly 令牌失效，请用 tc02.sh github-read 或 github-dispatch 重新配置") from None
                 raise ValueError("GitHub 登录已失效，请更新本机 Git 凭据") from None
             headers = exc.headers or {}
             if (site and exc.code == 403 and headers.get("X-RateLimit-Remaining") != "0"
                     and not headers.get("Retry-After")):
+                log_quota(exc)
                 raise ValueError("GitHub 拒绝读取，请核对出包仓的 Contents 和 Actions 只读权限") from None
             raise
 
     account = json.loads(read(identity, limit=65536))
     if not isinstance(account, dict) or str(account.get("login") or "").lower() != login.lower():
         if site:
-            raise ValueError("只读令牌与站点 GitHub 账号不一致，已停止取包")
+            raise ValueError("令牌与站点 GitHub 账号不一致，已停止取包")
         raise ValueError("Git 凭据与指定 GitHub 账号不一致，已停止验包")
     if site:
         print("NIGHTLY_API=authenticated"

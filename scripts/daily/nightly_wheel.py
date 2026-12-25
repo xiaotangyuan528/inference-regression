@@ -1,4 +1,4 @@
-"""Read-only GitHub Nightly selection. Never build, promote or follow a moving branch."""
+"""Select a verified daily Wheel. Only an opted-in A5 timer may request a missing build."""
 import hashlib
 import os
 from pathlib import Path
@@ -14,6 +14,7 @@ from urllib.error import HTTPError
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tasks/daily"))
 import download
+import nightly_dispatch
 import nightly_github
 import nightly_contract as contract
 from nightly_contract import require
@@ -24,6 +25,10 @@ PAGE_SIZE = 100
 
 class NotReady(ValueError):
     """Only absence and an in-progress producer can be retried."""
+
+
+class MissingNightly(NotReady):
+    """The full Release inventory was read successfully and no matching tag exists."""
 
 
 def enabled(env):
@@ -104,7 +109,7 @@ def latest(day, get, environment="a2"):
     else:
         raise ValueError("Nightly 列表过长，尚未核对全部 Release")
     if not matches:
-        raise NotReady(f"北京时间 {day} 暂无公开的 KV Client Nightly，未改用旧版或 RC")
+        raise MissingNightly(f"北京时间 {day} 暂无公开的 KV Client Nightly，未改用旧版或 RC")
     n = max(matches)
     row = matches[n]
     require(row.get("draft") is False and row.get("prerelease") is True, "最新 Nightly 发布类型不匹配")
@@ -216,10 +221,15 @@ def resolve(day, environment, *, get=None, metadata=None):
     return result
 
 
-def select(started, environment, *, wait=0, interval=300, env=None):
+def select(started, environment, *, wait=0, interval=300, env=None, dispatch_receipt=None):
     day = contract.business_date(started)
     deadline = time.monotonic() + wait
     reader = None
+    if dispatch_receipt is not None:
+        require(environment == "a5" and wait > 0 and env and env.get(nightly_github.DISPATCH) == "1",
+                "补包只适用于明确启用的 A5 Nightly 定时任务")
+        token = nightly_github.service_token(env)
+        require(token, "自动补包需要站点 GitHub 令牌，请使用 tc02.sh github-dispatch 配置")
     if env is not None:
         identity = "configured" if env.get(nightly_github.TOKEN_FILE) else "anonymous"
         print(f"NIGHTLY_QUERY={day} TARGET={environment} AUTH={identity} "
@@ -227,10 +237,26 @@ def select(started, environment, *, wait=0, interval=300, env=None):
     while True:
         try:
             if reader is None and env is not None:
-                reader = nightly_github.service_reader(env, contract.repository())
+                if dispatch_receipt is None:
+                    reader = nightly_github.service_reader(env, contract.repository())
+                else:
+                    reader = nightly_github.metadata_reader(env[nightly_github.USER], contract.repository(), token=token)
             if reader is None:
                 return resolve(day, environment)
-            return resolve(day, environment, metadata=reader)
+            try:
+                return resolve(day, environment, metadata=reader)
+            except MissingNightly:
+                if dispatch_receipt is not None and time.monotonic() < deadline:
+                    status = nightly_dispatch.request(Path(env[nightly_github.TOKEN_FILE]).parent,
+                                                      token, day, dispatch_receipt)
+                    dispatch_receipt = None
+                    if status == "already_published":
+                        continue
+                raise
+            except NotReady:
+                # A release already exists. Wait for its workflow, even if the tag disappears.
+                dispatch_receipt = None
+                raise
         except NotReady as exc:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -244,6 +270,8 @@ def select(started, environment, *, wait=0, interval=300, env=None):
             if env is None:
                 raise
             http = isinstance(exc, HTTPError)
+            if http:
+                nightly_github.log_quota(exc)
             seconds = nightly_github.retry_seconds(exc) if http else None
             remaining = deadline - time.monotonic()
             if seconds is not None:

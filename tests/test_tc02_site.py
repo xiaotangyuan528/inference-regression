@@ -70,6 +70,44 @@ class Site(unittest.TestCase):
         self.assertEqual(list(self.folder.glob(".nightly-before-window-*")), [])
 
     @unittest.skipUnless(os.name == "posix", "Linux file owner and modes")
+    def test_dispatch_verify_before_opt_in_and_downgrade(self):
+        config = self.folder / "nightly.json"
+        config.write_bytes((ROOT / "config/a5-ucm-site.json").read_bytes())
+        path = self.folder / "daily.env"
+        original = "UCM_DAILY_WHEEL_CHANNEL=nightly\nUCM_NOTIFY_WHEN=off\n"
+        path.write_text(original)
+        path.chmod(0o600)
+        token = path.with_name("github-nightly-dispatch.token")
+        with patch.dict(os.environ, {"UCM_DAILY_WHEEL_CHANNEL": "nightly"}, clear=True), \
+                patch.object(sys.stdin, "isatty", return_value=True), \
+                patch.object(site.getpass, "getpass", return_value="secret-1"), \
+                patch.object(site.nightly_github, "metadata_reader"), \
+                patch.object(site.nightly_wheel, "api", return_value=[]), \
+                patch.object(site.nightly_dispatch, "configure") as check, \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            check.side_effect = ValueError("wrong permissions")
+            with self.assertRaisesRegex(ValueError, "wrong permissions"):
+                site.github_dispatch(path, "operator")
+            self.assertFalse(token.exists())
+            self.assertEqual(path.read_text(), original)
+            check.side_effect = None
+            site.github_dispatch(path, "operator")
+            self.assertIn("UCM_DAILY_NIGHTLY_DISPATCH='1'", path.read_text())
+            self.assertIn(str(token), path.read_text())
+            self.assertEqual(token.stat().st_mode & 0o777, 0o600)
+            self.assertNotIn("secret-1", out.getvalue() + path.read_text())
+            site.github_dispatch(path, "--disable")
+            self.assertNotIn("DISPATCH", path.read_text())
+            self.assertIn(str(token), path.read_text())
+            site.github_dispatch(path, "operator")
+            site.github_read(path, "operator")
+            self.assertNotIn("DISPATCH", path.read_text())
+            self.assertIn("github-nightly-read.token", path.read_text())
+            config.write_bytes((ROOT / "config/a2-site.json").read_bytes())
+            with self.assertRaisesRegex(ValueError, "A5"):
+                site.github_dispatch(path, "operator")
+
+    @unittest.skipUnless(os.name == "posix", "Linux file owner and modes")
     def test_readonly_nightly_token_install_rotate_disable_and_rollback(self):
         config = self.folder / "nightly.json"
         config.write_bytes((ROOT / "config/a5-ucm-site.json").read_bytes())
