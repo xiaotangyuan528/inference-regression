@@ -20,7 +20,7 @@ import trial_image
 import trial_budget
 import trial_device
 import trial_mooncake
-from engine_adapters import ENGINES
+from engine_adapters import device_requirements
 
 ROOT = plans.ROOT
 # The signed-off ARM64 tools are independent of the older archive's framework and model.
@@ -132,7 +132,7 @@ def prepare_base(cache, image, source):
 
 def prepare_image(args, row, work, config, devices, store_sha=None):
     profile = row["profile"]
-    imports = ENGINES[profile["engine"]].device_imports
+    imports = device_requirements(profile)
     native = row.get("launch_env", {}).get("UCM_ASCEND_INIT") == "image"
     base, source = images.pinned_spec(profile["base_image"])
     if args.image:

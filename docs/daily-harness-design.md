@@ -4,11 +4,17 @@
 
 ## 01 目标与当前进展
 
+### 2026-12-25　SGLang 昇腾 MoE 通信与单卡预检
+
+A5 独立 Script 批次 `batch.any1vi7x` 的运行 `09c13eac-3fcb-4da9-817b-31978451ed27` 在首次启动中断。已进入语言模型的 MoE 初始化，首个异常是 `ModuleNotFoundError: No module named 'deep_ep'`。镜像 `056056fd6858` 和 Mooncake 插件保持不变。详见[批次证据和后端选择](a5-trials.md#moe-通信后端与镜像依赖)。
+
+SGLang 适配器允许在环境配置指定原生 `ascend_ops`。单卡预检按后端加载实际依赖。A5 DeepSeek 配置保留 TP8、EP8、注意力 DP8、纯文本加载、DSpark 和 Mooncake Direct Linker。使用固定基础镜像内的源码和公开模型配置，模拟进程组并核对了 Script 与 DSH 的参数、DSpark 检查、专家分配及后端选择。八卡通信和读写尚待验证。
+
 ### 2026-12-25　SGLang 纯文本加载与视觉编码器
 
 A5 独立 Script 批次 `batch.yvjk_fhv`，运行 `c4db179a-5319-4c55-9646-acb7eb1c0366`，成品 `056056fd6858`。镜像原始入口已生效，单卡探测、Master、下载和安装通过。首次启动用时 212.308 秒，8 个进程均在构造 DeepSeek V4.1 视觉编码器时拒绝当前 MoE 通信后端。未开始业务写入。详见[故障现场与参数依据](a5-trials.md#纯文本模型加载)。
 
-SGLang 适配器支持按运行配置声明 `language_model_only: true`。A5 上的 DeepSeek 纯文本配置选用它，保留 DeepEP、Mooncake 和八卡并行参数。其他模型不自动继承该选项。Script 和 DSH 均按配置生成启动参数，首次启动和重启的归档都需包含该参数。没有修改引擎、权重、测试定义或正式站点。
+SGLang 适配器支持按运行配置声明 `language_model_only: true`。该轮 A5 试跑启用该选项并沿用当时的 DeepEP、Mooncake 和八卡并行参数。其他模型不自动继承该选项。Script 和 DSH 均按配置生成启动参数，首次启动和重启的归档都需包含该参数。没有修改引擎、权重、测试定义或正式站点。
 
 **当前独立试跑版** [20261225.5](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc03-05-a5-20261225.5) 对应 [`cec7ace1b795`](https://github.com/xiaotangyuan528/inference-regression/commit/cec7ace1b7951e87cc0a664b18f8aea1738b0427)。已从公开下载地址核对全部五份附件。[复用成品的命令](a5-trials.md#复用已构建的-tc-04-成品)和批量准备脚本均指向该版本。
 

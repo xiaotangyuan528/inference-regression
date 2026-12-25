@@ -41,14 +41,17 @@ import sys
 
 modules = sys.argv[1:]
 sys.argv[1:] = []
-for package in dict.fromkeys(name.split(".")[0] for name in modules):
+for package in dict.fromkeys(name.partition(":")[0].split(".")[0] for name in modules):
     try:
         print("DEVICE_PACKAGE=" + package + " " + metadata.version(package))
     except metadata.PackageNotFoundError:
         print("DEVICE_PACKAGE=" + package + " unknown")
-for module in modules:
-    importlib.import_module(module)
-    print("DEVICE_IMPORT=ready " + module)
+for requirement in modules:
+    module, _, symbol = requirement.partition(":")
+    loaded = importlib.import_module(module)
+    if symbol and not callable(getattr(loaded, symbol, None)):
+        raise ImportError("Missing callable " + requirement)
+    print("DEVICE_IMPORT=ready " + requirement)
 """
 
 

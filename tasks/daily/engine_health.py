@@ -10,6 +10,7 @@ import time
 
 
 MESSAGES = {
+    "deepep-missing": "当前 Python 环境缺少 deep_ep，请核对 MoE 通信后端与镜像依赖",
     "vision-moe-backend": "视觉编码器与 MoE 通信后端不兼容，请核对引擎的纯文本加载选项或视觉并行配置",
     "sglang-kernel-symbol": "SGLang 的 libsgl_kernel_npu.so 存在未解析符号，请核对镜像内 torch、torch-npu 和 sgl-kernel-npu 的配套版本",
     "ascend-hybm-load": "CANN E39011，设备加载 cann-hybm-compat.tar.gz 失败，请核对镜像和宿主机驱动的兼容性",
@@ -59,6 +60,7 @@ HYBM_FAILURE = re.compile(r"\bE39011\b[^\r\n]{0,160}Failed to load the package c
 CONTEXT_FAILURE = re.compile(r"\baclrtGetMemInfo\b[^\r\n]{0,180}\berror code is 107002\b", re.I)
 KERNEL_SYMBOL = re.compile(r"\b(?:OS|Import)Error:[^\r\n]{0,320}\blibsgl_kernel_npu\.so:\s*undefined symbol:")
 VISION_MOE = re.compile(r"\bValueError:[^\r\n]{0,100}\bvision\b[^\r\n]{0,180}\bMoE A2A requires\b", re.I)
+DEEPEP_MISSING = re.compile(r"""\bModuleNotFoundError: No module named ['"]deep_ep['"]""")
 ACL_INIT_UNSUPPORTED = re.compile(r"\baclInit,\s*error code is 507008\b")
 SOC_FAILURE = re.compile(r"Failed to obtain the SOC version\b|init SoC version failed\b", re.I)
 
@@ -108,6 +110,8 @@ def diagnose(path, fallback=None):
                     return "sglang-kernel-symbol"
                 if VISION_MOE.search(text):
                     return "vision-moe-backend"
+                if DEEPEP_MISSING.search(text):
+                    return "deepep-missing"
                 acl_unsupported |= bool(ACL_INIT_UNSUPPORTED.search(text))
                 soc_failure |= bool(SOC_FAILURE.search(text))
                 if acl_unsupported and soc_failure:

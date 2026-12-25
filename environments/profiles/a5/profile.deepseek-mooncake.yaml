@@ -10,9 +10,11 @@ engine_options:
   attention_backend: dsv4
   attn_dp_size: 8
   ep_size: 8
-  moe_a2a_backend: deepep
+  # Use the pinned NPU stack's dispatcher. AllGather requires TP = EP.
+  moe_a2a_backend: ascend_ops
+  moe_ascend_ops_config: {prefill: allgather, decode: low_latency}
   enable_dp_lm_head: true
-  # This text workload needs no vision tower. DeepEP remains enabled for the language model.
+  # This text workload needs no vision tower.
   language_model_only: true
   kv_cache_dtype: fp8_e4m3
   page_size: 128

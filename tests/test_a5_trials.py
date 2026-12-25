@@ -253,6 +253,13 @@ class A5Trial(unittest.TestCase):
     def test_closed_engine_options(self):
         for profile, option in (("TC-03", {"kv_cache_dtype": "auto"}),
                                 ("TC-04", {"ep_size": 7}), ("TC-04", {"attn_dp_size": True}),
+                                ("TC-04", {"ep_size": 4}), ("TC-04", {"moe_a2a_backend": "unknown"}),
+                                ("TC-04", {"moe_a2a_backend": "deepep"}),
+                                ("TC-04", {"moe_ascend_ops_config": '{"prefill":"allgather"}'}),
+                                ("TC-04", {"moe_ascend_ops_config": {"prefill": "invalid", "decode": "low_latency"}}),
+                                ("TC-04", {"moe_ascend_ops_config": {"prefill": "allgather", "decode": "invalid"}}),
+                                ("TC-04", {"moe_ascend_ops_config": {"prefill": "allgather", "decode": "low_latency",
+                                                                   "extra": "--override"}}),
                                 ("TC-04", {"speculative_num_draft_tokens": 2}),
                                 ("TC-05", {"trust_remote_code": True}), ("TC-05", {"device": "cpu"})):
             case = self.row(profile)["profile"]
@@ -273,6 +280,24 @@ class A5Trial(unittest.TestCase):
             for invalid in ("true", 1, None):
                 with self.assertRaisesRegex(ValueError, "language_model_only"):
                     engine_adapters.engine_options(dict(other, engine_options={"language_model_only": invalid}))
+
+    def test_moe_backend_follows_the_engine_profile_in_both_modes(self):
+        for mode in ("script", "dsh"):
+            cases = site(mode)["cases"]
+            profile = cases["TC-04"]["profile"]
+            tokens = engine_adapters.engine_options(profile)
+            self.assertEqual(tokens[tokens.index("--moe-a2a-backend") + 1], "ascend_ops")
+            self.assertEqual(json.loads(tokens[tokens.index("--moe-ascend-ops-config") + 1]),
+                             {"prefill": "allgather", "decode": "low_latency"})
+            self.assertEqual(tokens[tokens.index("--speculative-algorithm") + 1], "DSPARK")
+            self.assertEqual(tokens[tokens.index("--ep-size") + 1], "8")
+            other = cases["TC-05"]["profile"]
+            self.assertNotIn("--moe-a2a-backend", engine_adapters.engine_options(other))
+            backend = {"moe_a2a_backend": "deepep"}
+            self.assertEqual(engine_adapters.engine_options(dict(other, engine_options=backend)),
+                             ["--moe-a2a-backend", "deepep"])
+            self.assertEqual(engine_adapters.engine_options(dict(other, engine_options=profile["engine_options"])),
+                             tokens)
 
     def test_both_launch_commands_and_transfer_tampering(self):
         for name in NAMES:
@@ -305,7 +330,9 @@ class A5Trial(unittest.TestCase):
                         self.assertEqual(args.count("--language-model-only"), 1)
                         self.assertNotIn("--disable-multimodal", args)
                         self.assertNotIn("--language-only", args)
-                        self.assertEqual(args[args.index("--moe-a2a-backend")+1], "deepep")
+                        self.assertEqual(args[args.index("--moe-a2a-backend")+1], "ascend_ops")
+                        self.assertEqual(args[args.index("--moe-ascend-ops-config")+1],
+                                         '{"decode":"low_latency","prefill":"allgather"}')
                         self.assertEqual(linker["load_mode"], "prefetch")
                         self.assertEqual(linker["linker_extra_config"]["load_mode"], "prefetch")
                         self.assertEqual(linker["prefetch_policy"], "wait_complete")
@@ -320,9 +347,11 @@ class A5Trial(unittest.TestCase):
                 for which in ("write", "readback"):
                     path = session / (which + "-engine-argv.json")
                     original = path.read_text()
-                    path.write_text(original.replace("--language-model-only", "--disable-multimodal"))
-                    with self.assertRaises(ValueError):
-                        case_evidence.verify_engine_args(run, profile)
+                    for source, alt in (("--language-model-only", "--disable-multimodal"),
+                                        ("ascend_ops", "deepep"), ("allgather", "alltoallv")):
+                        path.write_text(original.replace(source, alt))
+                        with self.assertRaises(ValueError):
+                            case_evidence.verify_engine_args(run, profile)
                     path.write_text(original)
             args[args.index(flag)+1] = "{}"
             argv.write_text(json.dumps(args))

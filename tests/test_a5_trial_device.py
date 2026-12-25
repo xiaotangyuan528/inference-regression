@@ -75,8 +75,8 @@ class DeviceTrial(unittest.TestCase):
         self.assertTrue(self.stdout.getvalue().endswith(HBM))
 
     def test_sglang_vendor_and_finished_import_the_same_modules_without_loader_overrides(self):
-        self.assertEqual(manual_trial.ENGINES["sglang"].device_imports, SG_MODULES)
-        self.assertEqual(manual_trial.ENGINES["vllm_ascend"].device_imports, ())
+        self.assertEqual(manual_trial.device_requirements({"engine": "sglang"}), SG_MODULES)
+        self.assertEqual(manual_trial.device_requirements({"engine": "vllm_ascend"}), ())
         for base in (True, False):
             cmd = self.simulate(HBM + IMPORTED, imports=SG_MODULES, native=True, base=base)
             self.assertNotIn("--entrypoint", cmd)
@@ -101,6 +101,54 @@ class DeviceTrial(unittest.TestCase):
             self.assertEqual(loader.call_args_list, [call(module) for module in SG_MODULES])
             self.assertIn(IMPORTED, output.getvalue())
             self.assertIn("DEVICE_PACKAGE=sgl_kernel_npu 1.0", output.getvalue())
+
+    def test_probe_uses_only_the_selected_moe_dispatcher_and_checks_its_callables(self):
+        with self.assertRaisesRegex(ValueError, "moe_a2a_backend"):
+            manual_trial.device_requirements({"engine": "sglang", "engine_options": {"moe_a2a_backend": "os:execv"}})
+        for backend, extra in (
+            ("deepep", ("deep_ep:Buffer", "deep_ep:Config")),
+            ("ascend_ops", ("sglang.srt.layers.moe.token_dispatcher.ascend_ops:AscendOpsDispatcher",
+                            "torch_npu:npu_moe_distribute_dispatch_v2", "torch_npu:npu_moe_distribute_combine_v2")),
+        ):
+            requirements = manual_trial.device_requirements(
+                {"engine": "sglang", "engine_options": {"moe_a2a_backend": backend}})
+            self.assertEqual(requirements, SG_MODULES + extra)
+            available = {}
+            for item in requirements:
+                module, _, attr = item.partition(":")
+                obj = available.setdefault(module, SimpleNamespace())
+                if attr:
+                    setattr(obj, attr, Mock())
+
+            def run_probe():
+                out = io.StringIO()
+                with patch.object(sys, "argv", ["-c", *requirements]), \
+                        patch.object(importlib, "import_module", side_effect=available.__getitem__), \
+                        patch.object(metadata, "version", return_value="ok"), redirect_stdout(out):
+                    exec(trial_device.IMPORT_PROBE, {})
+                return out.getvalue()
+
+            out = run_probe()
+            for req in requirements:
+                self.assertIn("DEVICE_IMPORT=ready " + req + "\n", out)
+            for req in extra:
+                module, _, attr = req.partition(":")
+                with patch.object(available[module], attr, None), self.assertRaisesRegex(ImportError, attr):
+                    run_probe()
+            with self.assertRaisesRegex(ValueError, extra[0].split(":")[0]):
+                self.simulate(HBM + IMPORTED, 0, imports=requirements)
+            (self.work / "device-probe.log").unlink()
+
+    def test_deepep_missing_reports_the_actual_import_before_parent_shutdown(self):
+        error = "ModuleNotFoundError: No module named 'deep_ep'\n"
+        with self.assertRaisesRegex(ValueError, "缺少 deep_ep"):
+            self.simulate(HBM + IMPORTED + error, 1, imports=SG_MODULES + ("deep_ep:Buffer",))
+        log = self.work / "device-probe.log"
+        log.write_text("x" * (engine_health.BLOCK - 20) + "\n" + error + "ImportError: DeepEP is not available\n")
+        self.assertEqual(engine_health.diagnose(log, "engine-exited"), "deepep-missing")
+        self.assertIsNone(engine_health.failure_code(error))
+        log.write_text(error.replace("deep_ep", "deep_ep_cpp"))
+        self.assertEqual(engine_health.diagnose(log, "engine-exited"), "engine-exited")
 
     def test_hbm_does_not_certify_sglang_and_failure_is_diagnosed_without_relaying_log(self):
         for sample, rc in ((HBM, 0), (HBM + IMPORTED.splitlines()[0] + "\n", 0),

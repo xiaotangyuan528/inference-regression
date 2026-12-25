@@ -106,13 +106,21 @@ TC-04 可用新版启动包加 `--image` 和上述完整 ID 复用成品。TC-05
 
 A5 的 `/home/tc04-a5.jf6tc4mu` 使用成品 `056056fd6858`、框架 `641bd7e3802c` 和 Script。单卡探测返回 `entry=image`、`DEVICE_PROBE=ready`，业务容器也打印了 `ASCEND_INIT=image`。Master 进入 Serving。运行 `c4db179a-5319-4c55-9646-acb7eb1c0366` 的 `output/write-engine.log` 第 339 行出现视觉编码器与 MoE A2A 不兼容的异常，其他七个进程同样失败。后续 `EOFError` 和父进程退出发生在这些异常之后。
 
-该版本的 [SGLang 模型配置](https://github.com/sgl-project/sglang/blob/bed7194cd1e4b8c4be9f5e6b9bb005459f645af1/python/sglang/srt/configs/model_config.py#L1335-L1347)把 `--disable-multimodal` 和 `--language-model-only` 分开处理。[视觉塔构建条件](https://github.com/sgl-project/sglang/blob/bed7194cd1e4b8c4be9f5e6b9bb005459f645af1/python/sglang/srt/models/deepseek_v4.py#L5207-L5221)使用[跳过视觉塔的判断](https://github.com/sgl-project/sglang/blob/bed7194cd1e4b8c4be9f5e6b9bb005459f645af1/python/sglang/srt/runtime_context.py#L562-L574)。本组只发文本请求，因此在[模型运行配置](../environments/profiles/a5/profile.deepseek-mooncake.yaml)启用 `language_model_only`，用引擎的原生能力跳过视觉塔，保留语言模型的 DeepEP。其他引擎和配置不受影响。涉及图像输入时需另行确认引擎及并行方式。
+该版本的 [SGLang 模型配置](https://github.com/sgl-project/sglang/blob/bed7194cd1e4b8c4be9f5e6b9bb005459f645af1/python/sglang/srt/configs/model_config.py#L1335-L1347)把 `--disable-multimodal` 和 `--language-model-only` 分开处理。[视觉塔构建条件](https://github.com/sgl-project/sglang/blob/bed7194cd1e4b8c4be9f5e6b9bb005459f645af1/python/sglang/srt/models/deepseek_v4.py#L5207-L5221)使用[跳过视觉塔的判断](https://github.com/sgl-project/sglang/blob/bed7194cd1e4b8c4be9f5e6b9bb005459f645af1/python/sglang/srt/runtime_context.py#L562-L574)。本组只发文本请求，因此在[模型运行配置](../environments/profiles/a5/profile.deepseek-mooncake.yaml)启用 `language_model_only`，用引擎的原生能力跳过视觉塔。其他引擎和配置不受影响。涉及图像输入时需另行确认引擎及并行方式。
 
 SGLang [读取 V4.1 配置时](https://github.com/sgl-project/sglang/blob/bed7194cd1e4b8c4be9f5e6b9bb005459f645af1/python/sglang/srt/configs/deepseek_v41.py#L23-L66)会将 `DeepseekV41ForCausalLM` 转为 `DeepseekV4ForCausalLM`。后者在[允许纯文本加载的架构列表](https://github.com/sgl-project/sglang/blob/bed7194cd1e4b8c4be9f5e6b9bb005459f645af1/python/sglang/srt/server_args.py#L383-L397)中。保留权重原始配置即可。
 
 [权重加载逻辑](https://github.com/sgl-project/sglang/blob/bed7194cd1e4b8c4be9f5e6b9bb005459f645af1/python/sglang/srt/models/deepseek_v4.py#L5887-L5904)也会跳过未构建的视觉塔对应的权重。无需裁剪模型文件。这组配置只覆盖文本请求。
 
-复跑时检查 `output/write-engine-argv.json` 和 `output/readback-engine-argv.json` 均有 `--language-model-only` 和 `--moe-a2a-backend deepep`。仍须分别核对写入与重启回读的业务报告。
+### MoE 通信后端与镜像依赖
+
+A5 的 Script 试跑 `batch.any1vi7x` 使用框架 `cec7ace1b795` 和成品 `056056fd6858`。运行 `09c13eac-3fcb-4da9-817b-31978451ed27` 的 `output/write-engine-argv.json` 已包含纯文本参数、DeepEP 和外部缓存连接器。插件安装通过。首次启动时，`output/write-engine.log` 第 306 行报告缺少 `deep_ep`，第 394 行确认 DeepEP 无法使用。此时尚未执行缓存写入。
+
+[官方 V4.1 部署示例](https://github.com/sgl-project/sglang/blob/bed7194cd1e4b8c4be9f5e6b9bb005459f645af1/docs/docs/hardware-platforms/ascend-npus/model-deployment/tutorials/deepseek_v4.1_flash.mdx#L93-L115)使用 9.2 B061 镜像。此站点的 9.3 P250 环境改用 [SGLang 的 AscendOpsDispatcher](https://github.com/sgl-project/sglang/blob/bed7194cd1e4b8c4be9f5e6b9bb005459f645af1/python/sglang/srt/layers/moe/fused_moe_triton/layer.py#L248-L312)。参考[上游 A5 V4 Flash FP8 测试](https://github.com/sgl-project/sglang/blob/bed7194cd1e4b8c4be9f5e6b9bb005459f645af1/test/registered/npu/accuracy/deepseek_v4_flash/test_npu_deepseek_v4_flash_fp8_4p_gpqa_a5.py#L98-L116)，预填充使用 `allgather`，解码使用 `low_latency`。上游测试是四卡 V4 Flash，本次是八卡 V4.1 Flash，仍需实机验证。[AllGather](https://github.com/sgl-project/sglang/blob/bed7194cd1e4b8c4be9f5e6b9bb005459f645af1/python/sglang/srt/layers/moe/token_dispatcher/ascend_ops.py#L199-L207)要求 TP 与 EP 相等并均分专家。
+
+单卡预检按配置检查通信依赖。选择 `ascend_ops` 时加载调度器并核对 `torch_npu` 的 `npu_moe_distribute_dispatch_v2` 和 `npu_moe_distribute_combine_v2`。选择 `deepep` 时检查 `deep_ep.Buffer` 和 `deep_ep.Config`。预检不执行跨卡通信。缺依赖时停止，不自动切换后端或安装软件。
+
+复跑时核对 `output/write-engine-argv.json` 和 `output/readback-engine-argv.json`。两次启动都应带有 `--language-model-only`、`--moe-a2a-backend ascend_ops`、对应的 `--moe-ascend-ops-config` 及外部缓存连接器。仍须核对写入与重启回读的业务报告。
 
 ### 一次准备 TC-05 和 TC-04 的镜像
 
