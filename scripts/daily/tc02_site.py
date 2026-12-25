@@ -9,6 +9,7 @@ from pathlib import Path
 import stat
 import sys
 import tempfile
+import warnings
 from urllib.parse import urlsplit
 
 import public_downloads
@@ -17,6 +18,8 @@ import wheel_catalog
 
 from host_paths import ENV_FILE, Problems, check_ca, check_outputs, output_paths
 import nightly
+import nightly_dispatch
+import nightly_github
 import nightly_wheel
 import plans
 import images
@@ -362,6 +365,116 @@ def save_settings(target, raw, values, *, remove=()):
             temp.unlink(missing_ok=True)
 
 
+def nightly_window(path, wait, poll):
+    """Edit only the installed site's existing scheduling knobs. Never re-arm a timer."""
+    if not nightly_wheel.enabled(os.environ):
+        raise ValueError("仅适用于 Nightly 站点")
+    wait, poll = int(wait), int(poll)
+    if not 300 <= poll <= 600 or wait < poll:
+        raise ValueError("轮询需为 300 至 600 秒，等包时间至少覆盖一次轮询")
+    info = path.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+            or info.st_mode & 0o022 or info.st_nlink != 1):
+        raise ValueError("请检查 nightly.json 的文件类型、属主和权限")
+    original = path.read_bytes()
+    site = plans.read(path, original)
+    if site.get("version") != 2:
+        raise ValueError("仅支持版本 2 的 nightly.json")
+    changed = dict(site, build_wait_seconds=wait, build_poll_seconds=poll)
+    cfg = plans.site_config(changed)
+    validate_wheel_scope(cfg)
+    nightly_wheel.check_policy(os.environ, cfg["environment"])
+    rows = {k: {**cfg["defaults"], **cfg["cases"][k]} for k in nightly.matrix.enabled_cases(cfg)}
+    budget = nightly.batch_limits(rows, cfg)
+    if budget.get("remainingSeconds", 0) <= 0:
+        raise ValueError("等包和串行用例的总预算超出服务时限，请缩短等包时间")
+    if changed != site:
+        with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+            proposed = Path(tmp) / path.name
+            proposed.write_text(json.dumps(changed, indent=2, ensure_ascii=False) + "\n", encoding="utf8")
+            if info.st_gid != os.getegid():
+                os.chown(proposed, info.st_uid, info.st_gid)
+            proposed.chmod(stat.S_IMODE(info.st_mode))
+            if not os.path.samestat(info, path.lstat()) or path.read_bytes() != original:
+                raise ValueError("nightly.json 已变动，未覆盖")
+            with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".nightly-before-window-", delete=False) as saved:
+                saved.write(original)
+            print(f"WINDOW_BACKUP={saved.name}")
+            proposed.replace(path)
+    print(f"NIGHTLY_WINDOW=ready WAIT_SECONDS={wait} POLL_SECONDS={poll} 下次定时看护生效")
+
+
+def github_dispatch(target, login):
+    github_read(target, login, dispatch=True)
+
+
+def github_read(target, login, *, dispatch=False):
+    """Verify before replacing a site credential. Never take the token in argv or the environment."""
+    raw = private_settings(target)
+    user, key = nightly_github.USER, nightly_github.TOKEN_FILE
+    switch = nightly_github.DISPATCH
+    if login == "--disable":
+        if dispatch:
+            save_settings(target, raw, {}, remove=(switch,))
+            print("已关闭补包，保留账号取包。可用 github-read 换成只读令牌。")
+            return
+        save_settings(target, raw, {}, remove=(user, key, switch))
+        print("已关闭 Nightly 账号读取。后续使用匿名额度，令牌文件保留。")
+        return
+    if not nightly_wheel.enabled(os.environ):
+        raise ValueError("请先在本站启用 Nightly 只读取包")
+    cfg = plans.load(target.with_name("nightly.json"))
+    nightly_wheel.check_policy(os.environ, cfg.get("environment"))
+    if dispatch and (cfg.get("environment") != "a5" or cfg.get("build_wait_seconds", 3000) <= 0):
+        raise ValueError("补包仅支持已开启等包窗口的 A5 Nightly 站点")
+    check_ca(os.environ)
+    if os.getenv("UCM_CA_BUNDLE"):
+        os.environ["SSL_CERT_FILE"] = os.environ["UCM_CA_BUNDLE"]
+    if not sys.stdin.isatty():
+        raise ValueError("需要交互终端以隐藏输入，请直接在宿主机运行 tc02.sh 的账号配置命令")
+    role = "dispatch" if dispatch else "read"
+    path = target.with_name(f"github-nightly-{role}.token")
+    previous = private_settings(path) if path.exists() or path.is_symlink() else None
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", getpass.GetPassWarning)
+        try:
+            scope = "A5 补包" if dispatch else "只读"
+            token = getpass.getpass(f"GitHub {scope} Token（隐藏输入） ").strip()
+        except (getpass.GetPassWarning, EOFError, KeyboardInterrupt):
+            raise ValueError("没有安全取得令牌，保留原配置") from None
+    repository = nightly_wheel.contract.repository()
+    reader = nightly_github.metadata_reader(login, repository, token=token)
+    if not isinstance(nightly_wheel.api("/releases?per_page=100&page=1", reader), list):
+        raise ValueError("GitHub Release 列表无效，保留原配置")
+    values = {user: login, key: str(path)}
+    if dispatch:
+        nightly_dispatch.configure(target.parent, token)
+        values[switch] = "1"
+    # Secret bytes only ever live in a private file in the site's own directory.
+    with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as output:
+        pending = Path(output.name)
+        try:
+            output.write(token.encode("ascii") + b"\n")
+            output.flush()
+            if private_settings(target) != raw:
+                raise ValueError("daily.env 已变动，未覆盖")
+            pending.replace(path)
+        finally:
+            pending.unlink(missing_ok=True)
+    try:
+        save_settings(target, raw, values, remove=(switch,))
+    except Exception:
+        if previous is None:
+            path.unlink(missing_ok=True)
+        else:
+            path.write_bytes(previous)
+        raise
+    if dispatch:
+        print("GITHUB_DISPATCH=ready 下次 A5 定时任务缺包时生效。未测试写权限，未修改定时器。")
+    else:
+        print("GITHUB_READ=ready 已验证账号和出包仓 Release 列表。下次取包生效，未启动推理或修改定时器。")
+
+
 def settings(target, *args):
     """Update selected host settings without putting proxy credentials in command arguments."""
     parser = argparse.ArgumentParser(prog="tc02.sh settings", allow_abbrev=False)
@@ -604,7 +717,8 @@ if __name__ == "__main__":
     try:
         action, filename, *args = sys.argv[1:]
         {"defaults": install_defaults, "site-inputs": site_inputs, "seed-site": seed_site, "verify": verify, "configure": configure, "settings": settings,
-         "check-upgrade": check_upgrade, "add-case": add_case,
+         "check-upgrade": check_upgrade, "add-case": add_case, "github-read": github_read,
+         "github-dispatch": github_dispatch, "nightly-window": nightly_window,
          "init": init_tc02, "inputs": inputs}[action](Path(filename), *args)
     except Problems as exc:
         for issue in exc.issues:

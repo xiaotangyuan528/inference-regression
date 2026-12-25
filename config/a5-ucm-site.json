@@ -2,6 +2,8 @@
   "version": 2,
   "environment": "a5",
   "mode": "script",
+  "build_wait_seconds": 18000,
+  "build_poll_seconds": 600,
   "images": {
     "minimax": "sha256:c9f8dfcf1125ee958e45da9356365459c408f30eaa0b9c9458b57f07bc87e51c",
     "deepseek-v41": "sha256:c1fde765b9d7a9e8fd80caa0e3e48cb2344edd8120e14d233f85224e3158133e"

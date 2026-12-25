@@ -11,6 +11,7 @@ from batch_record import ERRORS
 import public_downloads
 import releases
 import nightly_wheel
+import nightly_github
 import artifact_mirror
 from download import validate
 
@@ -48,8 +49,12 @@ def select(options, kinds, env, folder, cfg, check, pins, *, started=None, timed
         wait = cfg.get("build_wait_seconds", 3000) if timed and not check else 0
         # Polling public Releases also reads tag and build metadata. Keep anonymous requests bounded.
         interval = max(300, cfg.get("build_poll_seconds", 300))
+        dispatch = {}
+        if (environment == "a5" and wait > 0 and not options.trial and env.get("UCM_DAILY_DRILL") != "1"
+                and env.get(nightly_github.DISPATCH) == "1"):
+            dispatch["dispatch_receipt"] = folder / "nightly-dispatch.json"
         result = nightly_wheel.select(time.time() if started is None else started, environment,
-                                      wait=wait, interval=interval)
+                                      wait=wait, interval=interval, env=env, **dispatch)
         for kind in kinds - {"wheel"}:
             result["repositories"][kind] = dict(status="incomplete", phase="selection",
                                                 error="当前 Nightly 仅提供 KV Client Wheel")

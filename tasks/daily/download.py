@@ -65,6 +65,10 @@ def fetch(url, *, target=None, options=None, plugin=False, limit=65536, opener=N
             # Python 3.9 HTTPError has no closeable wrapper when the response body is absent.
             if isinstance(exc, HTTPError) and exc.fp is not None:
                 exc.close()
+            # The Nightly caller owns GitHub API cooldowns, including X-RateLimit-Reset.
+            if (isinstance(exc, HTTPError) and exc.code == 429
+                    and urlsplit(url).hostname == "api.github.com"):
+                raise
             if attempt == 3 or not transient(exc):
                 raise
             delay = 2 ** attempt

@@ -39,7 +39,7 @@ python3 install.py --nightly --site "$PWD/a5-ucm-site.json" --notify off --impor
 systemd-run --wait --pipe --quiet -p EnvironmentFile=/etc/ucm-daily/daily.env -p WorkingDirectory=/opt/inference-regression /usr/bin/python3 -B scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 ```
 
-检查 `scheduledCases` 与 `enabledCases` 均为 `["TC-02", "TC-01"]`，`mode` 为 `script`，`selection.source` 为 `nightly`，`errors` 为空。核对 `selection.businessDate` 与实际北京时间日期一致。主机时钟偏快可能提前跨日。未校准前不要开启长期定时。
+检查 `scheduledCases` 与 `enabledCases` 均为 `["TC-02", "TC-01"]`，`mode` 为 `script`，`selection.source` 为 `nightly`，`errors` 为空。核对 `selection.businessDate` 与实际北京时间日期一致。主机时钟偏快可能提前跨日。时钟偏差较大时，先用[独立脚本](beijing-schedule.md)核对目标时刻的取包日，避免直接按主机时钟启用原日历。
 
 八卡资源可用且当日已出包时，手动触发原服务。
 
@@ -67,7 +67,42 @@ bash /opt/inference-regression/deploy/daily/tc02.sh manual
 | 计划一致性 | 用站点示例重新生成计划，5 个用例的计划摘要及用例定义、部署、配置、放行策略 4 个摘要全部匹配。配置摘要为 `d5a53d1c2fd354a620d9f42d8bb594221e17d1c5ad8a4271f3977d09d42afc02` |
 | 时间预算 | 每组容器上限 9600 秒，等包上限 3000 秒，合计 22200 秒，低于服务模板上限 72000 秒 |
 
-本次只核对站点配置和执行计划，未取新包或执行推理。`scheduledCases` 表示服务启动时执行的清单。是否有下一次定时触发时间，须另查 `systemctl list-timers --all kvclient-daily.timer`。上次现场检查存在约 8 小时的时钟偏差，跨日选包前要复核业务日。
+升级时只核对站点配置和执行计划，未取新包或执行推理。`scheduledCases` 表示服务启动时执行的清单。下一次触发时间按下方调度模式查询。
+
+### 两分钟倒计时双用例同批通过
+
+2026 年 12 月 24 日，A5 临时入口 `kvclient-2min-test.service` 触发 Script 批次 `batch.72t6pcwg/summary.json`。现场摘要为 `source=nightly`、`businessDate=20261224`、`status=passed`。服务返回 `DAILY_STATUS=passed NOTIFICATION=disabled SERVICE_EXIT=0`，两组各返回 0。
+
+| 顺序 | 用例 | 运行 ID | 写入 | 重启回读 |
+| --- | --- | --- | --- | --- |
+| 1 | TC-02 · MiniMax-M2.7 逐层 | `9cc9e2af-6e75-4d46-832f-8f4c06c35142` | 4/4 | 6/6 |
+| 2 | TC-01 · DeepSeek-V4.1-Flash 整 Block | `c4eca248-438d-43d3-85c5-2acbba62669c` | 5/5 | 6/6 |
+
+两个运行目录的 `output/wheel-result.json` 都指向 [A5 Nightly 第 2 版](https://github.com/xiaotangyuan528/unified-cache-management/releases/tag/kvclient-nightly%2Fa5-develop-20261224-2) `0.1.0.dev20261224002+develop.a5`。两份清单和已下载 Wheel 的 SHA-256 一致，均为 `5296e44e748ec782b1bbdfb19959bbaa9d2d5e08760bed69c7235c4d95923c66`。[构建记录 51493390931](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51493390931) 对应源码 `ca0eb894b6d6f44443b7661b1f44bb6b3901465a`。
+
+两组 `output/write/test-report.json` 与 `output/readback/test-report.json` 合计 21/21 项通过。镜像绑定见 [A5 站点配置](../config/a5-ucm-site.json)。本批证明两组可用同一个 Nightly 包顺序执行。[正式定时任务](#北京时间调度现场记录)单独记录。
+
+### 北京时间调度现场记录
+
+2026 年 12 月 24 日，北京时间 17:41，A5 已安装[北京时间调度脚本](https://github.com/xiaotangyuan528/inference-regression/blob/976ad8e75b56de6080bdc7cb7b7d38e68c6ffa7e/deploy/daily/beijing_schedule.py)。现场核对 SHA-256 后先预览再启用，返回 `PLAN=compensated`、`BUSINESS_DATE=20261225`、`BEIJING_TIMER=waiting`。主机快约 28,796 秒，系统时间保持原状。
+
+| 现场证据 | 含义 |
+| --- | --- |
+| `kvclient-beijing-clock.service active enabled` | 每天计算北京时间 03:00，已设置开机恢复 |
+| `Beijing 03:00 target 2026-12-25T03:00:00+08:00` | 若偏差不变，首次触发时主机约显示 10:59:56 |
+| `kvclient-daily.timer inactive disabled`，`OnActiveUSec=2min`，`next_elapse=0` | 上次倒计时未排期，补偿服务到点再启动原定时器 |
+| `kvclient-daily.service inactive static` | 原服务等待触发。站点沿用 Script、TC-02 → TC-01，通知关闭 |
+
+查看排期用 `systemctl status kvclient-beijing-clock.service --no-pager`。查看取包和执行结果用 `journalctl -u kvclient-daily.service -n 150 --no-pager -o cat`。核对同一批次的 `NIGHTLY=`、两个运行 ID、四份测试报告和最终状态。详情见[调度操作说明](beijing-schedule.md)。
+
+#### 2026 年 12 月 25 日首次正式调度
+
+12 月 24 日，[第 1 次构建](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51453079781)失败且发布步骤跳过。[第 2 次构建](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51493390931)由蓝区脚本单次触发并发布。同日 A5 只有一份公开包。12 月 25 日上午复核时，只有 GitHub 定时运行记录，蓝区每日 02:00 仍缺少长期运行回执。
+
+- 服务日志显示 `DISPATCHED=20261225`。A5 的 `ce18f9a` 版本启动 Script 批次 `batch.94c6sa33`。日志摘录没有时间戳，无法据此核定触发秒数。
+- 在 `release-selection` 阶段匿名 GitHub API 额度耗尽。结果为 `incomplete`，退出码 2，通知关闭。没有选定 Wheel，TC-02、TC-01 均未启动。现场证据为 `/home/kvclient-daily/reports/ucm-daily/batch.94c6sa33/summary.json` 对应的服务日志。
+- [构建 51677655695](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51677655695)于北京时间 06:22:45 创建并开始，[A5 第 1 版](https://github.com/xiaotangyuan528/unified-cache-management/releases/tag/kvclient-nightly/a5-develop-20261225)于 06:31:54 发布。即使额度充足，按 03:00 开始和默认 50 分钟等待，也会先超时。
+- 工作站通过现有账号独立核验了 `0.1.0.dev20261225001+develop.a5`。源码 `d161600131afa84133c91e09e11655289198209a`，Wheel SHA-256 为 `f00b433135e698da00291824a240f5b1baee3540ef07602d1480a74245289b47`。此结果仅证明发布后可以取包。后续可选用[定时补包与账号取包](nightly-wheel.md#a5-定时补包)，首次录入后由服务自动读取，现场定时执行结果待核验。
 
 ### 隔离环境回归
 
@@ -80,4 +115,4 @@ bash /opt/inference-regression/deploy/daily/tc02.sh manual
 | 首装和两组同批执行 | `--site` 预检通过。先 TC-02 后 TC-01，只下载一次 Wheel。两组各有一个运行 ID，写入与回读检查分别为 4/4、6/6 和 5/5、6/6 |
 | 失败隔离 | 模拟 TC-02 容器启动失败，TC-01 完整执行，批次返回 `incomplete` |
 
-实机首次同批运行后，补记批次报告路径、两组运行 ID、镜像、Wheel 摘要和各阶段断言结果。
+实机结果见[两分钟倒计时双用例同批通过](#两分钟倒计时双用例同批通过)。
