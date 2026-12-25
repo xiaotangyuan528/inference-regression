@@ -107,7 +107,7 @@ class A5Trial(unittest.TestCase):
                 env = matrix.case_environment(name, effective, inputs)
                 if name in ("TC-04", "TC-05"):
                     self.assertEqual(env["UCM_ASCEND_INIT"], "image")
-                    self.assertEqual(row["launch_env_source"]["UCM_ASCEND_INIT"], "profile")
+                    self.assertEqual(row["launch_env_source"]["UCM_ASCEND_INIT"], "engine")
                 else:
                     self.assertNotIn("UCM_ASCEND_INIT", env)
         row = dict(self.row("TC-04"), mooncake="/tmp/mooncake.json")

@@ -1,9 +1,5 @@
-# SGLang 950 cann9.3.0.P250-950-20261222 (Torch 2.15). Verify on the target NPU before use.
 # Attention DP and EP share the eight TP ranks.
 image: sglang-mooncake
-base_image:
-  id: sha256:0b962524e50f0fb7df7dab530d76dd553192de3ee73bdccb1e12b425a64c540d
-  source: swr.cn-southwest-2.myhuaweicloud.com/base_image/dockerhub/lmsysorg/sglang@sha256:82c02b6314f4d769b8a95cf521fc0f115f0877b4d70667ee78f666237ee000ad
 npu_count: 8
 tensor_parallel_size: 8
 shm_size: 512g
@@ -28,7 +24,6 @@ engine_options:
   speculative_num_draft_tokens: 6
   watchdog_timeout: 1800
 launch_env:
-  UCM_ASCEND_INIT: image
   SGLANG_RAGGED_VERIFY_MODE: static
   SGLANG_HICACHE_MOONCAKE_REUSE_TE: "0"
   ASCEND_USE_FIA: "1"

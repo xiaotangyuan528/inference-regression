@@ -1,4 +1,5 @@
 """Compile suite inputs once on the host. No test code is imported during discovery."""
+from copy import deepcopy
 import hashlib
 import json
 from pathlib import Path, PurePosixPath
@@ -326,7 +327,10 @@ def site_config(overrides):
     if not env_path.is_file():
         raise ValueError(f"缺少 {env_path}。请核对 environment 字段")
     env = read(env_path)
-    keys(env, {"model_root", "models", "checkpoints", "mooncake", "resources", "images", "profiles"}, "environment")
+    keys(env, {"model_root", "models", "checkpoints", "mooncake", "resources", "images", "profiles", "engines"},
+         "environment")
+    engines = env.get("engines", {})
+    keys(engines, set(ENGINES), "environment engines")
     if not isinstance(env.get("profiles", {}), dict):
         raise ValueError("Invalid environment profiles")
     resources = {**env["resources"], **cfg.get("resources", {})}
@@ -373,7 +377,13 @@ def site_config(overrides):
             profile = compile_case(root, suite, name, suite_defaults[suite], environment=cfg["environment"],
                                    bindings=bindings, env=env)
             tuning = profile.pop("resource_profile", {})
-            local = npu_policy.settings(profile["engine"], tuning, resources, cfg.get("resources", {}))
+            engine = profile["engine"]
+            defaults = engines.get(engine, {})
+            keys(defaults, {"base_image", "launch_env"}, f"engines.{engine}")
+            if "base_image" in defaults:
+                profile.setdefault("base_image", deepcopy(defaults["base_image"]))
+            local = npu_policy.settings(engine, tuning, resources, cfg.get("resources", {}),
+                                        engine_defaults=defaults)
             profile = npu_policy.bind(profile, {**resources, **local})
             model_path, source = checkpoints.locate(profile, model_root, cfg, env)
             row = dict(image=profile.pop("image"), model=model_path, model_source=source, **local,

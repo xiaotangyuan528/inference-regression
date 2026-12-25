@@ -1,6 +1,14 @@
 # Optional 950-family trial. No automatic image selection or change to the daily suite.
 model_root: /home/models
 models: {}
+# Shared SGLang 950 P250 runtime. The image entrypoint initializes CANN and ATB.
+engines:
+  sglang:
+    base_image:
+      id: sha256:0b962524e50f0fb7df7dab530d76dd553192de3ee73bdccb1e12b425a64c540d
+      source: swr.cn-southwest-2.myhuaweicloud.com/base_image/dockerhub/lmsysorg/sglang@sha256:82c02b6314f4d769b8a95cf521fc0f115f0877b4d70667ee78f666237ee000ad
+    launch_env:
+      UCM_ASCEND_INIT: image
 profiles:
   deepseek-v41-dp8: profile.deepseek-v41-dp8.yaml
   minimax-w8a8-tp8: profile.minimax-w8a8-tp8.yaml

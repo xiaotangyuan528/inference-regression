@@ -98,7 +98,7 @@ TC-04 的旧成品 `f06603e5ec83` 在运行 `81fb019e-168f-4b0d-8538-0fc0e9f85ec
 
 本轮 A5 工作目录为 `/home/tc04-a5.xm36chbt`。基础镜像 `0b962524e50f` 的 `base-device-probe.log` 显示显存可读，三个模块均已导入。成品 `sha256:056056fd6858763e1a9877f4c0681de574565e7f867a7c33365f94a41d5cd723` 沿用相同入口及 HYBM 文件。旧启动包覆盖成品的 ENTRYPOINT，`device-probe.log` 显示在 `torch.npu.set_device(0)` 内发生 `aclInit 507008` 和 `Failed to obtain the SOC version`。同一个成品使用原生入口执行 Bash 和 Python，返回 `HBM_OK (131564331008, 132338679808)`、`KERNEL_OK`。该对照未启动推理。
 
-按 [SGLang 对应版本的说明](https://github.com/sgl-project/sglang/blob/bed7194cd1e4b8c4be9f5e6b9bb005459f645af1/docs/cookbook/autoregressive/DeepSeek/DeepSeek-V4_1.mdx#L124-L129)，该镜像的入口负责初始化 CANN 和 ATB。两个 A5 SGLang 环境配置指定 `launch_env.UCM_ASCEND_INIT: image`。基础、成品单卡检查和用例容器由镜像入口执行传入命令。检查日志会出现 `entry=image`，用例容器启动时会出现 `ASCEND_INIT=image`。限定所选镜像的入口需能转交传入的命令。其他配置仍可使用 `"0"` 直接运行或 `"1"` 手工加载原有工具链。
+按 [SGLang 对应版本的说明](https://github.com/sgl-project/sglang/blob/bed7194cd1e4b8c4be9f5e6b9bb005459f645af1/docs/cookbook/autoregressive/DeepSeek/DeepSeek-V4_1.mdx#L124-L129)，该镜像的入口负责初始化 CANN 和 ATB。[A5 环境配置](../environments/a5.yaml)在 `engines.sglang` 统一指定 `base_image` 和 `launch_env.UCM_ASCEND_INIT: image`。同一引擎的新用例会自动继承。基础、成品单卡检查和业务运行都由镜像入口执行传入命令。预览中 `launchEnvSource.UCM_ASCEND_INIT` 为 `engine`，检查日志会出现 `entry=image`，用例容器启动时会出现 `ASCEND_INIT=image`。使用该模式的镜像入口需能转交传入的命令。其他环境仍可使用 `"0"` 直接运行或 `"1"` 手工加载原有工具链。
 
 TC-04 可用新版启动包加 `--image` 和上述完整 ID 复用成品。TC-05 需独立准备 UCM 成品。两组均需实测写入和重启回读。
 

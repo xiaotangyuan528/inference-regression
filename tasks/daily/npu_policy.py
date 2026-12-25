@@ -26,7 +26,7 @@ LAUNCH_ENV = {
 }
 
 
-def settings(engine, tuning, resources, overrides):
+def settings(engine, tuning, resources, overrides, *, engine_defaults=None):
     """A case can request a higher HBM floor, never relax site isolation or inject commands."""
     field, _ = BUDGETS[engine]
     if not isinstance(tuning, dict) or set(tuning) - {field, "min_free_hbm_mb", "launch_env", "shm_size"}:
@@ -43,6 +43,7 @@ def settings(engine, tuning, resources, overrides):
             raise ValueError("resources.min_free_hbm_mb 需填写正整数")
         selected["min_free_hbm_mb"] = max(floors)
     settings_by_source = (("environment", resources.get("launch_env", {})),
+                          ("engine", (engine_defaults or {}).get("launch_env", {})),
                           ("profile", tuning.get("launch_env", {})),
                           ("site", overrides.get("launch_env", {})))
     effective, origins = {}, {}
