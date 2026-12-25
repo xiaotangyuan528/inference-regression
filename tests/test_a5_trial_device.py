@@ -1,6 +1,8 @@
 """Reproduce the A5 initialization boundary without starting a Docker daemon."""
 from contextlib import redirect_stdout
 import hashlib
+import importlib
+from importlib import metadata
 import io
 import os
 from pathlib import Path
@@ -9,7 +11,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/daily"))
@@ -21,6 +23,10 @@ IMAGE = "sha256:" + "a" * 64
 BASE = "sha256:" + "b" * 64
 SOURCE = "example.invalid/sglang@" + "sha256:" + "c" * 64
 HBM = "HBM_OK free=131586052096 total=132338679808\n"
+SG_MODULES = ("sglang.launch_server", "sglang.srt.model_loader", "sgl_kernel_npu")
+IMPORTED = "".join(f"DEVICE_IMPORT=ready {module}\n" for module in SG_MODULES)
+SYMBOL = ("OSError: /usr/local/lib/sgl_kernel_npu/lib/libsgl_kernel_npu.so: undefined symbol: "
+          "_ZN8pybind116detail11type_casterIN2at6TensorEvE4loadENS_6handleEb\n")
 ERROR = ("RuntimeError: aclrtGetMemInfo(ACL_HBM_MEM, &device_free, &device_total), error code is 107002\n"
          "Inner_Error_Failed_Load_Package_To_Device(E39011): Failed to load the package "
          "cann-hybm-compat.tar.gz on the device.\nTsdOpen failed. devId=0\n")
@@ -36,7 +42,7 @@ class DeviceTrial(unittest.TestCase):
         out.__enter__()
         self.addCleanup(out.__exit__, None, None, None)
 
-    def simulate(self, output, status=0, devices="0,1,2,3,4,5,6,7"):
+    def simulate(self, output, status=0, devices="0,1,2,3,4,5,6,7", **kwargs):
         def run(cmd, *, stdout, stderr, timeout):
             self.assertEqual(stderr, subprocess.STDOUT)
             self.assertLessEqual(timeout, 180)
@@ -44,7 +50,7 @@ class DeviceTrial(unittest.TestCase):
             return subprocess.CompletedProcess(cmd, status)
 
         with patch.object(subprocess, "run", side_effect=run) as invoke:
-            trial_device.probe(self.work, IMAGE, devices)
+            trial_device.probe(self.work, IMAGE, devices, **kwargs)
         return invoke.call_args.args[0]
 
     def test_device_command_reads_only_first_card_and_does_not_leak_site(self):
@@ -67,6 +73,47 @@ class DeviceTrial(unittest.TestCase):
         npu.set_device.assert_called_once_with(0)
         npu.mem_get_info.assert_called_once_with(0)
         self.assertTrue(self.stdout.getvalue().endswith(HBM))
+
+    def test_sglang_vendor_and_finished_import_the_same_modules_without_loader_overrides(self):
+        self.assertEqual(manual_trial.ENGINES["sglang"].device_imports, SG_MODULES)
+        self.assertEqual(manual_trial.ENGINES["vllm_ascend"].device_imports, ())
+        for native in (True, False):
+            cmd = self.simulate(HBM + IMPORTED, imports=SG_MODULES, native=native)
+            self.assertEqual("--entrypoint" not in cmd, native)
+            self.assertNotIn("TORCH_USE_RTLD_GLOBAL", str(cmd))
+            self.assertNotIn("LD_PRELOAD", str(cmd))
+            self.assertNotIn("--env-file", cmd)
+            self.assertNotIn("--privileged", cmd)
+            program = cmd.index("-c") + 1
+            npu = Mock()
+            npu.mem_get_info.return_value = 131586052096, 132338679808
+            output = io.StringIO()
+            with patch.dict(sys.modules, torch=SimpleNamespace(npu=npu, __version__="2.15.0+cpu"),
+                            torch_npu=SimpleNamespace(__version__="2.15.0")), \
+                    patch.object(sys, "argv", ["-c", *cmd[program + 1:]]), \
+                    patch.object(metadata, "version", return_value="1.0"), \
+                    patch.object(importlib, "import_module") as loader, redirect_stdout(output):
+                exec(cmd[program], {})
+                self.assertEqual(sys.argv, ["-c"])
+            self.assertEqual(loader.call_args_list, [call(module) for module in SG_MODULES])
+            self.assertIn(IMPORTED, output.getvalue())
+            self.assertIn("DEVICE_PACKAGE=sgl_kernel_npu 1.0", output.getvalue())
+
+    def test_hbm_does_not_certify_sglang_and_failure_is_diagnosed_without_relaying_log(self):
+        for sample, rc in ((HBM, 0), (HBM + IMPORTED.splitlines()[0] + "\n", 0),
+                           (HBM + IMPORTED * 2, 0), (IMPORTED, 0), (HBM + IMPORTED, 1)):
+            with self.subTest(sample=sample, rc=rc), self.assertRaisesRegex(ValueError, "incomplete"):
+                self.simulate(sample, rc, imports=SG_MODULES)
+            (self.work / "device-probe.log").unlink()
+        with self.assertRaisesRegex(ValueError, "libsgl_kernel_npu.so.*未解析符号") as error:
+            self.simulate(HBM + "private\n" + SYMBOL, 1, imports=SG_MODULES, native=True)
+        self.assertNotIn("private", str(error.exception) + self.stdout.getvalue())
+        self.assertNotIn("DEVICE_PROBE=ready", self.stdout.getvalue())
+        log = self.work / "base-device-probe.log"
+        self.assertEqual(engine_health.diagnose(log, "engine-exited"), "sglang-kernel-symbol")
+        self.assertIsNone(engine_health.failure_code(SYMBOL))
+        log.write_text(SYMBOL.replace("libsgl_kernel_npu", "libother"))
+        self.assertEqual(engine_health.diagnose(log, "engine-exited"), "engine-exited")
 
     def test_hybm_error_precedes_secondary_context_failure(self):
         with self.assertRaisesRegex(ValueError, "E39011.*cann-hybm-compat"):
@@ -124,7 +171,7 @@ class DeviceTrial(unittest.TestCase):
                 (self.work / "device-probe.log").unlink()
 
     def test_probe_gates_build_and_reused_images(self):
-        row = {"profile": {"base_image": {"id": BASE, "source": SOURCE}}}
+        row = {"profile": {"engine": "sglang", "base_image": {"id": BASE, "source": SOURCE}}}
         config = self.work / "nightly.json"
         args = SimpleNamespace(prepare_image=False, image=None, image_cache=None, probe_device=True)
         with patch.dict(os.environ), patch.object(manual_trial, "prepare_base"), \
@@ -133,7 +180,7 @@ class DeviceTrial(unittest.TestCase):
                 patch.object(manual_trial.images.Catalog, "prepare") as prepare:
             for store in (None, "c" * 40):
                 self.assertIsNone(manual_trial.prepare_image(args, row, self.work, config, "4,5", store))
-                probe.assert_called_with(self.work, BASE, "4,5")
+                probe.assert_called_with(self.work, BASE, "4,5", imports=SG_MODULES, native=True)
             inputs.assert_not_called()
             prepare.assert_not_called()
             args.probe_device = False
@@ -154,4 +201,25 @@ class DeviceTrial(unittest.TestCase):
             args.prepare_image = False
             probe.side_effect = None
             self.assertEqual(manual_trial.prepare_image(args, row, self.work, config, "0"), IMAGE)
-            probe.assert_called_once_with(self.work, IMAGE, "0")
+            probe.assert_called_once_with(self.work, IMAGE, "0", imports=SG_MODULES, native=False)
+
+    def test_fresh_image_checks_both_environments_and_build_only_uses_no_device(self):
+        row = {"profile": {"engine": "sglang", "base_image": {"id": BASE, "source": SOURCE}}}
+        args = SimpleNamespace(prepare_image=False, image=None, image_cache=None,
+                               probe_device=False, tools_archive=None)
+        with patch.dict(os.environ), patch.object(manual_trial, "prepare_base"), \
+                patch.object(manual_trial, "tools", return_value="/tools"), \
+                patch.object(manual_trial.site, "inputs"), patch.object(subprocess, "run"), \
+                patch.object(subprocess, "check_output", return_value=IMAGE), \
+                patch.object(manual_trial.trial_mooncake, "build_store", return_value=IMAGE), \
+                patch.object(manual_trial.images.Catalog, "prepare", return_value=IMAGE), \
+                patch.object(trial_device, "probe") as probe:
+            for store in (None, "c" * 40):
+                for build_only in (True, False):
+                    args.prepare_image = build_only
+                    probe.reset_mock()
+                    image = manual_trial.prepare_image(args, row, self.work, self.work / "config", "3,5", store)
+                    self.assertEqual(image, IMAGE)
+                    self.assertEqual(probe.call_args_list, [] if build_only else [
+                        call(self.work, BASE, "3,5", imports=SG_MODULES, native=True),
+                        call(self.work, IMAGE, "3,5", imports=SG_MODULES)])

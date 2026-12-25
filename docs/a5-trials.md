@@ -7,8 +7,8 @@
 | 启动包 | 组合与缓存验证 | 默认权重目录 | 试跑制品 |
 |---|---|---|---|
 | [TC-03](../testcases/kvclient/TC-03/README.md) · `run-tc03.pyz` | vLLM-Ascend 0.30.0-a5、Mooncake、GLM-5.3-Flash，逐层写入和重启加载 | `/home/models/GLM-5.3-Flash-w8a8-mxfp8` | Mooncake 插件 0.1.0rc4 |
-| [TC-04](../testcases/kvclient/TC-04/README.md) · `run-tc04.pyz` | SGLang 950 P250（12 月 22 日 post1）、Mooncake、DeepSeek-V4.1-Flash，整 Block 卸载和重启预取 | `/home/models/DeepSeek-V4.1-Flash`，FP8 | Mooncake 插件 0.1.0rc4 |
-| [TC-05](../testcases/kvclient/TC-05/README.md) · `run-tc05.pyz` | SGLang 950 P250（12 月 22 日 post1）、UCM、GLM-5.3，集中写入和重启后逐层加载 | `/home/models/GLM-5.3-w8a8`，ModelSlim | 当天公开的 A5 Nightly Wheel |
+| [TC-04](../testcases/kvclient/TC-04/README.md) · `run-tc04.pyz` | SGLang 950 P250（12 月 22 日，Torch 2.15）、Mooncake、DeepSeek-V4.1-Flash，整 Block 卸载和重启预取 | `/home/models/DeepSeek-V4.1-Flash`，FP8 | Mooncake 插件 0.1.0rc4 |
+| [TC-05](../testcases/kvclient/TC-05/README.md) · `run-tc05.pyz` | SGLang 950 P250（12 月 22 日，Torch 2.15）、UCM、GLM-5.3，集中写入和重启后逐层加载 | `/home/models/GLM-5.3-w8a8`，ModelSlim | 当天公开的 A5 Nightly Wheel |
 
 TC-03 已完成一次 A5 实机试跑。TC-04 与 TC-01 共用 DeepSeek 权重，本站点路径为 `/home/models/DeepSeek-V4.1-Flash/deepseek-ai/DeepSeek-V4___1-Flash`。TC-05 选择完整版 GLM-5.3 的 ModelSlim W8A8 导出，保留整个模型目录。两组 Mooncake 使用[同一插件清单](../config/trial-candidates.json)，匹配 [Mooncake Store 源码](https://github.com/nrj868/Mooncake/tree/80cfb69d8e04fc5a1c0c3ddcda628b95fbc1fb1c)并启动本机临时 Master。它们的结论只覆盖该插件。TC-05 在线试跑在选包前通过可信 HTTPS 读取 GitHub 时间，以北京时间选择当天已发布的最高序号 A5 Nightly。报告的 `selectionClock` 记录样本时间，`selection.businessDate` 为取包日，`started` 保留主机时间。校时请求失败、当天缺包或来源校验失败，本轮记为未完成。此流程不调整宿主机时间，也不会补发构建。
 
@@ -46,7 +46,7 @@ exec /usr/bin/python3 -I -B -u check-models.pyz
 
 ## A5 单卡诊断与镜像选择
 
-TC-04 上次运行 `fdc16643-a826-498b-b675-5f060db2695b` 已通过插件下载、安装和符号检查，在引擎启动阶段报 `aclrtGetMemInfo 107002`。同一台 A5、驱动 25.6.0、同一张 0 号卡，单独执行 `torch.npu.set_device(0)` 和 `torch.npu.mem_get_info(0)` 取得如下结果。
+TC-04 早期运行 `fdc16643-a826-498b-b675-5f060db2695b` 已通过插件下载、安装和符号检查，在引擎启动阶段报 `aclrtGetMemInfo 107002`。同一台 A5、驱动 25.6.0、同一张 0 号卡，单独执行 `torch.npu.set_device(0)` 和 `torch.npu.mem_get_info(0)` 取得如下结果。
 
 | 实测镜像 | 环境 | 不加载模型的结果 |
 |---|---|---|
@@ -56,94 +56,41 @@ TC-04 上次运行 `fdc16643-a826-498b-b675-5f060db2695b` 已通过插件下载�
 
 可以定位到设备初始化，尚不能区分软件包签名校验、解压、安装或其他环境差异。旧镜像仅保留用于对照。不要混用不同镜像中的 CANN 文件，也不要把 TC-01 成品当作 SGLang 镜像。
 
-TC-04 和 TC-05 共用 [SGLang 昇腾镜像](https://ascend.github.io/sglang/) 的 950 ARM64 基础环境。已按摘要核对官方仓库中五个版本的 `memfabric-hybrid` 安装层。下表显示镜像中的 HYBM 文件 SHA-256 前 12 位。
+TC-04 和 TC-05 共用 [SGLang 昇腾镜像](https://ascend.github.io/sglang/) 的 950 ARM64 基础环境。已按摘要核对官方仓库中六个版本的 `memfabric-hybrid` 安装层。下表显示镜像中的 HYBM 文件 SHA-256 前 12 位。
 
 | 版本 | memfabric-hybrid | HYBM 摘要 | 现场证据 |
 |---|---|---|---|
 | `cann9.2.0-950-B051` | 1.5.0.dev20261119 | `bdf766b2db1b` | 与 TC-04 初始化失败样本一致 |
 | `cann9.2.0-950-B091` | 1.5.0.dev20261217 | `06ea849906c4` | 未实测 |
 | `cann9.3.0-950-20261216` | 1.3.1 | `58002122a796` | HYBM 与 TC-01 的样本一致，本站点未导入 |
-| **`cann9.3.0.P250-950-20261222.post1`** | 1.5.0.dev20261220 | `7ab14e119ee4` | **单卡初始化通过，目前用于 TC-04 和 TC-05 试跑** |
+| `cann9.3.0.P250-950-20261222.post1` | 1.5.0.dev20261220 | `7ab14e119ee4` | 单卡能读显存，基础镜像和成品均无法加载 NPU 算子 |
+| **`cann9.3.0.P250-950-20261222`** | 1.5.0.dev20261220 | `7ab14e119ee4` | Torch 2.15 候选，需在 A5 验证基础镜像和两份成品 |
 | `cann9.3.0.P250-950-20261223` | 1.5.0.dev20261220 | `7ab14e119ee4` | 未实测 |
 
-已比对 SGLang `1.0.2.dev615+gedefd0033` 镜像层中动态加载、缓存及参数配置的 21 个源码文件。镜像内 Python 为 3.12.16，Mooncake 为 0.3.14。[对应 SGLang 提交](https://github.com/sgl-project/sglang/tree/edefd0033bdd875ef2fd323084f435936147baee)的示例以 TP16 运行完整版 GLM-5.3，A5 试跑的 TP8 仍待验证。
+### 先验证 SGLang 运行环境
 
-基础镜像 ID 为 `sha256:774073ddd64d55f254f55c026adfb02585d9457bc7bdb528afa375d5b4c576a3`，ARM64 清单为 `sha256:807776bef725815f1e58081f74e63a9e5f0ced6bf9b58b1dfdadabf9b1b9f884`。A5 的 22 层记录与清单相符，去重后约 8.17 GiB，Docker 导入成功。以完整 ID 检查本地镜像，不要求额外打标签。
+TC-04 的旧成品 `f06603e5ec83` 在运行 `81fb019e-168f-4b0d-8538-0fc0e9f85ec3` 时完成插件下载和安装，首次启动约 10 秒后退出。`output/write-engine.log` 中最早的异常是 `libsgl_kernel_npu.so: undefined symbol: _ZN8pybind116detail11type_casterIN2at6TensorEvE4loadENS_6handleEb`。保留原始入口、挂一张卡、无网络的基础镜像 `774073ddd64d` 直接导入算子也报相同错误。无需加载模型或启动 Mooncake 就能复现。旧成品和基于该基础镜像的其他成品仅用于对照。
 
-## 一次准备 TC-05 和 TC-04 的镜像
+| ARM64 镜像 | PyTorch 和 TorchNPU | 已核对的动态库关系 |
+|---|---|---|
+| `20261222.post1` | `2.13.0+cpu` 和 `2.13.0.post1+dev20261216` | `libtorch_python.so` 导出了 Tensor 转换的 `load` 和 `cast`。在所查 Torch 库中，算子库经 `libtorch_npu.so` 找不到这两个符号 |
+| `20261222` | `2.15.0+cpu` 和 `2.15.0.dev20261120` | `libsgl_kernel_npu.so` 依赖 `libtorch_npu.so`，后者显式依赖 `libtorch_python.so`。两个符号都能在这条依赖链上找到 |
 
-在已配好站点证书和代理的 A5 宿主机以 root 运行。与模型传输可并行。此处按已发布的 20261225.1 版本脚本保留构建命令。该版本与 20261225.2 的基础镜像和构建配方一致。TC-05 请用 20261225.2 启动包配合成品 ID，才能检查 GLM 权重的 C8 标记。TC-04 使用 DeepSeek FP8，可以直接复用 20261225.1 的启动包。后台任务仅调用 `--prepare-image`，不读权重、不占用 NPU，不启动 Master，不取本日 Wheel。TC-05 和 TC-04 的成品分开生成，任一组失败仍会尝试另一组。已缓存的工具归档必须通过独立摘要校验才能复用，缺失时自动获取。
+两个版本的 Python 包元数据都显示 `sgl-kernel-npu 2026.11.0.post4`，实际二进制不同。按[镜像依赖清单](https://ascend.github.io/sglang/)与 ARM64 清单核对完整镜像。候选的算子文件与[上游 2026.12.0.post9](https://github.com/sgl-project/sgl-kernel-npu/releases/tag/2026.12.0.post9) 中 Torch 2.15、CANN 9.3.0、950、aarch64 对应文件相同。两版 SGLang 的 21 个已核对文件一致，覆盖参数定义、Direct Linker 配置、动态加载和 Mooncake 读写。其他代码和运行时仍有差异。静态检查只能用于选型。
 
-```bash
-systemd-run --expand-environment=no --collect --unit=kvclient-a5-images -p EnvironmentFile=/etc/ucm-daily/daily.env -p UMask=0077 /bin/bash -eu -c '
-cd "$(mktemp -d /home/kv-build.XXXXXXXX)"
-curl -q -fLsS --cacert "$UCM_CA_BUNDLE" --proto "=https" --proto-redir "=https" --retry 3 -o build.sh https://raw.githubusercontent.com/xiaotangyuan528/inference-regression/22c6b70948339f3601126d62db84306b12586074/deploy/daily/prepare-trial-images.sh
-echo "1bb96bf8ee050ff98b066a6c338eb40397890b4077cff738e34f5c2c97b5d850  build.sh" | sha256sum -c -
-export TRIAL_TOOLS_ARCHIVE=/home/tc04-a5.p2yat2m9/tools.tar
-exec bash build.sh tc05 tc04
-'
-journalctl -u kvclient-a5-images.service -n 30 -f -o cat
-```
+- 候选全名为 `swr.cn-southwest-2.myhuaweicloud.com/base_image/dockerhub/lmsysorg/sglang:cann9.3.0.P250-950-20261222`，SGLang 为 [1.0.2.dev595+gbed7194cd](https://github.com/sgl-project/sglang/tree/bed7194cd1e4b8c4be9f5e6b9bb005459f645af1)。
+- ARM64 清单为 `sha256:82c02b6314f4d769b8a95cf521fc0f115f0877b4d70667ee78f666237ee000ad`，镜像 ID 为 `sha256:0b962524e50f0fb7df7dab530d76dd553192de3ee73bdccb1e12b425a64c540d`。如保留了上版所有镜像层，可复用约 5.83 GiB，还需约 5.62 GiB。只复用匹配摘要的层，旧成品不能直接复用。
+- 先用 `--probe-device` 验证基础镜像。用原始入口初始化分配的第一张卡，读取显存后实际导入 `sglang.launch_server`、`sglang.srt.model_loader` 和 `sgl_kernel_npu`。日志在 `TRIAL_WORK/base-device-probe.log`。未启动 HTTP 服务，未加载权重。
+- 成品验证用 `--image` 加完整 ID 和 `--probe-device`。通过基础镜像标签和工具、连接器检查后，在成品 Python 环境复查同样的导入。日志在 `TRIAL_WORK/device-probe.log`。两组的成品分开核对。不要通过 `TORCH_USE_RTLD_GLOBAL`、预加载其他镜像的动态库或改动测试断言来使镜像通过。
+- 通过时每个模块都有一行 `DEVICE_IMPORT=ready`，最后出现 `DEVICE_PROBE=ready`。缺少任何一项、显存值异常或进程非零退出时停止。本检查不证明模型推理或缓存读写通过。
 
-使用打印的 `IMAGE_WORK` 找到 `images.txt`、两份启动包及各自的日志。`tc05 sha256:…` 和 `tc04 sha256:…` 分别代表两组的成品。若有 `BUILD_FAILED`，查看对应组的日志。下一次仅保留要重试的用例名。构建成功只证明镜像准备完成，后续以各自的 `--image` 逐组试跑。
+### 一次准备 TC-05 和 TC-04 的镜像
 
-### 复用 12 月 25 日的 TC-04 成品
-
-本节只适用于保留 `/home/kv-images.ZGzmRJla` 的 A5。其他站点用本机 `images.txt` 和相应版本的启动包。该站点日志确认 Docker 构建成功，`IMAGE_READY=1` 只表示准备完成。启动前避开每日任务时段，逐组试跑。此命令先核对启动包，复用本机成品，单卡探测通过后使用共享八卡、独立的 Mooncake Master 和固定的 rc4 插件。
-
-```bash
-systemd-run --collect --unit=kvclient-a5-trial --expand-environment=no -p EnvironmentFile=/etc/ucm-daily/daily.env -p UMask=0077 /bin/bash -eu -c '
-cd /home/kv-images.ZGzmRJla
-cat images.txt
-case $(systemctl show -p ActiveState --value kvclient-daily.service) in inactive|failed) ;; *) echo "每日看护忙，暂不试跑"; exit 2;; esac
-echo "bec6b9253805d913b0904dbc39895b164ea675c14c2b19d2f4baecafc3df3a95  run-tc04.pyz" | sha256sum -c -
-exec /usr/bin/python3 -I -B -u run-tc04.pyz --image sha256:f06603e5ec8374920db1cea768fdd8499e229152ad781f2055857dec6763cd4b --model /home/models/DeepSeek-V4.1-Flash/deepseek-ai/DeepSeek-V4___1-Flash
-'
-journalctl -u kvclient-a5-trial.service --since '2 minutes ago' -f -o cat
-```
-
-查看日志时按 Ctrl+C 不会终止服务。请核对本次 `TRIAL_WORK`、`DEVICE_PROBE=ready`、`RUN_ID`、最终状态以及写入和回读两份报告。构建目录保留在本机，报告位于新的试跑目录。独立验证不会把 TC-04 加入正式任务。
+在 A5 缓存好通过单卡检查的基础镜像后，使用同版启动包逐组执行 `--prepare-image`。两组共用基础镜像，Mooncake 组另建 Store。仅构建不会映射 NPU、读取模型、启动 Master 或下载 Nightly。保留各自的 `TRIAL_IMAGE` 及日志。
 
 ## A5 后台验证
 
-当前[试跑包 tc03-05-a5-20261225.2](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc03-05-a5-20261225.2)来自框架提交 [`3829e022850f`](https://github.com/xiaotangyuan528/inference-regression/commit/3829e022850f9bfd1a76206c3659addc9328d760)。已从公开链接重新下载并比对模型检查包、三份启动包与清单。旧版 `20261224.1` 的 SGLang 仍是 B051，旧成品 `ddcb19c435d7` 只保留作问题对照。
-
-下面的命令供 A5 宿主机 root 使用，要求 systemd 255 和已有的 `/etc/ucm-daily/daily.env`。它使用站点可信证书与代理，创建独立临时服务，退出终端后继续执行。不会安装或修改长期定时器。若正在执行正式看护或此前的单卡探测，先等待结束。避开每日 03:00 的看护时间。
-
-末行选择用例。默认展示 TC-04，单卡检查可改为 `tc04 --probe-device`。使用其他组时改成 `tc03` 或 `tc05`，需要时加 `--model /绝对路径`。本例为从基础镜像构建的路径。已有成品时将脚本中的 `--image-cache /home/kvclient-image-cache` 改为 `--image 成品完整ID`，不要同时传两个参数。每次只试跑一组。
-
-```bash
-systemd-run --expand-environment=no --collect --unit=kvclient-a5-trial -p EnvironmentFile=/etc/ucm-daily/daily.env -p UMask=0077 /bin/bash -euo pipefail -c '
-case "$1" in tc03|tc04|tc05) ;; *) exit 2;; esac
-case $(systemctl show -p ActiveState --value kvclient-daily.service) in inactive|failed) ;; *) echo "每日看护忙，暂不试跑"; exit 2;; esac
-if systemctl is-active --quiet tc04-sg93-probe.service; then echo "单卡检查进行中"; exit 2; fi
-cd "$(mktemp -d /home/kv-trial.XXXXXXXX)"
-export http_proxy="${http_proxy:-${https_proxy:-}}"
-base=https://github.com/xiaotangyuan528/inference-regression/releases/download/tc03-05-a5-20261225.2
-kit=run-$1.pyz
-shift
-for f in SHA256SUMS "$kit"; do curl -q -fLsS --cacert "$UCM_CA_BUNDLE" --proto "=https" --proto-redir "=https" --retry 3 -o "$f" "$base/$f"; done
-echo "01c0afb37dd2ed260e2b82918591b77a4d1dc9c6e5f7e4713c12927b2e5365a6  SHA256SUMS" | sha256sum -c -
-grep -F "  $kit" SHA256SUMS | sha256sum -c -
-exec /usr/bin/python3 -I -B -u "$kit" --image-cache /home/kvclient-image-cache "$@"
-' trial tc04
-```
-
-出现 `Running as unit` 表示系统收到请求。可用下面的命令查看最近状态和本轮日志。
-
-```bash
-journalctl -u kvclient-a5-trial.service -n 60 --no-pager -o cat
-```
-
-每次启动都会输出新的 `TRIAL_WORK`。从本轮的 `TRIAL_WORK` 开始查看，避免把上次的结果当成本次结论。单卡检查成功只有 `DEVICE_PROBE=ready`。完整试跑需核对 `TRIAL_IMAGE`、`BATCH_REPORT`、`RUN_ID`、各步骤和两份业务报告，最终应看到 `DAILY_STATUS=passed` 和 `SERVICE_EXIT=0`。
-
-| 附件 | SHA-256 |
-|---|---|
-| [check-models.pyz](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc03-05-a5-20261225.2/check-models.pyz) | `10d387677767f2040b6e26881e79616b32ce0e3d215a6c2b4adec293e270dbac` |
-| [run-tc03.pyz](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc03-05-a5-20261225.2/run-tc03.pyz) | `96f9e7623ff5a92cf80a90102bfbcbca9fd1c4302a5eb1531d307c9f66eb3837` |
-| [run-tc04.pyz](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc03-05-a5-20261225.2/run-tc04.pyz) | `24f07869b8930e921b137d15b57e40845a854faebf933fdec05fae397ba22f71` |
-| [run-tc05.pyz](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc03-05-a5-20261225.2/run-tc05.pyz) | `94fb29a9c8bbccfe4fa4389a59d37b730a1524f9eed78668f801fa9efbfe6314` |
-| [SHA256SUMS](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc03-05-a5-20261225.2/SHA256SUMS) | `01c0afb37dd2ed260e2b82918591b77a4d1dc9c6e5f7e4713c12927b2e5365a6` |
+在 A5 宿主机使用同版的试跑附件。确认正式看护和其他下载已结束，避开北京时间 03:00。每个工作目录独立，调用 `--probe-device` 时无需下载工具或提交模型路径。日志中的 `TRIAL_FRAMEWORK` 和镜像 ID 应与所选版本匹配。
 
 ## 下载和试跑
 
@@ -160,7 +107,7 @@ python3 -u run-tc04.pyz --prepare-image --image-cache /home/kvclient-image-cache
 
 - `--plan` 仅展开本组计划。核对 `enabledCases`、`selection` 和 `mode`。离线计划使用主机时间。TC-05 在线取包以 `TRIAL_NIGHTLY_DATE` 和批次报告为准。
 - `--inspect-model` 仅检查本地模型。默认目录下会查找两级子目录。缺少默认量化目录时，也会在同名模型目录（`GLM-5.3-Flash` 或 `GLM-5.3`）中核对唯一匹配的权重。显式路径缺失、已有目录不完整或规格不符时不会替换路径。实际目录不同或存在多份有效权重时，用 `--model` 直接指定包含 `config.json` 的目录。后续执行也使用同一参数。
-- `--probe-device` 按需下载并导入基础镜像，或通过 `--image` 核验已有成品。只用首张指定卡短暂读取显存，不读模型，不构建 Store，不启动 Master。检查 `DEVICE_PROBE=ready` 或 `TRIAL_WORK/device-probe.log`。
+- `--probe-device` 按需下载并导入基础镜像，或通过 `--image` 核验已有成品。只用首张指定卡。SGLang 还会检查实际模块加载。不读模型，不构建 Store，不启动 Master。日志以 `DEVICE_PROBE=start` 中的路径为准。
 - `--prepare-image` 不读权重、不分配 NPU。缺少基础镜像时按 ARM64 摘要获取，镜像层中断可指向同一个 `--image-cache` 目录续传。缓存目录应由本人独占，避免并发写入。工具层首次构建还需下载工具归档，已有同版归档可传 `--tools-archive`。Mooncake 需要构建机能访问 Ubuntu 软件源和 GitHub，包括 pybind11 子模块。
 - 保存输出中的完整 `TRIAL_IMAGE=sha256:...`。同一套 SGLang 基础镜像下，TC-04 成品含额外的 Mooncake Store，TC-05 使用单独成品。不要将基础镜像 ID 或 TC-02 的专用镜像传给其他用例。
 
@@ -170,13 +117,13 @@ python3 -u run-tc04.pyz --image "$image" --check &&
 python3 -u run-tc04.pyz --image "$image"
 ```
 
-在线 `--check` 及完整试跑会自动执行一次单卡检查，探测失败时不继续构建工具层、Store 或加载模型。`--check` 还可能构建镜像、启动临时 Master、检查设备和制品，预检不执行推理。资源有余量时可以直接运行 `python3 -u run-tc04.pyz --image-cache /home/kvclient-image-cache`。每次调用创建独立的 `TRIAL_WORK`，不覆盖 `/etc/ucm-daily`、系统服务或已有定时器。试跑期间避免与定时任务竞争设备。不要同时试跑多组。
+在线 `--check` 及完整试跑会自动执行单卡检查。新建 SGLang 成品时，构建前检查基础镜像，构建后检查成品。复用已有成品时只检查成品。任一检查失败即停止，不启动模型或 Master。`--check` 还可能构建镜像、启动临时 Master、检查设备和制品，预检不执行推理。资源有余量时可以直接运行 `python3 -u run-tc04.pyz --image-cache /home/kvclient-image-cache`。每次调用创建独立的 `TRIAL_WORK`，不覆盖 `/etc/ucm-daily`、系统服务或已有定时器。试跑期间避免与定时任务竞争设备。不要同时试跑多组。
 
 ## 显存和启动风险
 
 1. vLLM 按总显存设置利用率上限。SGLang 950 的静态预算按可用显存估算，若最少空闲量低于最多空闲量的 90%，在预检阶段提示。两种方式均按最紧张的卡计算并默认预留 8 GiB。预算和设备快照会进入复核，启动时的通信和临时分配仍可能导致显存不足。
 2. TC-03 对照 [GLM-5.3-Flash W8A8_MXFP8](https://www.modelscope.cn/models/Eco-Tech/GLM-5.3-Flash-w8a8-mxfp8) 的嵌套模型配置和量化描述核对。使用原生 A5 引擎，未启用 MiniMax 专用补丁。
-3. TC-04 的注意力 DP8 和 EP8 复用同一组 8 卡。相同权重在 vLLM 通过检查，并不代表 SGLang 的模型加载或 Mooncake 预取已通过。
+3. TC-04 的注意力 DP8 和 EP8 复用同一组 8 卡。[SGLang 的 A5 参考部署](https://docs.sglang.io/docs/hardware-platforms/ascend-npus/model-deployment/tutorials/deepseek_v4.1_flash)示例用 DeepSeek-V4.1-Flash-1017 和 B061。本站点沿用已验证过结构的 DeepSeek FP8，尚未确认与该快照逐文件一致。相同权重在 vLLM 通过检查，并不代表 SGLang 的模型加载或 Mooncake 预取已通过。
 4. TC-05 参考 [GLM-5.3 W8A8](https://www.modelscope.cn/models/Eco-Tech/GLM-5.3-w8a8) 的 182 个分片，约 711.57 GiB，八卡均分约 89 GiB。按静态预算上限 0.85 估算，每卡至少需约 105 GiB 可用显存才能通过预算检查。[SGLang 参考部署](https://github.com/sgl-project/sglang/blob/edefd0033bdd875ef2fd323084f435936147baee/docs/docs/hardware-platforms/ascend-npus/model-deployment/tutorials/glm_5_3.mdx#L129-L160) 使用 TP16。本组按单机 TP8 试验，权重分配不均、通信和 KV 缓存还会增加实际开销。
 
 ## 验收和记录

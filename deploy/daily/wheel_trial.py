@@ -61,7 +61,7 @@ def main():
     mode.add_argument("--check", action="store_true", help="只做环境和取包预检，不启动推理")
     mode.add_argument("--plan", action="store_true", help="只预览配置，不联网、不访问 Docker 或 NPU")
     mode.add_argument("--prepare-image", action="store_true", help="只准备或核验成品镜像，不读权重、不占卡")
-    mode.add_argument("--probe-device", action="store_true", help="单卡验证镜像初始化，不读模型、不建 Store、不执行推理")
+    mode.add_argument("--probe-device", action="store_true", help="单卡验证镜像初始化和引擎依赖，不读模型、不建 Store、不执行推理")
     mode.add_argument("--inspect-model", action="store_true", help="只核对权重和分词器，不联网、不启动容器")
     args = parser.parse_args()
     if args.image and (args.tools_archive or args.image_cache):

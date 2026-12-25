@@ -4,11 +4,13 @@
 
 ## 01 目标与当前进展
 
-### 2026-12-25　A5 上 TC-04 成品构建完成
+### 2026-12-25　A5 的 SGLang 运行环境检查
 
-现场构建目录为 `/home/kv-images.ZGzmRJla`，TC-04 成品为 `sha256:f06603e5ec8374920db1cea768fdd8499e229152ad781f2055857dec6763cd4b`。构建日志显示 RDMA 依赖安装完成、Store 层构建成功并返回 `IMAGE_READY=1`。仍需验证成品单卡探测、模型启动、写入与重启回读。[复用命令](a5-trials.md#复用-12-月-25-日的-tc-04-成品)通过本机启动包进入 `manual_trial.py → nightly.py → Docker → Script`。隔离 Linux 环境使用公开启动包与真实 rc4 归档，模拟设备、Docker 和引擎，已核对正式任务忙时退出、启动包损坏时停止、复用成品不重建镜像与临时 Master 清理。未将模拟结果作为实机或 DSH 通过凭据。
+TC-04 的旧成品 `sha256:f06603e5ec8374920db1cea768fdd8499e229152ad781f2055857dec6763cd4b` 构建成功，独立 Script 运行 `81fb019e-168f-4b0d-8538-0fc0e9f85ec3` 在首次启动时退出。原始基础镜像 `774073ddd64d` 在没有引擎以外的业务组件时也能复现 `libsgl_kernel_npu.so` 未解析符号。此前的显存检查未覆盖算子导入。[镜像选择和实测边界](a5-trials.md#先验证-sglang-运行环境)记录了两轮不同的启动故障及动态库对照。
 
-[A5 上次正式排期](https://github.com/xiaotangyuan528/inference-regression/blob/edf359894954d0b9fe6ce63a8e3630361b66f88a/docs/a5-ucm-daily.md#L140-L150)为北京时间每日 03:00，Script 依次执行 TC-02 和 TC-01。TC-03 目前只有独立实跑记录。准备镜像和独立试跑均不修改该站点的指派、定时器或取包策略。
+TC-04、TC-05 试跑环境改用官方 950 P250 `20261222` 的完整 ARM64 摘要。引擎适配器声明需要实际导入的模块，试跑入口在准备工具层之前检查基础镜像，在启动 Master 或用例之前检查成品。复用成品只检查成品。`--prepare-image` 保持无卡，`--probe-device` 仅用一张卡。保留原生动态库加载方式，不给用例注入全局符号开关。
+
+完整试跑仍从 `manual_trial.py` 进入 `nightly.py`、Docker 和 Script，按下载、安装、启动、写入、重启、回读推进。仅试跑的镜像检查不调用 DSH 或推理服务。部署站点的定时器、指派、编排和出包仓保持原状。两组新镜像需分别取得 A5 业务证据后再讨论接入。
 
 ### 2026-12-25　A5 五组模型核对与 Mooncake 正式接入边界
 
@@ -26,10 +28,10 @@
 
 **后续换源时复查**　[插件 Dockerfile](https://github.com/xiaotangyuan528/Mooncake/blob/137619f02753ebe9b55d6304746ac73fb791b887/.github/kvclient/Dockerfile#L7-L17)仅构建 `kvclient_mooncake_plugin` 再安装 `ucm` 组件。KV Client [`d1616001` 的安装清单](https://github.com/ModelEngine-Group/unified-cache-management/blob/d161600131afa84133c91e09e11655289198209a/kv_semantics/src/CMakeLists.txt#L174-L196)还需要 `kv_ns_size_tool`，插件目标不会生成它。用 CMake 3.31.6 和 Ninja 生成 Linux ARM64 构建图，以占位文件复核安装规则。旧版通过，新版仅有插件依赖时缺少该工具，补齐对应目标的输出后通过。两版按现有归档规则均只选取 4 个动态库和 `kv_metrics.yaml`，工具无需入包。此检查未实际编译新版 ARM64 库或执行 A5 推理。
 
-### 2026-12-25　TC-03 首轮实机通过，TC-04 和 TC-05 复用 P250 基础镜像
+### 2026-12-25　TC-03 首轮实机通过，TC-04 和 TC-05 的早期 P250 记录
 
 - **TC-03**　A5 独立 Script 试跑 `a34a45f5-8676-4666-b070-c5a8ce14d097` 使用 vLLM-Ascend、GLM-5.3-Flash W8A8_MXFP8、Mooncake 插件 rc4 和 KV Client FAKE。写入 4/4、重启回读 5/5，验证到本轮文件和外部命中。成品镜像为 `sha256:8ff03a60b2dd8fc2b9c9aaef7420989be504313ff563d626a02df830537c2991`。详见[首轮凭据](a5-trials.md#tc-03-的-a5-首轮凭据)。这组待复跑，未修改现有定时服务。
-- **TC-04 和 TC-05**　A5 已载入 SGLang `cann9.3.0.P250-950-20261222.post1`，0 号卡返回 `HBM_OK`。[试跑包 20261225.1](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc03-05-a5-20261225.1)按源码 `ae182745f345` 和完整镜像 ID 复用该基础环境。两组的成品分开构建，TC-04 还需与插件匹配的 Store。[批量准备脚本](../deploy/daily/prepare-trial-images.sh)只触发镜像准备，单组失败不会拦住另一组。TC-04 复用 TC-01 权重，TC-05 需要完整版 GLM-5.3 的 W8A8 ModelSlim 权重。
+- **TC-04 和 TC-05**　A5 曾载入 SGLang `cann9.3.0.P250-950-20261222.post1`，0 号卡返回 `HBM_OK`。后续发现该版本无法加载算子，以下内容仅作历史记录。[试跑包 20261225.1](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc03-05-a5-20261225.1)按源码 `ae182745f345` 和完整镜像 ID 复用该基础环境。两组的成品分开构建，TC-04 还需与插件匹配的 Store。[批量准备脚本](../deploy/daily/prepare-trial-images.sh)只触发镜像准备，单组失败不会拦住另一组。TC-04 复用 TC-01 权重，TC-05 需要完整版 GLM-5.3 的 W8A8 ModelSlim 权重。
 - **验证边界**　全量离线 505 项 Python、17 项 Node、两组 DSH 本地回环通过。三组试跑的 21 个隔离场景通过。使用公开附件和模拟 Docker 验证双镜像构建及任一组下载失败。仅 TC-03 新增了实际推理证据。试跑用 `manual_trial.py → nightly.py → Docker → Script Workflow`，DSH 和正式每日指派保持不变。
 
 ### 2026-12-24　TC-03、TC-04 共用的 Mooncake 镜像依赖安装

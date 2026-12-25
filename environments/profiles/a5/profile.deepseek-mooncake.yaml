@@ -1,9 +1,9 @@
-# SGLang 950 cann9.3.0.P250-950-20261222.post1. A5 device probe passed, inference pending.
+# SGLang 950 cann9.3.0.P250-950-20261222 (Torch 2.15). Verify on the target NPU before use.
 # Attention DP and EP share the eight TP ranks.
 image: sglang-mooncake
 base_image:
-  id: sha256:774073ddd64d55f254f55c026adfb02585d9457bc7bdb528afa375d5b4c576a3
-  source: swr.cn-southwest-2.myhuaweicloud.com/base_image/dockerhub/lmsysorg/sglang@sha256:807776bef725815f1e58081f74e63a9e5f0ced6bf9b58b1dfdadabf9b1b9f884
+  id: sha256:0b962524e50f0fb7df7dab530d76dd553192de3ee73bdccb1e12b425a64c540d
+  source: swr.cn-southwest-2.myhuaweicloud.com/base_image/dockerhub/lmsysorg/sglang@sha256:82c02b6314f4d769b8a95cf521fc0f115f0877b4d70667ee78f666237ee000ad
 npu_count: 8
 tensor_parallel_size: 8
 shm_size: 512g

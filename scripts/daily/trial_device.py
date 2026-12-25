@@ -1,4 +1,4 @@
-"""Initialize only the first assigned NPU, without a model, connector or network."""
+"""Check one NPU and the engine's native imports without a model, connector or network."""
 from pathlib import Path
 import re
 import subprocess
@@ -34,9 +34,25 @@ free, total = torch.npu.mem_get_info(0)
 print(f"HBM_OK free={free} total={total}")
 """
 HBM = re.compile(r"^HBM_OK free=([0-9]{1,20}) total=([0-9]{1,20})$", re.M)
+IMPORT_PROBE = """
+import importlib
+from importlib import metadata
+import sys
+
+modules = sys.argv[1:]
+sys.argv[1:] = []
+for package in dict.fromkeys(name.split(".")[0] for name in modules):
+    try:
+        print("DEVICE_PACKAGE=" + package + " " + metadata.version(package))
+    except metadata.PackageNotFoundError:
+        print("DEVICE_PACKAGE=" + package + " unknown")
+for module in modules:
+    importlib.import_module(module)
+    print("DEVICE_IMPORT=ready " + module)
+"""
 
 
-def command(image, physical, cidfile, label):
+def command(image, physical, cidfile, label, *, imports=(), native=False):
     if not re.fullmatch(r"sha256:[0-9a-f]{64}", image) or not re.fullmatch(r"[0-9]+", physical):
         raise ValueError("设备探测需要固定镜像 ID 和单个物理卡号")
     args = ["docker", "run", "--rm", "--network", "none", "--cidfile", str(cidfile),
@@ -49,7 +65,11 @@ def command(image, physical, cidfile, label):
     for item in ("/usr/local/dcmi", "/usr/local/bin/npu-smi", "/etc/hccn.conf"):
         if Path(item).exists():
             args.extend(["-v", f"{item}:{item}:ro"])
-    return [*args, "--entrypoint", "python", image, "-B", "-u", "-c", PROBE]
+    # Retain the vendor entrypoint for a base image. For a finished image use
+    # the same Python environment as the harness, without the vendor entrypoint.
+    entry = [image, "python3"] if native else ["--entrypoint", "python", image]
+    program = PROBE + IMPORT_PROBE if imports else PROBE
+    return [*args, *entry, "-B", "-u", "-c", program, *imports]
 
 
 def cleanup(cidfile, label):
@@ -66,12 +86,13 @@ def cleanup(cidfile, label):
         subprocess.run(["docker", "rm", "--force", cid], check=True, timeout=30)
 
 
-def probe(work, image, devices):
+def probe(work, image, devices, *, imports=(), native=False):
     physical = devices.split(",")[0]
-    log = work / "device-probe.log"
-    cidfile = work / "device-probe.cid"
+    stem = "base-device-probe" if native else "device-probe"
+    log = work / (stem + ".log")
+    cidfile = work / (stem + ".cid")
     label = uuid.uuid4().hex
-    args = command(image, physical, cidfile, label)
+    args = command(image, physical, cidfile, label, imports=imports, native=native)
     print(f"DEVICE_PROBE=start host={physical} image={image} log={log}", flush=True)
     with log.open("xb") as stream:
         try:
@@ -83,12 +104,19 @@ def probe(work, image, devices):
             raise ValueError(f"DEVICE_PROBE=incomplete NPU 初始化超时，日志 {log}") from None
     text = engine_health.bounded_text(log, tail=True)
     for line in text.splitlines():
-        if line.startswith(("CANN_HOME=", "HYBM_SHA256=", "HYBM_DIAGNOSTIC=", "TORCH=")):
+        if line.startswith(("CANN_HOME=", "HYBM_SHA256=", "HYBM_DIAGNOSTIC=", "TORCH=",
+                            "DEVICE_PACKAGE=", "DEVICE_IMPORT=ready ")):
             print(line[:240])
     samples = HBM.findall(text)
-    if result.returncode or len(samples) != 1 or not 0 < int(samples[0][0]) <= int(samples[0][1]):
+    loaded = re.findall(r"^DEVICE_IMPORT=ready (\S+)$", text, re.M)
+    valid_hbm = len(samples) == 1 and 0 < int(samples[0][0]) <= int(samples[0][1])
+    if result.returncode or not valid_hbm or loaded != list(imports):
+        missing = next((name for name in imports if name not in loaded), None)
+        detail = "单卡读取显存失败" if not valid_hbm else "引擎依赖检查未通过"
+        if valid_hbm and missing:
+            detail = f"单卡显存可读，未完成导入 {missing}"
         reason = engine_health.MESSAGES.get(engine_health.diagnose(log),
-                                            f"单卡读取显存失败，Docker 退出码 {result.returncode}")
+                                            f"{detail}，Docker 退出码 {result.returncode}")
         raise ValueError(f"DEVICE_PROBE=incomplete {reason}。未启动模型，日志 {log}")
     print(f"DEVICE_PROBE=ready host={physical} HBM_OK free={samples[0][0]} total={samples[0][1]} "
           "仅验证单卡初始化，不计入用例通过。")

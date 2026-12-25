@@ -10,6 +10,7 @@ import time
 
 
 MESSAGES = {
+    "sglang-kernel-symbol": "SGLang 的 libsgl_kernel_npu.so 存在未解析符号，请核对镜像内 torch、torch-npu 和 sgl-kernel-npu 的配套版本",
     "ascend-hybm-load": "CANN E39011，设备加载 cann-hybm-compat.tar.gz 失败，请核对镜像和宿主机驱动的兼容性",
     "ascend-runtime-context": "NPU 初始化失败，运行时没有可用的设备上下文，请检查此前的 CANN 和驱动日志",
     "kv-cache-memory": "KV cache memory exhausted during engine startup. KV 缓存分配失败",
@@ -54,6 +55,7 @@ SHARDS = re.compile(r"Loading (?:safetensors )?checkpoint shards[^\r\n]{0,256}?\
 BLOCK = 128 * 1024
 HYBM_FAILURE = re.compile(r"\bE39011\b[^\r\n]{0,160}Failed to load the package cann-hybm-compat\.tar\.gz\b", re.I)
 CONTEXT_FAILURE = re.compile(r"\baclrtGetMemInfo\b[^\r\n]{0,180}\berror code is 107002\b", re.I)
+KERNEL_SYMBOL = re.compile(r"\b(?:OS|Import)Error:[^\r\n]{0,320}\blibsgl_kernel_npu\.so:\s*undefined symbol:")
 
 
 def bounded_text(path, *, tail=False):
@@ -96,6 +98,8 @@ def diagnose(path, fallback=None):
                 # error. Neither marker should stop a still-running engine.
                 if HYBM_FAILURE.search(text):
                     return "ascend-hybm-load"
+                if KERNEL_SYMBOL.search(text):
+                    return "sglang-kernel-symbol"
                 context_failure |= bool(CONTEXT_FAILURE.search(text))
                 flags.update(m for m in markers if m in text)
                 if flags == markers:
