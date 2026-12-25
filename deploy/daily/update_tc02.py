@@ -45,7 +45,7 @@ def read_kit(path):
     return pins, data
 
 
-def validate_binding(root, target, bundle, config, model, add_case=None):
+def validate_binding(root, target, bundle, config, model, add_case=None, changes=()):
     """Read only the verified incoming revision. Do not change the installed checkout on bad weights."""
     checkout = bundle.parent / "preview"
     git(root, "clone", "--quiet", "--no-checkout", str(bundle), str(checkout))
@@ -56,7 +56,7 @@ def validate_binding(root, target, bundle, config, model, add_case=None):
     command = [sys.executable, "-B", str(checkout / "scripts/daily/tc02_site.py"),
                "add-case" if add_case else "check-upgrade", str(config), str(proposed)]
     if add_case:
-        command.extend(add_case)
+        command.extend((*add_case, *changes))
     elif model:
         command.extend(model if isinstance(model, list) else [model])
     if subprocess.run(command, cwd=checkout, timeout=300).returncode:
@@ -64,7 +64,7 @@ def validate_binding(root, target, bundle, config, model, add_case=None):
     return proposed.read_bytes() if model or add_case else None
 
 
-def upgrade(root, target, data, *, site=None, model=None, bases=(), add_case=None):
+def upgrade(root, target, data, *, site=None, model=None, bases=(), add_case=None, changes=()):
     if root.is_symlink() or (root / ".git").is_symlink() or not (root / ".git").is_dir():
         raise ValueError("缺少已有的普通 Git 站点目录，请使用首次安装包")
     current = git(root, "rev-parse", "HEAD")
@@ -80,7 +80,9 @@ def upgrade(root, target, data, *, site=None, model=None, bases=(), add_case=Non
         if site is not None:
             config = site / "nightly.json"
             original = config.read_bytes()
-            replacement = validate_binding(root, target, bundle, config, model, add_case)
+            settings = site / "daily.env"
+            original_env = settings.read_bytes() if add_case else None
+            replacement = validate_binding(root, target, bundle, config, model, add_case, changes)
         git(root, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", str(bundle), "HEAD")
         git(root, "merge-base", "--is-ancestor", current, target)
         if (git(root, "rev-parse", "FETCH_HEAD") != target or git(root, "rev-parse", "HEAD") != current
@@ -98,6 +100,8 @@ def upgrade(root, target, data, *, site=None, model=None, bases=(), add_case=Non
                     if (attrs.st_uid, attrs.st_gid) != (os.geteuid(), os.getegid()):
                         os.chown(candidate, attrs.st_uid, attrs.st_gid)
                     candidate.chmod(stat.S_IMODE(attrs.st_mode))
+                if add_case and (settings.is_symlink() or settings.read_bytes() != original_env):
+                    raise ValueError("升级期间 daily.env 已变动，未追加用例")
                 if config.is_symlink() or config.read_bytes() != original:
                     raise ValueError("升级期间 nightly.json 已变动，未覆盖")
                 if current != target:
@@ -224,7 +228,7 @@ def main(argv=None):
             shutil.copyfile(site / name, backup / name)
         print(f"UPGRADE_BACKUP={backup}", flush=True)
     upgrade(root, pins["target"], data, site=site, model=args.by_case or args.model,
-            bases=pins["bases"], add_case=args.add_case)
+            bases=pins["bases"], add_case=args.add_case, changes=options)
     print("代码和站点已核对，沿用固定镜像及服务单元。", flush=True)
     if args.add_case:
         print(f"CASE_ENABLED={args.add_case[0]} FRAMEWORK={pins['target']}", flush=True)

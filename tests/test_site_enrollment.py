@@ -123,6 +123,44 @@ class Enrollment(unittest.TestCase):
         self.assertEqual(self.current.read_bytes(), original)
         self.assertEqual(self.preview(self.proposed)["artifactProvider"], "mixed")
 
+    def test_enrollment_checks_installed_policy_before_applying_requested_switch(self):
+        data = json.loads((ROOT / "config/trials/a5-assembly.json").read_bytes())
+        original = json.dumps(dict(self.dual, artifacts={"mooncake": data["artifacts"]["mooncake"]})).encode()
+        self.current.write_bytes(original)
+        target = self.current.with_name("daily.env")
+        raw = b"# private settings\nUCM_DAILY_REPLAY_WHEEL='0.1.0rc13'\nUCM_DAILY_INSECURE_DOWNLOADS=1\n"
+        args = self.current, self.proposed, "TC-03", data["images"]["vllm"], data["models"]["GLM-5.3-Flash"]
+        target.write_bytes(raw)
+        target.chmod(0o600)
+        with patch.dict(os.environ, {}, clear=True), patch.object(site.images, "probe_master") as probe:
+            with self.assertRaisesRegex(ValueError, "固定 Wheel"):
+                site.add_case(*args)
+            with self.assertRaisesRegex(ValueError, "固定 Wheel"):
+                site.add_case(*args, "--pin-wheel", "0.1.0rc13")
+            self.assertFalse(self.proposed.exists())
+            self.inspect.assert_not_called()
+            probe.assert_not_called()
+            site.add_case(*args, "--nightly")
+            probe.assert_called_once()
+        self.assertEqual(json.loads(self.proposed.read_bytes())["enabled_cases"], data["enabled_cases"])
+        self.assertEqual(self.current.read_bytes(), original)
+        self.assertEqual(target.read_bytes(), raw)
+
+    def test_site_policy_uses_real_service_channel_not_exported_login_settings(self):
+        target = self.current.with_name("daily.env")
+        target.write_text("# UCM_DAILY_REPLAY_WHEEL=ignored\nUCM_DAILY_WHEEL_CHANNEL=\"nightly\"\n"
+                          "UCM_DAILY_INSECURE_DOWNLOADS=1\nUCM_DAILY_GITHUB_TOKEN_FILE=/private/unused\n")
+        target.chmod(0o600)
+        with patch.dict(os.environ, {}, clear=True):
+            with self.assertRaisesRegex(ValueError, "Nightly") as rejected:
+                self.add()
+            self.assertNotIn("private", str(rejected.exception))
+            self.assertFalse(self.proposed.exists())
+        target.write_text("UCM_DAILY_WHEEL_CHANNEL='nightly'\nUCM_DAILY_INSECURE_DOWNLOADS=0\n")
+        with patch.dict(os.environ, {"UCM_DAILY_WHEEL_CHANNEL": "wrong"}, clear=True):
+            self.add()
+        self.assertEqual(json.loads(self.proposed.read_bytes())["enabled_cases"], ["TC-02", "TC-01"])
+
     def test_unknown_case_and_plugin_cannot_silently_expand_wheel_site(self):
         for name in ("TC-999", "TC-03"):
             with self.assertRaises(ValueError):

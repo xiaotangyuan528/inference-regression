@@ -500,8 +500,8 @@ def github_read(target, login, *, dispatch=False):
         print("GITHUB_READ=ready 已验证账号和出包仓 Release 列表。下次取包生效，未启动推理或修改定时器。")
 
 
-def settings(target, *args):
-    """Update selected host settings without putting proxy credentials in command arguments."""
+def setting_changes(raw, args, load_config):
+    """Compute the exact update for a prospective or already installed site without writing it."""
     parser = argparse.ArgumentParser(prog="tc02.sh settings", allow_abbrev=False)
     parser.add_argument("--notify", choices=("off", "failure", "always"))
     parser.add_argument("--notify-channel", choices=sorted(channels.CHANNELS))
@@ -516,7 +516,6 @@ def settings(target, *args):
     for kind in public_downloads.PINS:
         parser.add_argument(f"--{kind}-manifest-sha256", dest=kind)
     options = parser.parse_args(args)
-    raw = private_settings(target)
     values = {}
     if options.notify:
         values[channels.POLICY] = options.notify
@@ -532,14 +531,13 @@ def settings(target, *args):
     if options.pin_wheel is not None:
         if options.follow_latest or options.nightly or options.wheel is not None:
             parser.error("--pin-wheel 不能与 --nightly、--follow-latest 或 --wheel-manifest-sha256 同用")
-        validate_pinned_scope(plans.load(target.with_name("nightly.json")))
+        validate_pinned_scope(load_config())
         values[nightly_wheel.CHANNEL] = "candidate"
         values["UCM_DAILY_REPLAY_WHEEL"] = options.pin_wheel
         values[public_downloads.PINS["wheel"]] = wheel_catalog.pin(options.pin_wheel)
     if options.nightly:
-        cfg = plans.load(target.with_name("nightly.json"))
         values[nightly_wheel.CHANNEL] = "nightly"
-        validate_nightly_scope(cfg, values)
+        validate_nightly_scope(load_config(), values)
     if options.follow_latest:
         values[nightly_wheel.CHANNEL] = "candidate"
     if (options.follow_latest or options.nightly) and any(getattr(options, kind) is not None for kind in public_downloads.PINS):
@@ -569,10 +567,17 @@ def settings(target, *args):
     if options.nightly:
         legacy += ("UCM_CANDIDATE_MIRROR",)
         values.update(UCM_AUTO_BUILD="0", UCM_RC_PUBLISH="0")
+    return values, legacy
+
+
+def settings(target, *args):
+    """Update selected host settings without putting proxy credentials in command arguments."""
+    raw = private_settings(target)
+    values, legacy = setting_changes(raw, args, lambda: plans.load(target.with_name("nightly.json")))
     save_settings(target, raw, values, remove=legacy)
-    if options.nightly:
+    if "--nightly" in args:
         print("已切换到 Nightly。原定时器未变更，执行 tc02.sh check-nightly 可核对主机时间和定时配置。")
-    if options.follow_latest:
+    if "--follow-latest" in args:
         print("已解除站点固定 Wheel，下一轮按上游提交选包。请先运行 python3 daily.py check。")
     print(f"已更新 {target} 的 " + "、".join(values) + "。下一次预检和服务启动时生效。")
 
@@ -608,7 +613,37 @@ def check_bound_image(catalog, cfg, case, policies):
     return pin
 
 
-def add_case(path, proposed, name, image, model):
+def enrollment_policies(path, cfg, changes):
+    """Use the service's input settings even if the upgrader was launched from a plain shell."""
+    target = path.with_name("daily.env")
+    keys = {nightly_wheel.CHANNEL, "UCM_DAILY_REPLAY_WHEEL", "UCM_CANDIDATE_MIRROR",
+            "GIT_SSL_NO_VERIFY", "HARNESS_ALLOW_INSECURE_TLS", "UCM_AUTO_BUILD", "UCM_RC_PUBLISH",
+            public_downloads.SWITCH, *public_downloads.PINS.values()}
+    if target.exists() or target.is_symlink():
+        raw = private_settings(target)
+        env = {}
+        for line in raw.decode("utf-8").splitlines():
+            key, equal, value = line.partition("=")
+            key = key.strip()
+            if key in keys and equal:
+                value = value.strip()
+                if len(value) >= 2 and value[0] in "\"'" and value[-1] == value[0]:
+                    value = value[1:-1]
+                env[key] = value
+    else:
+        raw = b""
+        env = {key: os.environ[key] for key in keys if key in os.environ}
+    if changes:
+        values, removed = setting_changes(raw, changes, lambda: cfg)
+        for key in removed:
+            env.pop(key, None)
+        env.update({key: values[key] for key in keys & values.keys()})
+    if env.get("UCM_DAILY_REPLAY_WHEEL"):
+        validate_pinned_scope(cfg)
+    return input_policy.validate(cfg, env)
+
+
+def add_case(path, proposed, name, image, model, *changes):
     """Append a locally provisioned case without changing existing assignments or bindings."""
     site = plans.read(path)
     if site.get("version") != 2 or {"assignments", "assignments_file"} & site.keys():
@@ -647,9 +682,7 @@ def add_case(path, proposed, name, image, model):
     policy = cfg.get("artifacts", {}).get(added, {})
     if added != "wheel" and name not in active and (not isinstance(policy, dict) or policy.get("source") != "release"):
         raise ValueError("站点需要显式指定插件的固定 Release 后才能追加用例")
-    if os.getenv("UCM_DAILY_REPLAY_WHEEL"):
-        validate_pinned_scope(cfg)
-    policies = input_policy.validate(cfg, os.environ)
+    policies = enrollment_policies(path, cfg, changes)
     catalog = images.Catalog()
     for case in selected:
         current = cfg["cases"][case]
