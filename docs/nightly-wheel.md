@@ -6,7 +6,7 @@
 
 ## 最短操作路径
 
-从[看护框架下载页](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261224.2)取得 [install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261224.2/install.py) ，新装与升级共用同一入口。按可信摘要校验后使用。
+从[看护框架下载页](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261225.3)取得 [install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261225.3/install.py) ，新装与升级共用同一入口。按可信摘要校验后使用。
 
 ### 先验证取包
 
@@ -14,7 +14,7 @@
 python3 install.py --verify-nightly --environment a5
 ```
 
-独立验包需要 Git 与 Python 3.9 以上，无需模型或 NPU。A2 改用 `--environment a2`。可使用完整检出目录或独立安装器。成功输出 `NIGHTLY_DOWNLOAD=verified`。已登录 GitHub 的工作站可给验包命令加 `--github-user 登录名`，仅用于本次查询。定时服务默认仍使用匿名额度。
+独立验包需要 Git 与 Python 3.9 以上，无需模型或 NPU。A2 改用 `--environment a2`。可使用完整检出目录或独立安装器。成功输出 `NIGHTLY_DOWNLOAD=verified`。已登录 GitHub 的工作站可给验包命令加 `--github-user 登录名`，仅用于本次查询。独立验包不会把工作站账号保存到站点。未配置专用凭据的站点使用匿名额度。
 
 ### 定时服务使用只读账号
 
@@ -87,8 +87,6 @@ journalctl -u kvclient-daily.service --no-pager -o cat | awk '
 
 只有正式定时批次会等待。遇到 GitHub API 限流时，使用响应中的 `Retry-After` 或 GitHub 的 `Date` 与 `X-RateLimit-Reset` 计算剩余时间。恢复时间超出等待窗口时，批次记为未完成。身份验证、版本或摘要错误不会触发换包。
 
-### A5 缺包处理
-
 先看 `NIGHTLY_QUERY` 的日期、机型和等待秒数。账号用量以 `NIGHTLY_API=authenticated` 的返回值为准。查不到发布记录时，先区分限流、未发布和校验失败。查询限流不能证明需要重新构建。
 
 通用站点默认等待 3,000 秒。[A5 双用例示例](../config/a5-ucm-site.json)设置为 18,000 秒，每 600 秒查一次。已有 Nightly 站点如需采用相同设置，可在宿主机执行以下命令。
@@ -97,7 +95,7 @@ journalctl -u kvclient-daily.service --no-pager -o cat | awk '
 bash /opt/inference-regression/deploy/daily/tc02.sh nightly-window 18000 600
 ```
 
-命令打印 `WINDOW_BACKUP` 后只更新本站 `nightly.json` 的 `build_wait_seconds` 和 `build_poll_seconds`，重复执行相同设置不会重复备份。恢复原值可用原来的设置重新运行，或在服务空闲时恢复备份。只调整选包阶段，03:00 的排期保持不变。手动执行和预检不等待发包。
+命令打印 `WINDOW_BACKUP` 后只更新本站 `nightly.json` 的 `build_wait_seconds` 和 `build_poll_seconds`，重复执行相同设置不会重复备份。恢复原值可用原来的设置重新运行，或在服务空闲时恢复备份。调整等待窗口不会改变现有排期。手动执行和预检不等待发包。
 
 定时选择只认本批开始时的北京时间日期和指定机型。包未发布、发布任务尚在运行、临时网络故障或有明确恢复时间的限流都在同一窗口内重试。认证失败、权限不足、证书或摘要不符直接停止。若窗口结束仍未拿到合格包，记录 `incomplete`，不执行用例、不回退旧包。取到当天最高序号并验证后，两个用例共用这一份制品。
 
@@ -208,6 +206,6 @@ TC-02 使用 `vLLM-Ascend → UCMConnector → UcmPipelineStore → ASUStore →
 
 ## 真实联调还缺哪些证据
 
-- 先完成 A5 现场 TC-02，核对同批次实际取到的 Wheel、安装证据、4 项写入和 6 项回读。留存现场运行 ID、报告路径与资源释放记录。
-- 手动触发的 A5 发布已完成。后续须另验[定时触发](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)、服务按时启动、连续运行及异常恢复。
+- A5 的两组用例已通过[同批试跑](a5-ucm-daily.md#两分钟倒计时双用例同批通过)。正式服务的验收另查[定时现场记录](a5-ucm-daily.md#北京时间调度现场记录)。
+- A5 站点账号查询已实测。后续还需在当日确实缺包时核对派发回执、[定时构建](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)与补包去重、发布后的选包结果，并观察多日运行和异常恢复。
 - 出包侧声明 `providers.compiled=["FAKE"]` 与 `providers.validated=[]`。真机结果写入测试报告。真实 ASU 接入另见[同包双后端方案](kvclient-wheel-backends.md)。

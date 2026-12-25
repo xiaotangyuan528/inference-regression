@@ -55,17 +55,17 @@ bash /opt/inference-regression/deploy/daily/tc02.sh manual
 
 ### 查看当前进度
 
-在宿主机查看最近一批的关键进度。命令从最后一个批次目录开始筛选，避免把上一轮的通过结论当作当前结果。
+在宿主机运行第一行查看最近一批的当前阶段，第二行持续跟踪服务输出。按 Ctrl+C 只退出查看。第三行在结束后核对业务断言、资源释放、服务日志和定时来源。
 
 ```bash
-systemctl show kvclient-daily.service -p ActiveState -p SubState -p Result
-journalctl -u kvclient-daily.service --no-pager -o cat | awk '
-  /^BATCH_REPORT=/ { batch=$0 ORS; next }
-  batch && /^(NIGHTLY_QUERY=|NIGHTLY_API=|NIGHTLY_API_HTTP=|NIGHTLY_DISPATCH=|NIGHTLY=|Running TC-|RUN_ID=|\[TC-|批次未完成|DAILY_STATUS=|\{"TC-)/ { batch=batch $0 ORS }
-  END { printf "%s", batch }' | tail -n 12
+python3 /opt/inference-regression/daily.py status
+journalctl -fu kvclient-daily.service -o cat
+python3 /opt/inference-regression/daily.py report --verify --service
 ```
 
-服务类型为 `oneshot`，执行期间通常为 `activating`。成功结束后可能为 `inactive`。启动和重启期间可以从进度行找到对应的引擎日志。需要持续跟踪时运行 `journalctl -fu kvclient-daily.service -o cat`，按 Ctrl+C 退出查看。账号核验见[最近一批是否用了站点令牌](nightly-wheel.md#验证最近一批是否用了站点令牌)。
+`status` 和 `report` 都可以加 `--batch batch._5tpbdfr` 精确选择一个批次。默认跳过预检，选择最近一次实际运行。服务类型为 `oneshot`，执行期间通常为 `activating`，成功结束后可能为 `inactive`。
+
+执行完成后核对 `status=verified`、`caseStatus=passed`、`serviceExitCode=0`。两组用例均应出现在 `functionalEvidence` 与 `resourcesReleased` 中。确认定时执行还需 `service.serviceJournal`、`service.timerJournal` 均为 `true`。账号核验见[最近一批是否用了站点令牌](nightly-wheel.md#验证最近一批是否用了站点令牌)。
 
 ## 验证记录
 

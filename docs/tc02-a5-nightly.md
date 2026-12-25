@@ -105,11 +105,11 @@ A5 宿主机查找当天最新 A5 包，选定后锁定版本及摘要
 
 ### 下载统一安装器
 
-新装和升级都从[看护部署包](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261224.2)取得 `install.py`。包名中的 `a2` 是历史名称。A5 的业务 Wheel 按站点 `environment` 选择，每个批次单独解析。建议在空目录执行。企业网络应先用 `export UCM_CA_BUNDLE=/实际路径/公司证书.pem` 指定可信 CA。已有站点可沿用 `daily.env` 中的证书路径，不要把含凭据的文件作为 Shell 脚本加载。
+新装和升级都从[看护部署包](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261225.3)取得 `install.py`。包名中的 `a2` 是历史名称。A5 的业务 Wheel 按站点 `environment` 选择，每个批次单独解析。建议在空目录执行。企业网络应先用 `export UCM_CA_BUNDLE=/实际路径/公司证书.pem` 指定可信 CA。已有站点可沿用 `daily.env` 中的证书路径，不要把含凭据的文件作为 Shell 脚本加载。
 
 ```bash
 set -e
-base=https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261224.2
+base=https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261225.3
 tls=()
 if [[ -n ${UCM_CA_BUNDLE:-} ]]; then tls=(--cacert "$UCM_CA_BUNDLE"); fi
 for f in install.py SHA256SUMS; do
@@ -229,7 +229,7 @@ python3 /opt/inference-regression/daily.py report --verify
 
 计划由出包侧在蓝区于北京时间 02:00 调用[出包入口](https://github.com/xiaotangyuan528/unified-cache-management/blob/1dc3d5763b3322e43687be36c51406c9931fba5a/.github/kvclient/dispatch_nightly.py)。12 月 24 日验证了单次外部触发。12 月 24 日复核出包仓时，Workflow 已启用，`KVCLIENT_NIGHTLY_CHIP=A5` 且 `KVCLIENT_NIGHTLY_PUBLISH=true`。长期外部调度由出包侧部署并留证。GitHub 自带的定时任务可能延迟，不能仅凭计划时间判定已出包。看护站点只读下载。
 
-先执行只读检查。检查通过后，按需执行第二行启用北京时间每天 03:00 的定时器。第三行查看等待状态。
+以下命令用于时钟正常且未启用时间补偿的站点。先执行只读检查，通过后再按需启用北京时间每天 03:00 的定时器。若已安装 `kvclient-beijing-clock.service`，请按[北京时间排期说明](beijing-schedule.md)检查或切换，避免重复启用。
 
 ```bash
 bash /opt/inference-regression/deploy/daily/tc02.sh check-nightly
@@ -237,9 +237,9 @@ bash /opt/inference-regression/deploy/daily/tc02.sh enable-nightly
 systemctl list-timers --all kvclient-daily.timer --no-pager
 ```
 
-- 检查使用站点的可信 HTTPS 对比 GitHub 时间。时差超过 120 秒时停止。此前 A5 时钟约快 8 小时，先联系管理员校准系统时间并恢复时间同步，再重新检查。不要通过把定时器固定到 11:00 来补偿偏差。
+- 检查使用站点的可信 HTTPS 对比 GitHub 时间。时差超过 120 秒时停止。由管理员恢复时间同步后可重试。暂不方便校准整机时钟时，可用[北京时间补偿服务](beijing-schedule.md)先预览，再按检查结果操作。
 - 启用前备份原定时器、站点路径记录及已失效的本项目单次倒计时。遇到其他覆盖配置、正在执行的服务或仍在等待的旧定时器时停止，保留现场。启用失败会尝试恢复原文件和启用状态。需要暂停后续定时执行时可用 `systemctl disable --now kvclient-daily.timer`，该命令不停止运行中的服务。
-- `NIGHTLY_TIMER=waiting` 仅表明已排期。若当天 A5 包尚未公开或关联构建仍在运行，定时批次按站点 `build_wait_seconds` 等待，默认 3000 秒，轮询间隔至少 300 秒。超时、摘要不符或可用显存不足均不能按成功计入，禁止回退到旧包。定时器不补跑关机期间的任务。
+- `NIGHTLY_TIMER=waiting` 仅表明已排期。若当天 A5 包尚未公开或关联构建仍在运行，定时批次按站点 `build_wait_seconds` 等待，未配置时等待 3,000 秒，轮询间隔至少 300 秒。A5 双用例站点可[设置等待 5 小时、每 10 分钟查询一次](nightly-wheel.md#a5-缺包处理)。超时、摘要不符或可用显存不足均不能按成功计入，禁止回退到旧包。定时器不补跑关机期间的任务。
 - 次日核对 `journalctl -u kvclient-daily.service -n 100 --no-pager -o cat` 和 `python3 /opt/inference-regression/daily.py report --verify --service`。同一批次需能关联定时器触发时间、服务调用、A5 版 Nightly、TC-02 写入 4 项和回读 6 项检查、资源清理和归档。共享卡及关闭通知的运行只适合功能联调，不能直接用于 RC 放行。
 
 ## 实现索引

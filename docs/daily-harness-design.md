@@ -33,6 +33,8 @@
 
 [调度器](../deploy/daily/beijing_schedule.py) 的 A5 排期经 `apply-a5` 显式安装后生效。沿用正式补偿服务、原定时器和 `kvclient-daily.service`，由站点读取凭据并自动选包。原 03:00 的调度记录保留。验收前保持 11:10，记录同一批的 Nightly、TC-02 和 TC-01 结果。确认通过后再将仓库的 A5 排期改回 03:00，提交并在机器重新应用，检查下一次目标时间。未收到现场报告前不得标记为通过。
 
+本轮在 [main 的下载配置](../config/deployment.json)中同步已经公开的账号取包版，避免从安装说明下载到缺少 `github-dispatch` 的旧安装器。已有站点可用 `python3 /opt/inference-regression/daily.py status` 查看当前阶段。结束后用 `report --verify --service` 核对[同批业务与定时触发证据](a5-ucm-daily.md#查看当前进度)。
+
 ### 2026-12-25　首次调度停在选包阶段
 
 A5 正式服务已收到调度。Script 批次 `batch.94c6sa33` 因 GitHub 匿名额度耗尽退出，未启动两个用例。当天 A5 Wheel 于北京时间 06:31:54 发布，晚于 03:00 起算的默认 50 分钟等待窗口。[现场证据与制品摘要](a5-ucm-daily.md#北京时间调度现场记录)分别记录了正式调度、倒计时试跑和工作站验包。
