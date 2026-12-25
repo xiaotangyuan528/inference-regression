@@ -12,6 +12,8 @@ A5 单卡对照确认，同一 TC-04 成品 `056056fd6858` 在框架覆盖入口
 
 对于任一环境的 `engines.<引擎>`，允许声明 `base_image` 和 `launch_env`。显式模型配置可以指定其他基础镜像。启动变量按环境资源、引擎、模型配置、站点资源的顺序覆盖。预览通过 `launchEnvSource` 标出实际来源。每条计划独立持有镜像信息，部署摘要包含最终镜像和启动变量。回归使用临时测试目录增加一个全新模型，验证无需登记模型绑定即可继承。另验证 SGLang 的非法启动变量不会阻止 vLLM 用例组装。
 
+**当前独立试跑版** [20261225.4](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc03-05-a5-20261225.4) 对应 [`641bd7e3802c`](https://github.com/xiaotangyuan528/inference-regression/commit/641bd7e3802cb9bdeeec61f6784a6c80bb9709c9)。公开下载的五份附件均已核对摘要。[复用成品的命令](a5-trials.md#复用已构建的-tc-04-成品)和批量准备脚本均指向该版本。Linux 离线通过 520 项 Python、17 项 Node 测试，Script 回环覆盖 11 步，DSH 两次回环分别完成 7 次和 12 次决策。启动包模拟 30 种情形，包含成品初始化失败时在启动模型前停止。
+
 ### 2026-12-25　A5 的 SGLang 运行环境检查
 
 TC-04 的旧成品 `sha256:f06603e5ec8374920db1cea768fdd8499e229152ad781f2055857dec6763cd4b` 构建成功，独立 Script 运行 `81fb019e-168f-4b0d-8538-0fc0e9f85ec3` 在首次启动时退出。原始基础镜像 `774073ddd64d` 在没有引擎以外的业务组件时也能复现 `libsgl_kernel_npu.so` 未解析符号。此前的显存检查未覆盖算子导入。[镜像选择和实测边界](a5-trials.md#先验证-sglang-运行环境)记录了两轮不同的启动故障及动态库对照。
@@ -20,7 +22,7 @@ TC-04、TC-05 试跑环境改用官方 950 P250 `20261222` 的完整 ARM64 摘�
 
 完整试跑仍从 `manual_trial.py` 进入 `nightly.py`、Docker 和 Script，按下载、安装、启动、写入、重启、回读推进。仅试跑的镜像检查不调用 DSH 或推理服务。部署站点的定时器、指派、编排和出包仓保持原状。两组新镜像需分别取得 A5 业务证据后再讨论接入。
 
-[试跑包 20261225.3](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc03-05-a5-20261225.3)来自 [`09e3b29b9cbe`](https://github.com/xiaotangyuan528/inference-regression/commit/09e3b29b9cbe5f56777106f552241afbe37a0a37)，公开下载的五份附件均已核对摘要。[操作命令和依赖对照](a5-trials.md#先验证-sglang-运行环境)包括原始基础镜像、成品和六步试跑。Linux 离线回归通过 514 项 Python、17 项 Node 测试和 Script、DSH 回环。独立包模拟 28 种场景，另验证批量构建双组成功及两种单组下载失败。模拟的设备、引擎和连接器行为不计 A5 实机验收。
+旧版[试跑包 20261225.3](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc03-05-a5-20261225.3)来自 [`09e3b29b9cbe`](https://github.com/xiaotangyuan528/inference-regression/commit/09e3b29b9cbe5f56777106f552241afbe37a0a37)，已由 20261225.4 替代。[操作命令和依赖对照](a5-trials.md#先验证-sglang-运行环境)包括原始基础镜像、成品和六步试跑。Linux 离线回归通过 514 项 Python、17 项 Node 测试和 Script、DSH 回环。独立包模拟 28 种场景，另验证批量构建双组成功及两种单组下载失败。模拟的设备、引擎和连接器行为不计 A5 实机验收。
 
 ### 2026-12-25　A5 五组模型核对与 Mooncake 正式接入边界
 

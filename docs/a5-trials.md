@@ -2,15 +2,15 @@
 
 每个启动包只运行一组用例。试跑不改站点指派。通用套件只启用 TC-02，已部署的 A5 站点按 TC-02 → TC-01 执行。试跑采用 Script、8 卡共享、关闭通知和发布。三组都需要 KV Client 和 FAKE。用例通过后再固定成品镜像并申请接入每日看护。
 
-[试跑版本 `tc03-05-a5-20261225.3`](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc03-05-a5-20261225.3) 对应 [`09e3b29b9cbe`](https://github.com/xiaotangyuan528/inference-regression/commit/09e3b29b9cbe5f56777106f552241afbe37a0a37)。四份启动包和校验清单均已从公开地址下载核对。保留 `/home/kvclient-image-cache`，同一个缓存目录同时只运行一个下载任务。
+[试跑版本 `tc03-05-a5-20261225.4`](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc03-05-a5-20261225.4) 对应 [`641bd7e3802c`](https://github.com/xiaotangyuan528/inference-regression/commit/641bd7e3802cb9bdeeec61f6784a6c80bb9709c9)。四份启动包和校验清单均已从公开地址下载核对。保留 `/home/kvclient-image-cache`，同一个缓存目录同时只运行一个下载任务。
 
 | 下载文件 | SHA-256 |
 |---|---|
-| [SHA256SUMS](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc03-05-a5-20261225.3/SHA256SUMS) | `f77600c318aa0a16fc726f75d235a7f2e4b1c80a6976327887d24adc41c7f48e` |
-| [check-models.pyz](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc03-05-a5-20261225.3/check-models.pyz) | `601e4bafe87ba4efdb341addb150b95394626ffd08234bf6a58dd358cc095c2c` |
-| [run-tc03.pyz](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc03-05-a5-20261225.3/run-tc03.pyz) | `3fbac550cae1ab0ceab9b4e4a417d3189cb5cef624e3b8c373c40d6bd4158787` |
-| [run-tc04.pyz](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc03-05-a5-20261225.3/run-tc04.pyz) | `5364f368cbd5b17bc270196fa474795802c1d6de892c85ddc56fe0edd6d968d4` |
-| [run-tc05.pyz](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc03-05-a5-20261225.3/run-tc05.pyz) | `5eea5af8eebdb2c843f335cdeb38a72c0d514d9bdd93b7aa66e1ee324bf52bf2` |
+| [SHA256SUMS](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc03-05-a5-20261225.4/SHA256SUMS) | `e560e6e128d0196058ea61f4307bd5c24511713677d3c0cdd907c990287260b1` |
+| [check-models.pyz](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc03-05-a5-20261225.4/check-models.pyz) | `22f36ac0f0995c7eb132aea64e3e5feb42bbc610a33de6bcee10f28d9d4db15c` |
+| [run-tc03.pyz](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc03-05-a5-20261225.4/run-tc03.pyz) | `45c31926a158664c7a7537cd7063ff52eccbeded4ca70599504c99fca72f3090` |
+| [run-tc04.pyz](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc03-05-a5-20261225.4/run-tc04.pyz) | `277234a3bf194c7be29a713fae0c0bb1381e3d52312ea886b1e1ed26382e726b` |
+| [run-tc05.pyz](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc03-05-a5-20261225.4/run-tc05.pyz) | `ce482a8444614f4f2a6e4d8c6c88ac87eded69ae93c6cb9e09c20669112bb354` |
 
 ## 选哪一组
 
@@ -42,8 +42,8 @@ TC-03 已完成一次 A5 实机试跑。TC-04 与 TC-01 共用 DeepSeek 权重�
 ```bash
 systemd-run --wait --pipe --quiet --collect --expand-environment=no -p EnvironmentFile=/etc/ucm-daily/daily.env -p UMask=0077 /bin/bash -eu -c '
 cd "$(mktemp -d /home/kv-models.XXXXXXXX)"
-curl -q -fLsS --cacert "$UCM_CA_BUNDLE" --proto "=https" --proto-redir "=https" --retry 3 -o check-models.pyz https://github.com/xiaotangyuan528/inference-regression/releases/download/tc03-05-a5-20261225.3/check-models.pyz
-echo "601e4bafe87ba4efdb341addb150b95394626ffd08234bf6a58dd358cc095c2c  check-models.pyz" | sha256sum -c -
+curl -q -fLsS --cacert "$UCM_CA_BUNDLE" --proto "=https" --proto-redir "=https" --retry 3 -o check-models.pyz https://github.com/xiaotangyuan528/inference-regression/releases/download/tc03-05-a5-20261225.4/check-models.pyz
+echo "22f36ac0f0995c7eb132aea64e3e5feb42bbc610a33de6bcee10f28d9d4db15c  check-models.pyz" | sha256sum -c -
 echo "下次复检 /usr/bin/python3 -I -B -u $PWD/check-models.pyz"
 exec /usr/bin/python3 -I -B -u check-models.pyz
 '
@@ -108,6 +108,26 @@ TC-04 可用新版启动包加 `--image` 和上述完整 ID 复用成品。TC-05
 
 使用本分支的 [批量准备脚本](../deploy/daily/prepare-trial-images.sh) 时，在已有站点代理、可信证书的终端运行 `bash deploy/daily/prepare-trial-images.sh tc05 tc04`。一组失败仍会尝试另一组。保留输出的 `IMAGE_WORK`，从其中的 `images.txt` 取各自的完整 ID。已有工具归档可通过 `TRIAL_TOOLS_ARCHIVE` 指定。
 
+## 复用已构建的 TC-04 成品
+
+这台 A5 已有上节验证的成品和 DeepSeek 权重。下面的命令只下载新版启动包，跳过镜像构建，按引擎配置保留原始入口。框架仍会核对插件，先检查一张卡，再用八卡执行完整试跑。其他机器请使用各自已验证的成品 ID 和权重路径。若已有试跑正在执行，请直接查看日志。
+
+```bash
+systemd-run --collect --unit=kvclient-a5-trial --expand-environment=no -p EnvironmentFile=/etc/ucm-daily/daily.env -p UMask=0077 /bin/bash -euo pipefail -c '
+case $(systemctl show -p ActiveState --value kvclient-daily.service) in inactive|failed) ;; *) echo "每日看护忙"; exit 2;; esac
+cd "$(mktemp -d /home/kv-trial.XXXXXXXX)"
+curl -q -fLsS --cacert "$UCM_CA_BUNDLE" --proto "=https" --proto-redir "=https" --retry 3 -o run-tc04.pyz https://github.com/xiaotangyuan528/inference-regression/releases/download/tc03-05-a5-20261225.4/run-tc04.pyz
+echo "277234a3bf194c7be29a713fae0c0bb1381e3d52312ea886b1e1ed26382e726b  run-tc04.pyz" | sha256sum -c -
+exec /usr/bin/python3 -I -B -u run-tc04.pyz --image sha256:056056fd6858763e1a9877f4c0681de574565e7f867a7c33365f94a41d5cd723 --model /home/models/DeepSeek-V4.1-Flash/deepseek-ai/DeepSeek-V4___1-Flash
+'
+```
+
+```bash
+journalctl -u kvclient-a5-trial.service -n 35 -o cat -f
+```
+
+检查日志里的 `entry=image` 和 `DEVICE_PROBE=ready`。业务容器应打印 `ASCEND_INIT=image`。完整试跑要核对 `DAILY_STATUS=passed` 和写入、回读两份报告。该命令保持站点的每日任务不变。
+
 ## A5 上从单卡检查到完整试跑
 
 在已配置站点证书和代理的 A5 宿主机用 root 执行。先检查基础镜像，确认没有其他任务使用相同镜像缓存。若下载中断，重新执行可续传。不会修改站点、时钟或定时器。
@@ -118,8 +138,8 @@ if systemctl is-active --quiet sglang-a5-base-215.service; then echo "镜像仍�
 case $(systemctl show -p ActiveState --value kvclient-daily.service) in inactive|failed) ;; *) echo "每日看护忙"; exit 2;; esac
 cd "$(mktemp -d /home/kv-trial.XXXXXXXX)"
 echo "KIT=$PWD/run-tc04.pyz"
-curl -q -fLsS --cacert "$UCM_CA_BUNDLE" --proto "=https" --proto-redir "=https" --retry 3 -o run-tc04.pyz https://github.com/xiaotangyuan528/inference-regression/releases/download/tc03-05-a5-20261225.3/run-tc04.pyz
-echo "5364f368cbd5b17bc270196fa474795802c1d6de892c85ddc56fe0edd6d968d4  run-tc04.pyz" | sha256sum -c -
+curl -q -fLsS --cacert "$UCM_CA_BUNDLE" --proto "=https" --proto-redir "=https" --retry 3 -o run-tc04.pyz https://github.com/xiaotangyuan528/inference-regression/releases/download/tc03-05-a5-20261225.4/run-tc04.pyz
+echo "277234a3bf194c7be29a713fae0c0bb1381e3d52312ea886b1e1ed26382e726b  run-tc04.pyz" | sha256sum -c -
 exec /usr/bin/python3 -I -B -u run-tc04.pyz --probe-device --image-cache /home/kvclient-image-cache
 '
 ```
@@ -133,11 +153,11 @@ if systemctl is-active --quiet sglang-a5-base-215.service; then echo "镜像仍�
 case "$1" in tc03|tc04|tc05) ;; *) exit 2;; esac
 cd "$(mktemp -d /home/kv-trial.XXXXXXXX)"
 export http_proxy="${http_proxy:-${https_proxy:-}}"
-base=https://github.com/xiaotangyuan528/inference-regression/releases/download/tc03-05-a5-20261225.3
+base=https://github.com/xiaotangyuan528/inference-regression/releases/download/tc03-05-a5-20261225.4
 kit=run-$1.pyz
 shift
 for f in SHA256SUMS "$kit"; do curl -q -fLsS --cacert "$UCM_CA_BUNDLE" --proto "=https" --proto-redir "=https" --retry 3 -o "$f" "$base/$f"; done
-echo "f77600c318aa0a16fc726f75d235a7f2e4b1c80a6976327887d24adc41c7f48e  SHA256SUMS" | sha256sum -c -
+echo "e560e6e128d0196058ea61f4307bd5c24511713677d3c0cdd907c990287260b1  SHA256SUMS" | sha256sum -c -
 grep -F "  $kit" SHA256SUMS | sha256sum -c -
 args=(--image-cache /home/kvclient-image-cache)
 f=/home/tc04-a5.p2yat2m9/tools.tar
@@ -200,14 +220,14 @@ python3 -u run-tc04.pyz --image "$image"
 
 ## 目前验证到哪一步
 
-在隔离的 Linux x86_64 环境使用公开启动包、Git bundle、[Mooncake 插件 0.1.0rc4](https://github.com/xiaotangyuan528/Mooncake/releases/tag/kvclient-mooncake-0.1.0rc4)和 [A5 Nightly 20261224002](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51493390931)进行离线回归。systemd、Docker、设备、模型推理、时钟响应和 Store 读写均使用替身。新基础镜像仍需 A5 实机验证。
+在隔离的 Linux x86_64 环境使用公开启动包、Git bundle、[Mooncake 插件 0.1.0rc4](https://github.com/xiaotangyuan528/Mooncake/releases/tag/kvclient-mooncake-0.1.0rc4)和 [A5 Nightly 20261224002](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51493390931)进行离线回归。systemd、Docker、设备、模型推理、时钟响应和 Store 读写均使用替身。新基础镜像和 TC-04 成品已有 A5 单卡对照，完整推理仍需在 A5 验证。
 
 | 范围 | 离线结果 |
 |---|---|
-| 三组试跑的 28 个场景 | 每组验证计划、权重预检、设备探测成功、注入 E39011、准备镜像、复用镜像预检和完整六步 Script。另为两组 SGLang 各注入基础镜像缺符号、显存正常但缺少导入证据、成品缺符号，均未启动 Master 或模型。TC-04 还从新建镜像走完六步，两次设备探测都执行。 |
+| 三组试跑的 30 个场景 | 每组验证计划、权重预检、设备探测成功、注入 E39011、准备镜像、复用镜像预检和完整六步 Script。另为两组 SGLang 各注入基础镜像缺符号、显存正常但缺少导入证据、成品缺符号和成品出现 `aclInit 507008`，均未启动 Master 或模型。TC-04 还从新建镜像走完六步，两次设备探测都执行。 |
 | 公开附件和批量构建 | 两组都成功、TC-04 下载失败、TC-05 下载失败三种情形均只登记成功的镜像。 |
-| 本页的 A5 命令 | 检查每日看护忙、下载占用、启动包校验失败和单卡探测。模拟站点证书只读挂载，TC-04 和 TC-05 各自完成六步，均未修改站点。 |
-| 全量回归 | 514 项 Python、17 项 Node 测试通过。DSH 本地回环分别完成 7 次和 12 次决策。 |
+| 本页的 A5 命令 | 检查每日看护忙、下载占用、启动包校验失败和单卡探测。复用现有成品时只做一次设备检查，未调用构建。新建镜像时检查基础镜像和成品。模拟站点证书只读挂载，TC-04 和 TC-05 各自完成六步，均未修改站点。 |
+| 全量回归 | 520 项 Python、17 项 Node 测试通过。DSH 本地回环分别完成 7 次和 12 次决策。 |
 
 ### 适配接口复核
 
@@ -224,7 +244,7 @@ python3 -u run-tc04.pyz --image "$image"
 | 镜像打包路径 | 按[构建脚本](../docker/mooncake/build-store.sh)的选项，在固定 Store 提交、pybind11 子模块和 yalantinglibs 源码上生成 Linux ARM64 目标，再运行 `ninja -n mooncake_master store engine`。脚本复制的 8 个二进制文件均有生成目标，另 3 个 Python 文件均存在。使用交叉配置和替代的 CANN、系统依赖，未执行编译和链接。 |
 | 插件接口 | 校验 rc4 归档摘要 `2312f8b693b417cab8f6e2dcd793a5265e9ab74401d994a078df6357d9c5f892`。按[固定头文件](https://github.com/nrj868/Mooncake/blob/80cfb69d8e04fc5a1c0c3ddcda628b95fbc1fb1c/mooncake-store/include/storage/external/external_store_plugin.h)核对 ARM64 插件入口和 11 个回调指针。旧 TC-04 已通过插件符号检查，仍需新环境中的读写验证。 |
 | 与 A5 已通过版本的关系 | rc4 插件和[TC-02 的 rc13 Wheel](tc02-a5-trial.md)均取自 KV Client 提交 `9ab97778`。两个包中 `libkv_client.so`、`libkv_metrics.so`、`libkv_transport.so` 的 `.text` 逐库一致，22 个 ACL 依赖相同，均使用 `aclrtHostRegister`。仅 metrics 库整文件相同。两组 Mooncake 仍需分别验证初始化。 |
-| 镜像依赖 | vLLM-Ascend 的 Mooncake 插件已通过 TC-03 首轮业务检查。SGLang P250 的运行时依赖仍需在 TC-04 成品中验证。 |
+| 镜像依赖 | vLLM-Ascend 的 Mooncake 插件已通过 TC-03 首轮业务检查。SGLang P250 的 TC-04 成品在保留入口时已导入算子，仍需验证推理进程内的插件加载和缓存读写。 |
 
 TC-03 已完成 A5 首次实机读写，待复跑。TC-04 和 TC-05 的 P250 基础镜像已经通过单卡显存探测，两组各自的引擎启动、读写和复跑尚未确认。启动包不改每日清单，DSH 真网关不在本次验收范围内。
 
