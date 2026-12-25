@@ -3,8 +3,8 @@
 set -euo pipefail
 umask 077
 
-base=https://github.com/xiaotangyuan528/inference-regression/releases/download/tc03-05-a5-20261225.5
-manifest_sha=6a6a710e38edf43a26cf0bf4841e7c01de09e0499c1c8462e9c66c632ff82e0f
+base=https://github.com/xiaotangyuan528/inference-regression/releases/download/tc03-05-a5-20261225.6
+manifest_sha=74ce83efb6997c7e3ab442c83b27941e1fded76e51a664fd430906886c8e3531
 tools_sha=a275d40ded5ff1ab916a68bc73137affa4188c38731e282b2ffed89db080ea01
 if (( $# == 0 )); then
     echo "Usage: bash prepare-trial-images.sh tc05 tc04" >&2
