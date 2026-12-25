@@ -1,6 +1,6 @@
 # 核心功能每日构建守护 Harness 方案与进展
 
-更新于 2026-12-24 · [用例清单与接入规范](../testcases/README.md) · [A2 部署与验收](nightly.md) · [A5 联调记录](tc02-a5-trial.md) · [其余四组的 A2 权重选择](a2-model-feasibility.md) · [历史验证记录](daily-evidence-history.md) · [框架解耦审查与实施清单](daily-decoupling-review.md)
+更新于 2026-12-25 · [用例清单与接入规范](../testcases/README.md) · [A2 部署与验收](nightly.md) · [A5 联调记录](tc02-a5-trial.md) · [其余四组的 A2 权重选择](a2-model-feasibility.md) · [历史验证记录](daily-evidence-history.md) · [框架解耦审查与实施清单](daily-decoupling-review.md)
 
 ## 01 目标与当前进展
 
@@ -10,6 +10,24 @@
 | **进展** | 1. A5 上已有 **2/5 组**用例分别通过。相同的 A5 Nightly Wheel 通过了 [TC-01 整 Block 写入与重启回读](tc01-a5-trial.md)和 [TC-02 逐层写入与重启回读](tc02-a5-nightly.md#现场验证记录)。<br>2. 现场已启用 [A5 双用例配置](../config/a5-ucm-site.json)，按 TC-02 → TC-01 串行执行。两组各用已核对的成品镜像，每批只选一次 Wheel。通用套件仍默认仅跑 TC-02。 |
 | **下一步计划** | 1. 通过原服务验证[两组同批执行](a5-ucm-daily.md#核对计划和同批结果)，核对一份 Wheel、两个运行 ID 和四份断言报告。其余[三组用例](#p0-五组用例接入每日看护)先独立试跑，优先复用 DeepSeek 权重验证 TC-04。<br>2. 校准 A5 时钟后，按[定时部署步骤](tc02-a5-nightly.md#从手动联调到每日运行)验收长期调度。 |
 | **待决策** | [A2 与 A5 能否共用一个 Wheel](#a2-与-a5-能否共用一个-wheel)。建议先验证同包兼容性与性能，再决定是否统一。 |
+
+### P0 官方出包接入前核对
+
+**2026-12-25 登记，待迁移时确认。** 开始将 KV Client Wheel 从个人 Fork 切到 `ModelEngine-Group/unified-cache-management` 发布时，先提醒用户选择下面的触发方式。当前仍用个人 Fork 取包，现有 A5 排期和站点配置保持不变。
+
+**严重性**　如果沿用个人 Fork 的写权限，A5 无法补触发官方工作流。如果只修改共享仓库所有者，还可能让 Mooncake 取错插件。错误配置会导致凌晨任务在选包阶段结束，或用旧来源的结果代替官方包的验证。此项影响正式迁移，日常 Fork 试跑可继续。
+
+| 正式方式 | 凭据与责任 |
+| --- | --- |
+| 推荐由官方定时构建并发布，A5 只取公开包 | 工作流用官方仓自身的 [GITHUB_TOKEN](https://docs.github.com/en/actions/concepts/security/github_token)，由维护者配置所需权限。A5 关闭补触发，按站点策略认证查询公开元数据，避免共用匿名额度。查询公开包无需新建具备官方写权限的令牌。 |
+| A5 缺包时请求官方仓补构建 | 先确认官方接受外部派发及按日期和芯片去重。由维护者授权官方仓的 GitHub App 或专用凭据，核对 [Actions 写权限](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event)和实际读取权限。沿用当前脚本还需 Contents 和 Variables 读取权限。不能直接使用仅授权个人 Fork 的写令牌。 |
+
+切换前逐项确认并留存证据。
+
+- [ ] 确定官方负责人、发布时刻、时区、站点等包窗口、凭据轮换与吊销责任。仅使用公开接口时也应实测读取标签、Release 和构建记录。令牌仅在站点配置，禁止写入仓库和报告。
+- [ ] 分开核对源码仓、制品仓和工作流仓。[sources.json](../config/sources.json) 的 `upstream` 已是官方源码，`owner` 仍由 Wheel 和 Mooncake 共用。先拆开制品所有者，保留 Mooncake 来源并验证其不受影响。核对 [Nightly 约定](../config/nightly-wheel.json) 中的分支、标签、版本、镜像和附件。启用补包时还须复核脚本固定提交、摘要、目标仓及日期参数。
+- [ ] 验证官方当日最高有效序号、构建成功记录、源码 SHA、三份附件和 Wheel 摘要。模拟当天缺包、构建中、API 限流及权限不足。不得误触发个人 Fork、重复出包或回退旧制品。
+- [ ] A5 正式定时服务在无人工输入下完成 Script 模式 TC-02 → TC-01。核对两个运行 ID 共用同一份官方 Wheel，四份断言报告全部通过。保留可回滚的站点配置。切换稳定后撤销不再需要的个人授权。
 
 ### 2026-12-24　A5 双用例每日看护
 
