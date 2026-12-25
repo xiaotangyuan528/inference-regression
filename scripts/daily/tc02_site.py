@@ -21,6 +21,8 @@ import nightly
 import nightly_dispatch
 import nightly_github
 import nightly_wheel
+import input_policy
+import workspace
 import plans
 import images
 import preflight
@@ -63,8 +65,10 @@ def site_template(trial=None, fraction=None, minimum=None):
 def install_defaults(_target):
     """Print three data lines for install-tc02.sh. Never evaluate user input as shell."""
     path = os.getenv("UCM_INSTALL_SITE")
-    profile = plans.site_config(new_site(Path(path)))["environment"] if path else site_template()["environment"]
-    values = plans.read(plans.ROOT / "config/install-defaults.json").get(profile, {})
+    cfg = plans.site_config(new_site(Path(path)) if path else site_template())
+    values = plans.read(plans.ROOT / "config/install-defaults.json").get(cfg["environment"], {})
+    if "workspace" in cfg:
+        values["work_root"] = workspace.configured(cfg["workspace"])
     for key in ("base_image", "work_root", "shared_hbm_reserve_gib"):
         value = str(values.get(key, ""))
         if not value.isprintable():
@@ -122,7 +126,13 @@ class BaseImage:
                 raise ValueError("基础镜像需提供 Linux ARM64、Python 3.12 和对应引擎依赖，详见探测日志") from exc
 
 
-def output_defaults():
+def output_defaults(cfg=None):
+    if cfg and "workspace" in cfg:
+        root = str(workspace.configured(cfg["workspace"]))
+        chosen = os.getenv("UCM_INSTALL_WORK_ROOT")
+        if chosen and workspace.absolute(chosen) != root:
+            raise ValueError("站点 workspace 与 --work-root 不一致")
+        return dict(UCM_DOCKER_WORK_ROOT=root, UCM_DAILY_ARCHIVE=root)
     if os.environ.get("UCM_INSTALL_WORK_ROOT"):
         return output_paths({"UCM_DOCKER_WORK_ROOT": os.environ["UCM_INSTALL_WORK_ROOT"]})
     return dict(line.split("=", 1) for line in TEMPLATE.read_text().splitlines()
@@ -155,13 +165,14 @@ def site_inputs(path):
     settings = first_network_settings()
     site = new_site(path)
     cfg = plans.site_config(site)
-    verify_install_pins(settings, cfg)
+    verify_install_pins(settings, cfg, validate_cases=False)
     selected = nightly.matrix.enabled_cases(cfg)
     if os.getenv("UCM_INSTALL_PIN_WHEEL"):
-        validate_wheel_scope(cfg)
+        validate_pinned_scope(cfg)
+    environment = {**os.environ, **settings}
     catalog = images.Catalog()
     issues = []
-    defaults = output_defaults()
+    defaults = output_defaults(cfg)
     try:
         check_outputs(defaults)
     except Problems as exc:
@@ -170,7 +181,7 @@ def site_inputs(path):
         try:
             if name in cfg["errors"]:
                 raise ValueError(cfg["errors"][name])
-            row = nightly.ExecutionInstance.assemble(cfg, name, path, os.environ, diagnose=True).row
+            row = nightly.ExecutionInstance.assemble(cfg, name, path, environment, diagnose=True).row
             preflight.inspect(row, name, {"UCM_DAILY_MC_SHA": cfg["mooncake_sha"]},
                               Path(defaults["UCM_DAILY_ARCHIVE"]), catalog)
             print(f"{name} 模型 {row['model']}，镜像 {row['image']}，设备 {row['devices']}", file=sys.stderr)
@@ -201,12 +212,12 @@ def inputs(path, trial=None, fraction=None, minimum=None):
                           "请根据 docker image ls 的结果，用 --image 提供本机基础镜像名称或 ID")
                          + f"，安装后修改 {path} 的 images.{alias}"}
     issues = []
-    defaults = output_defaults()
+    defaults = output_defaults(cfg)
     try:
         check_outputs(defaults)
     except Problems as exc:
         issues.extend(exc.issues)
-        issues.append("首次部署可用 --work-root 指定工作目录，报告将写入该目录下的 reports/ucm-daily")
+        issues.append("首次部署可用 --work-root 指定工作目录，报告按北京时间分日存放")
     try:
         row = trial_budget.allocate(row, os.environ)
         info = preflight.inspect(row, name, {"UCM_DAILY_MC_SHA": cfg["mooncake_sha"]},
@@ -279,10 +290,9 @@ def first_network_settings():
     return values
 
 
-def verify_install_pins(settings, cfg):
-    if nightly_wheel.enabled(settings):
-        nightly_wheel.check_policy(settings, cfg.get("environment"))
-        validate_wheel_scope(cfg)
+def verify_install_pins(settings, cfg, *, validate_cases=True):
+    if validate_cases:
+        input_policy.validate(cfg, settings)
     if settings.get(public_downloads.SWITCH) == "1":
         kinds = {nightly.matrix.artifact(name, cfg["cases"][name])
                  for name in nightly.matrix.enabled_cases(cfg) if name in cfg["cases"]}
@@ -290,10 +300,26 @@ def verify_install_pins(settings, cfg):
 
 
 def validate_wheel_scope(cfg):
+    """Older installed compensation helpers call this entry with the site's environment."""
+    if nightly_wheel.enabled(os.environ):
+        return validate_nightly_scope(cfg, os.environ)
+    return validate_pinned_scope(cfg)
+
+
+def validate_nightly_scope(cfg, env):
+    if not nightly_wheel.enabled(env):
+        raise ValueError("请先选择 Nightly 渠道")
+    policies = input_policy.validate(cfg, env)
+    if any(p["source"] not in ("nightly", "release") for p in policies.values()):
+        raise ValueError("定时入口只允许 Nightly 和固定插件")
+    return policies
+
+
+def validate_pinned_scope(cfg):
     enabled = nightly.matrix.enabled_cases(cfg)
     if not enabled or any(n not in cfg["cases"] or nightly.matrix.artifact(n, cfg["cases"][n]) != "wheel"
                           for n in enabled):
-        raise ValueError("固定 Wheel 或 Nightly 仅支持全部启用用例都使用 Wheel 的站点")
+        raise ValueError("固定 Wheel 仅支持全部启用用例都使用 Wheel 的站点")
 
 
 def configure(target):
@@ -324,7 +350,7 @@ def configure(target):
     else:
         values.update(channels.channel(values).collect(input, getpass.getpass))
     if os.getenv("UCM_INSTALL_PIN_WHEEL"):
-        validate_wheel_scope(cfg)
+        validate_pinned_scope(cfg)
         candidate = plans.read(plans.ROOT / "config/trial-candidates.json")["wheel"]
         version = os.environ["UCM_INSTALL_PIN_WHEEL"]
         if version != "1":
@@ -340,8 +366,8 @@ def configure(target):
     ca = os.getenv("UCM_INSTALL_CA", "") if unattended else input("可信 CA 文件绝对路径，使用系统证书直接回车  ").strip()
     if ca:
         values["UCM_CA_BUNDLE"] = ca
-    if os.getenv("UCM_INSTALL_WORK_ROOT"):
-        values.update(output_defaults())
+    if os.getenv("UCM_INSTALL_WORK_ROOT") or "workspace" in cfg:
+        values.update(output_defaults(cfg))
     validate_site(values, mode)
     save_settings(target, raw, values)
 
@@ -382,8 +408,7 @@ def nightly_window(path, wait, poll):
         raise ValueError("仅支持版本 2 的 nightly.json")
     changed = dict(site, build_wait_seconds=wait, build_poll_seconds=poll)
     cfg = plans.site_config(changed)
-    validate_wheel_scope(cfg)
-    nightly_wheel.check_policy(os.environ, cfg["environment"])
+    validate_nightly_scope(cfg, os.environ)
     rows = {k: {**cfg["defaults"], **cfg["cases"][k]} for k in nightly.matrix.enabled_cases(cfg)}
     budget = nightly.batch_limits(rows, cfg)
     if budget.get("remainingSeconds", 0) <= 0:
@@ -507,14 +532,14 @@ def settings(target, *args):
     if options.pin_wheel is not None:
         if options.follow_latest or options.nightly or options.wheel is not None:
             parser.error("--pin-wheel 不能与 --nightly、--follow-latest 或 --wheel-manifest-sha256 同用")
+        validate_pinned_scope(plans.load(target.with_name("nightly.json")))
         values[nightly_wheel.CHANNEL] = "candidate"
         values["UCM_DAILY_REPLAY_WHEEL"] = options.pin_wheel
         values[public_downloads.PINS["wheel"]] = wheel_catalog.pin(options.pin_wheel)
     if options.nightly:
         cfg = plans.load(target.with_name("nightly.json"))
-        validate_wheel_scope(cfg)
-        nightly_wheel.check_policy({}, cfg.get("environment"))
         values[nightly_wheel.CHANNEL] = "nightly"
+        validate_nightly_scope(cfg, values)
     if options.follow_latest:
         values[nightly_wheel.CHANNEL] = "candidate"
     if (options.follow_latest or options.nightly) and any(getattr(options, kind) is not None for kind in public_downloads.PINS):
@@ -569,8 +594,22 @@ def requested_models(active, args):
     return selected
 
 
+def check_bound_image(catalog, cfg, case, policies):
+    current = cfg["cases"][case]
+    slot = current["image"]
+    try:
+        pin, _ = images.pinned_spec(cfg["images"].get(slot))
+        # No pull, device access, or network in the dependency probe.
+        catalog.prepare(pin, None, current["profile"], cfg.get("mooncake_sha"))
+        if policies[nightly.matrix.artifact(case, current)].get("master") == "managed":
+            catalog.once(("master", pin), images.probe_master, pin)
+    except (ValueError, OSError, subprocess.SubprocessError) as exc:
+        raise ValueError(f'{case} 请核对本机成品镜像 images["{slot}"]，{exc}') from exc
+    return pin
+
+
 def add_case(path, proposed, name, image, model):
-    """Append a local Wheel case without changing existing assignments or bindings."""
+    """Append a locally provisioned case without changing existing assignments or bindings."""
     site = plans.read(path)
     if site.get("version") != 2 or {"assignments", "assignments_file"} & site.keys():
         raise ValueError("--add-case 仅适用于未使用指派表的 v2 站点。已有指派表请在原表中维护用例")
@@ -604,17 +643,17 @@ def add_case(path, proposed, name, image, model):
         if case in active and (current != before["cases"][case]
                                or cfg["images"].get(slot) != before["images"].get(slot)):
             raise ValueError(f"新绑定还会影响 {case}，请为其配置独立的镜像或权重")
-    validate_wheel_scope(cfg)
+    added = nightly.matrix.artifact(name, row)
+    policy = cfg.get("artifacts", {}).get(added, {})
+    if added != "wheel" and name not in active and (not isinstance(policy, dict) or policy.get("source") != "release"):
+        raise ValueError("站点需要显式指定插件的固定 Release 后才能追加用例")
+    if os.getenv("UCM_DAILY_REPLAY_WHEEL"):
+        validate_pinned_scope(cfg)
+    policies = input_policy.validate(cfg, os.environ)
     catalog = images.Catalog()
     for case in selected:
         current = cfg["cases"][case]
-        slot = current["image"]
-        try:
-            pin, _ = images.pinned_spec(cfg["images"].get(slot))
-            # No pull, device access, or network in the dependency probe.
-            catalog.prepare(pin, None, current["profile"], cfg.get("mooncake_sha"))
-        except (ValueError, OSError, subprocess.SubprocessError) as exc:
-            raise ValueError(f'{case} 请核对本机成品镜像 images["{slot}"]，{exc}') from exc
+        pin = check_bound_image(catalog, cfg, case, policies)
         hint = f"请核对 {path} 的 {checkpoints.hint(current['profile'])} 或 --add-case 的模型目录"
         resolved, size = preflight.check_model(current, case, hint)
         print(f"{case} 模型和镜像核对通过，TP={resolved['tensor_parallel_size']} "
@@ -638,6 +677,7 @@ def check_upgrade(path, proposed, *args):
     cfg = plans.site_config(site)
     active = nightly.matrix.enabled_cases(cfg)
     updates = requested_models(active, args)
+    policies = input_policy.validate(cfg, os.environ)
     for name in active:
         if name in cfg["errors"]:
             raise ValueError(f"{name} 配置异常，{cfg['errors'][name]}")
@@ -653,9 +693,12 @@ def check_upgrade(path, proposed, *args):
             if now["model"] != updates.get(name, orig["model"]):
                 raise ValueError(f"该更新还会影响 {name}。共享同一模型时请分别声明 checkpoint.id 或同时指定相同路径")
         cfg = resolved
+    catalog = images.Catalog()
     for name in active:
         row = cfg["cases"][name]
-        if not checkpoints.FORMATS[row["variant"]].inspect_headers and name not in updates:
+        if policies[nightly.matrix.artifact(name, row)]["source"] == "release":
+            check_bound_image(catalog, cfg, name, policies)
+        elif not checkpoints.FORMATS[row["variant"]].inspect_headers and name not in updates:
             continue
         flag = "--model " if len(active) == 1 else f"--case-model {name}="
         hint = f'请给升级命令加 {flag}权重绝对目录，或修改 {path} 的 {checkpoints.hint(row["profile"])}'
@@ -691,7 +734,7 @@ def init_tc02(target, image, model, trial=None, fraction=None, minimum=None):
 
 def verify(path, action="manual"):
     try:
-        cfg = plans.load(path)
+        cfg = plans.load(path, tolerant=True)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise ValueError(f"请检查 {path}，{exc}") from None
     selected = nightly.matrix.enabled_cases(cfg)

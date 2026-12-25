@@ -1,42 +1,43 @@
 """Local, read-only views of one immutable batch identity, independent of the systemd unit."""
+import workspace
 from collections import deque
 import json
 from pathlib import Path
-import re
 import time
 
 import plans
 import progress
 import execution_archive
+import input_evidence
 from case_evidence import verify_case
 from ascend_devices import verified_session_resources
 
-BATCH = re.compile(r"batch\.[a-zA-Z0-9_-]+")
+BATCH = workspace.BATCH
 
 
 def summary(folder):
     file = folder / "summary.json"
-    if folder.is_symlink() or file.is_symlink() or not file.is_file():
+    if not workspace.safe(folder) or file.is_symlink() or not file.is_file():
         raise ValueError("无有效批次报告")
     report = json.loads(file.read_text(encoding="utf-8"))
-    if not isinstance(report, dict) or report.get("batch") != folder.name:
+    if not isinstance(report, dict) or report.get("batch") != workspace.batch_id(folder):
         raise ValueError("批次目录与报告不一致")
     return report
 
 
 def find(root, batch=None):
     if batch:
-        if not BATCH.fullmatch(batch):
-            raise ValueError("请指定 batch. 开头的批次名")
-        folder = root / batch
+        folder = workspace.find(root, batch)
         return folder, summary(folder)
     newest = None
-    for folder in root.glob("batch.*"):
-        if not BATCH.fullmatch(folder.name):
-            continue
+    for folder in workspace.folders(root):
         try:
+            stamp = workspace.dated(folder)
+            if stamp and stamp[1] in ("trial", "check", "build"):
+                continue
             data = summary(folder)
-            if data.get("mode") == "check":
+            if (data.get("mode") == "check" or data.get("trial") or data.get("replayWheel")
+                    or data.get("triggerKind") in {"trial", "check", "build"}):
                 continue
             stamp = float(data["started"])
             if not newest or stamp > newest[0]:
@@ -45,6 +46,7 @@ def find(root, batch=None):
             continue
     if not newest:
         raise ValueError(f"{root} 下还没有实际运行的批次。预检请用 --batch 指定")
+    workspace.find(root, workspace.batch_id(newest[1]))
     return newest[1:]
 
 
@@ -65,20 +67,20 @@ def status(folder, report):
         entry = report.get("cases", {}).get(name, {})
         item = report.get("candidates", {}).get(report.get("artifacts", {}).get(name), {})
         phase = entry.get("phase", "pending")
-        if ("finished" not in report and "exitCode" not in entry and (folder / name).is_file()
-                and not (folder / name).is_symlink()):
-            run = progress.identify(folder / name, report["mode"])
+        if ("finished" not in report and "exitCode" not in entry and (workspace.index(folder, name)).is_file()
+                and not (workspace.index(folder, name)).is_symlink()):
+            run = progress.identify(workspace.index(folder, name), report["mode"])
             if run and not (run / "result.json").exists():
-                phase = progress.snapshot(folder / name, report["mode"], int(time.time()-report["started"]))[1]
+                phase = progress.snapshot(workspace.index(folder, name), report["mode"], int(time.time()-report["started"]))[1]
         print(name, item.get("version", "-"), phase, entry.get("status", "-"),
               entry.get("runId", ""), entry.get("error", ""))
 
 
 def log_paths(folder, report, case=None):
     for name in report.get("enabledCases", ()):
-        if (case and case != name) or not plans.CASE_ID.fullmatch(name) or (folder / name).is_symlink():
+        if (case and case != name) or not plans.CASE_ID.fullmatch(name) or (workspace.index(folder, name)).is_symlink():
             continue
-        run = progress.identify(folder / name, report["mode"])
+        run = progress.identify(workspace.index(folder, name), report["mode"])
         if not run:
             continue
         for path in [run.parent / "docker.log", *(run / (s + ".log") for s in progress.LABELS),
@@ -129,11 +131,12 @@ def review(folder, report):
             if row.get("status") != "passed":
                 continue
             kind = report["artifacts"][name]
-            candidate = report["candidates"][kind]
-            if candidate["source_sha"] != report["source"]:
-                raise ValueError("Candidate revision mismatch")
+            candidate = input_evidence.verify(report, name, kind)
             identifier = verify_case(folder, name, row, candidate, kind=kind, mode=report["mode"])
-            executions[name] = dict(runId=identifier, version=candidate["version"], source=candidate["source_sha"])
+            if any(other["runId"] == identifier for other in executions.values()):
+                raise ValueError("Duplicate run ID")
+            executions[name] = dict(runId=identifier, version=candidate["version"], source=candidate["source_sha"],
+                                    artifact=kind, sha256=candidate["sha256"])
             proof.append(name)
             budget = report.get("sharedHbm", {}).get(name)
             if not verified_session_resources(row, plan, report["exclusive"], budget):
@@ -141,9 +144,12 @@ def review(folder, report):
             released.append(name)
         except (OSError, ValueError, TypeError, RuntimeError, KeyError, IndexError, AttributeError):
             status = "incomplete"
+    receipt = report.get("notification", {})
+    if not isinstance(receipt, dict):
+        status, receipt = "incomplete", {}
     return dict(status=status, plans=checked, caseStatus=report.get("caseStatus", "unknown"),
                 mode=report.get("mode"), runs=executions, serviceExitCode=report.get("serviceExitCode"),
-                notification=(report.get("notification") or {}).get("state", "unavailable"),
+                notification=receipt.get("state", "unavailable"),
                 functionalEvidence=proof, resourcesReleased=released,
                 resourcePolicy="exclusive" if report.get("exclusive") is True else "shared",
                 trial=report.get("trial", True), rc=report.get("rc", {}).get("status", "unavailable"))
@@ -161,7 +167,7 @@ def show(args, root):
                 history = tc02_acceptance.history(Path(root), include_trials=True)
                 verification["service"] = service_review.inspect(folder, report, verification, history)
                 ok = ok and verification["service"]["result"] == "passed"
-            print(json.dumps({"batch": folder.name, **verification}, ensure_ascii=False, indent=2))
+            print(json.dumps({"batch": workspace.batch_id(folder), **verification}, ensure_ascii=False, indent=2))
             return 0 if ok else 2
         print(json.dumps(report, ensure_ascii=False, indent=2))
         return 0

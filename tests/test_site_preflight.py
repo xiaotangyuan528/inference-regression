@@ -181,7 +181,7 @@ class SiteChecks(unittest.TestCase):
 
     def test_output_dirs_can_be_created_only_under_a_writable_existing_mount(self):
         work = self.root / "job"
-        target = work / "reports/ucm-daily"
+        target = work
         self.assertEqual(host_paths.check_outputs({"UCM_DOCKER_WORK_ROOT": str(work)}), target)
         self.assertFalse(work.exists())
         with self.assertRaises(host_paths.Problems) as failure:
@@ -195,7 +195,7 @@ class SiteChecks(unittest.TestCase):
         with patch.dict(os.environ, {"UCM_INSTALL_WORK_ROOT": work}):
             self.assertEqual(tc02_site.output_defaults(),
                              {"UCM_DOCKER_WORK_ROOT": work,
-                              "UCM_DAILY_ARCHIVE": str(Path(work) / "reports/ucm-daily")})
+                              "UCM_DAILY_ARCHIVE": work})
 
     def test_output_at_an_unmounted_root_is_not_created(self):
         with self.assertRaises(host_paths.Problems):

@@ -33,18 +33,31 @@ case "$target" in
   *) echo '请选择部署包中已配置的环境，例如 bash manual-tc02.sh a5 [local-base-image]' >&2; exit 2 ;;
 esac
 base=${2:-$base}
+# TC02_WORK historically names the parent. UCM_DOCKER_WORK_ROOT names the workspace itself.
 parent=${TC02_WORK:-$parent}
-test "$#" -le 2 && [[ $parent == /* && -d $parent && $base != -* ]] || exit 2
+parent=${parent%/}
+if [[ -n ${UCM_DOCKER_WORK_ROOT:-} && -z ${TC02_WORK:-} ]]; then
+  root=${UCM_DOCKER_WORK_ROOT%/}
+  parent=$(dirname -- "$root")
+elif [[ ${parent##*/} == kvclient-daily ]]; then
+  root=$parent
+  parent=$(dirname -- "$root")
+else
+  root="$parent/kvclient-daily"
+fi
+test "$#" -le 2 && [[ $root == /* && $root != / && $parent != / && -d $parent && $base != -* ]] || exit 2
 export UCM_MODEL="${TC02_MODEL:-$model}"
 test -s "$UCM_MODEL/config.json" || { echo "未找到 $UCM_MODEL/config.json，请用 TC02_MODEL 指定 W8A8 目录" >&2; exit 2; }
 for tool in docker git npu-smi curl python3 tar sha256sum; do command -v "$tool" >/dev/null || { echo "缺少 $tool"; exit 2; }; done
 docker image inspect "$base" --format '{{.Id}} {{.Os}}/{{.Architecture}}' ||
   { echo "请传入本机已有的 $target 基础镜像或完整镜像 ID，未自动拉取镜像" >&2; exit 2; }
-work=$(mktemp -d "$parent/tc02-$target.XXXXXXXX")
+[[ $root != *:* && $(realpath -m -- "$root/packages") == "$root/packages" ]] || exit 2
+mkdir -p -m 700 -- "$root/packages"
+work=$(mktemp -d "$root/packages/tc02-$target.XXXXXXXX")
 echo "TC02_WORK=$work"
 echo "TC-02 | $target | script | TP8 | W8A8 | ${TC02_WHEEL_VERSION-$trial_version} | 不通知、不发布"
 export UCM_INSTALL_CASE=TC-02 UCM_INSTALL_MODE=script UCM_INSTALL_ENVIRONMENT=$target ENGINE_IMAGE=$base
-export UCM_INSTALL_WORK_ROOT=$work UCM_DOCKER_WORK_ROOT=$work UCM_DAILY_ARCHIVE="$work/reports/ucm-daily"
+export UCM_INSTALL_WORK_ROOT=$root UCM_DOCKER_WORK_ROOT=$root UCM_DAILY_ARCHIVE=$root
 export UCM_NOTIFY_WHEN=off UCM_RC_PUBLISH=0 UCM_AUTO_BUILD=0 GIT_TERMINAL_PROMPT=0 PYTHONDONTWRITEBYTECODE=1
 exec > >(tee -a "$work/launch.log") 2>&1
 shared=${TC02_SHARED:-1}

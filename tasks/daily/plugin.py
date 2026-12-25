@@ -19,6 +19,17 @@ def install(job):
         raise ValueError("Mooncake bundle does not match the download manifest")
     runtime = job / "runtime"
     runtime.mkdir(exist_ok=True)
+    payloads, seen = inspect_bundle(bundle)
+    (runtime / "plugin").mkdir()
+    for name, data in payloads.items():
+        target = runtime / "plugin" / name
+        target.parent.mkdir(exist_ok=True, parents=True)
+        target.write_bytes(data)
+    (runtime / "plugin-files.json").write_text(json.dumps(seen, indent=2))
+
+
+def inspect_bundle(bundle):
+    """The host cache and the container installer admit the same members and ELF architecture."""
     with tarfile.open(bundle, "r:gz") as archive:
         seen = {}
         payloads = {}
@@ -34,12 +45,7 @@ def install(job):
             seen[name] = hashlib.sha256(data).hexdigest()
         if set(seen) != MEMBERS:
             raise ValueError("Missing Mooncake SDK libraries or metrics config")
-    (runtime / "plugin").mkdir()
-    for name, data in payloads.items():
-        target = runtime / "plugin" / name
-        target.parent.mkdir(exist_ok=True, parents=True)
-        target.write_bytes(data)
-    (runtime / "plugin-files.json").write_text(json.dumps(seen, indent=2))
+    return payloads, seen
 
 
 def verify(job):

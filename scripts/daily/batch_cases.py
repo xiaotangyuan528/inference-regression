@@ -1,4 +1,8 @@
 """Isolate each selected Docker job and collect its first failure without aborting peers."""
+import workspace
+from contextlib import contextmanager
+import assembly
+import mooncake_master
 from dataclasses import dataclass
 from pathlib import Path
 import sys
@@ -19,10 +23,11 @@ import nightly_github
 def child_environment(env):
     # All downloads were staged by the host. Never pass its credentials to case executors.
     host_only = {"UCM_BUILD_TOKEN_FILE", "UCM_RC_TOKEN_FILE", *channels.HOST_ONLY,
-                 "UCM_CANDIDATE_MIRROR", "UCM_DAILY_WHEEL_CHANNEL", nightly_github.TOKEN_FILE, nightly_github.USER,
+                 "GITHUB_TOKEN", "GH_TOKEN", "GITHUB_PAT", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN",
+                 "UCM_DAILY_REPLAY_WHEEL", "UCM_CANDIDATE_MIRROR", "UCM_DAILY_WHEEL_CHANNEL", nightly_github.TOKEN_FILE, nightly_github.USER,
                  nightly_github.DISPATCH, public_downloads.SWITCH, *public_downloads.PINS.values()}
     return {k: v for k, v in env.items() if k not in host_only
-            and k.lower() not in ("https_proxy", "http_proxy", "all_proxy")}
+            and k.lower() not in ("https_proxy", "http_proxy", "all_proxy", "no_proxy")}
 
 
 def selected_rows(rows, resources_by_case, result, env):
@@ -72,17 +77,39 @@ def complete(name, row, entry, run_dir, rc):
     # Always attempt the release check, even when diagnostic logs are malformed.
     try:
         entry["release"] = preflight.release_state(entry["runId"], row, entry.get("resources"))
-        if not isinstance(entry["release"], dict) or not entry["release"].get("status"):
+        if (not isinstance(entry["release"], dict) or not entry["release"].get("status")
+                or (entry["release"]["status"] == "observed" and entry["release"].get("containerRemoved") is not True)):
             raise ValueError("资源释放记录无效")
     except Exception as exc:
         entry["release"] = {"status": "unknown", "error": describe(exc)}
     if entry["release"]["status"] != "observed":
         print(f"[{name}] 资源释放未确认 {entry['release']['status']}，未终止其他进程", file=sys.stderr)
+        if rc:
+            secondary(entry, "resource-release", entry["release"].get("error", "资源释放未确认"))
         if rc == 0:
             entry.update(workflowStatus=entry["status"], status="incomplete", phase="resource-release",
                          error="资源释放未确认，未终止其他进程")
             rc = 2
     return rc
+
+
+def secondary(entry, phase, error):
+    entry.setdefault("secondaryErrors", []).append(dict(phase=phase, error=error))
+
+
+@contextmanager
+def services(folder, name, row, child, entry):
+    if row.get("master_policy") != "managed":
+        yield
+        return
+    entry["phase"] = "master-start"
+    state = entry["master"] = {}
+    config = workspace.ensure(workspace.case_folder(folder, name) / "config")
+    path = mooncake_master.configure(config, row, row["port"])
+    child["UCM_MOONCAKE_CONFIG"] = str(path)
+    with mooncake_master.master(row["image"], path, state, avoid_port=row["port"]):
+        entry["phase"] = "preflight"
+        yield
 
 
 @dataclass
@@ -107,25 +134,44 @@ class CaseRunner:
         entry = self.result["cases"][name] = dict(status="incomplete", phase="preflight", resources=self.resources[name])
         row = self.rows[name]
         started = time.monotonic()
+        if not self.check:
+            self.result.setdefault("executionOrder", []).append(name)
         self.checkpoint()
         rc = 2
         try:
             if not self.check:
                 child["UCM_STAGED_CANDIDATE"] = str(Path(self.staging.name) / self.result["artifacts"][name])
-            rc = self.execute(name, row, cmd, child, self.folder, entry, self.check, self.catalog)
+                assembly.refresh(self.folder, name, row, child, self.result)
+                with services(self.folder, name, row, child, entry):
+                    self.checkpoint()
+                    rc = self.execute(name, row, cmd, child, self.folder, entry, False, self.catalog)
+            else:
+                rc = self.execute(name, row, cmd, child, self.folder, entry, True, self.catalog)
         except Exception as exc:
-            entry.update(status="incomplete", error=describe(exc))
+            service = entry.get("master", {})
+            if entry.get("status") == "passed" or rc == 0:
+                entry.update(status="incomplete", phase="master-release", workflowStatus="passed",
+                             error=describe(exc))
+                rc = 2
+            elif entry.get("error") or entry.get("status") in ("failed", "workflow_error"):
+                secondary(entry, "master-release" if service else "execution", describe(exc))
+            else:
+                entry.update(status="incomplete", error=describe(exc))
+            if service.get("cleanupError") and entry.get("phase") != "master-release":
+                secondary(entry, "master-release", service["cleanupError"])
             if isinstance(exc, host_paths.Problems):
                 entry["issues"] = exc.issues
         if not self.check:
             try:
-                run_dir = progress.identify(self.folder / name, self.result["mode"])
+                run_dir = progress.identify(workspace.index(self.folder, name), self.result["mode"])
                 rc = complete(name, row, entry, run_dir, rc)
             except Exception as exc:
                 entry["progressWarning"] = describe(exc)
                 if rc == 0:
                     rc = 2
                     entry.update(status="incomplete", phase="report-validation", error=describe(exc))
+        if entry.get("master", {}).get("logError"):
+            secondary(entry, "master-log", entry["master"]["logError"])
         entry.update(durationSeconds=round(time.monotonic() - started, 3), exitCode=rc)
         self.checkpoint()
         return rc
@@ -136,11 +182,18 @@ def run(folder, result, rows, available, catalog, check, staging, env, execute, 
     result["phase"] = "cases"
     runner = CaseRunner(folder, result, ready, available, catalog, check, staging, execute)
     runner.checkpoint()
-    code = matrix.submit(ready, child_environment(env), runner=runner, mode=mode,
-                         on_invalid=runner.invalid) if ready else 2
+    if ready:
+        matrix.submit(ready, child_environment(env), runner=runner, mode=mode, on_invalid=runner.invalid)
+    return aggregate(result, check)
+
+
+def aggregate(result, check):
     enabled = set(result["enabledCases"])
-    if code != 3 and (set(result["cases"]) != enabled or set(ready) != enabled):
-        code = 2
+    entries = result["cases"]
+    codes = {entry.get("exitCode", 2) for entry in entries.values()}
+    if not enabled or set(entries) != enabled or not codes <= {0, 1, 2, 3}:
+        codes.add(2)
+    code = next(c for c in (3, 2, 1, 0) if c in codes)
     status = {0: "ready" if check else "passed", 1: "failed", 2: "incomplete", 3: "workflow_error"}[code]
     result.update(status=status, caseStatus=status)
     return code

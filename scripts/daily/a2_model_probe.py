@@ -19,7 +19,7 @@ import uuid
 
 import images
 import preflight
-from host_paths import output_paths
+import workspace
 import a2_glm52_reference as reference
 from a2_weights import PROFILES, checkpoint, find_model
 
@@ -84,16 +84,7 @@ def device_check(profile):
 
 @contextmanager
 def hold_cards(archive, profile):
-    import fcntl
-    locks = archive / "locks"
-    locks.mkdir(parents=True, exist_ok=True)
-    with ExitStack() as stack:
-        for card in assigned(profile):
-            handle = stack.enter_context((locks / f"{socket.gethostname()}-npu-{card}.host.lock").open("a"))
-            try:
-                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError as exc:
-                raise ValueError(f"卡 {card} 已被每日任务锁定") from exc
+    with workspace.host_cards(assigned(profile), archive / "locks"):
         yield device_check(profile)
 
 
@@ -318,9 +309,9 @@ def main(argv=None):
 
 
 def execute(args):
-    root = Path(output_paths(os.environ)["UCM_DOCKER_WORK_ROOT"])
-    archive = Path(os.environ.get("UCM_DAILY_ARCHIVE", root / "reports/ucm-daily")).resolve()
-    parent = args.output or (archive.parent / "model-probes" if args.run else Path("runs/model-probes"))
+    layout = workspace.resolved(os.environ)
+    archive = layout.work
+    parent = args.output or (layout.archive / "model-probes" if args.run else Path("runs/model-probes"))
     parent.mkdir(exist_ok=True, parents=True)
     output = Path(tempfile.mkdtemp(dir=parent, prefix="a2-glm-")).resolve()
     print(f"PROBE_DIR={output}", flush=True)

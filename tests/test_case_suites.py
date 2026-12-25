@@ -193,7 +193,8 @@ class CaseSuites(unittest.TestCase):
         self.enable("TC-06", "TC-02")
         path = self.extra / "case.yaml"
         path.write_text(path.read_text() + "handler: untrusted.sh\n")
-        plan = dict(source="a"*40, candidates={"wheel": {"lock": "f"*64, "base": "test"}})
+        plan = dict(source="a"*40, candidates={"wheel": {"lock": "f"*64, "base": "test", "source_sha": "a"*40}},
+                    repositories={"wheel": {"status": "ready"}})
         with patch.object(nightly.delivery, "resolve", return_value=plan), patch.object(
                 nightly.preflight, "inspect", return_value={}) as inspect:
             env = dict(UCM_NOTIFY_WHEN="off", UCM_DSH_API_KEY="fixture", UCM_DSH_MODEL="test",

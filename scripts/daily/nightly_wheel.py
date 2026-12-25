@@ -241,9 +241,20 @@ def resolve(day, environment, *, get=None, metadata=None):
     return result
 
 
-def select(started, environment, *, wait=0, interval=300, env=None, dispatch_receipt=None):
+def select(started, environment, *, wait=0, interval=300, env=None, dispatch_receipt=None,
+           on_wait=None, cancel=None, deadline=None):
     day = contract.business_date(started)
-    deadline = time.monotonic() + wait
+    if deadline is None:
+        deadline = time.monotonic() + wait
+
+    def pause(seconds):
+        if on_wait:
+            on_wait()
+        if cancel is None:
+            time.sleep(seconds)
+        elif cancel.wait(seconds):
+            raise ValueError("批次取消，停止等包")
+
     reader = None
     if dispatch_receipt is not None:
         require(environment == "a5" and wait > 0 and env and env.get(nightly_github.DISPATCH) == "1",
@@ -285,7 +296,7 @@ def select(started, environment, *, wait=0, interval=300, env=None, dispatch_rec
                 raise
             seconds = min(interval, remaining)
             print(f"{exc}，{seconds:.0f} 秒后再查，剩余窗口 {remaining:.0f} 秒。", flush=True)
-            time.sleep(seconds)
+            pause(seconds)
         except (OSError, IncompleteRead) as exc:
             if env is None:
                 raise
@@ -309,8 +320,8 @@ def select(started, environment, *, wait=0, interval=300, env=None, dispatch_rec
                 reason = f"GitHub HTTP {exc.code}" if http else "GitHub 连接暂时中断"
             else:
                 raise
-            print(f"{reason}，{seconds:.0f} 秒后重试 {day} 的 Nightly，尚未启动用例。", flush=True)
-            time.sleep(seconds)
+            print(f"{reason}，{seconds:.0f} 秒后重试 {day} 的 Nightly，Wheel 用例尚未启动。", flush=True)
+            pause(seconds)
 
 
 def verify_candidate(item, data):

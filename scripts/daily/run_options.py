@@ -44,7 +44,7 @@ class Selection:
 
     def site_selection(self, env):
         version = env.get("UCM_DAILY_REPLAY_WHEEL", "")
-        if nightly_wheel.enabled(env) and version and not (self.version or self.local):
+        if version and not (self.version or self.local) and nightly_wheel.enabled(env):
             raise ValueError("Nightly 与站点固定 Wheel 冲突，请执行 tc02.sh settings --nightly")
         if not version or self.version or self.local:
             return self
@@ -55,8 +55,8 @@ class Selection:
             raise ValueError("UCM_DAILY_REPLAY_WHEEL 需要可信的 UCM_DAILY_WHEEL_MANIFEST_SHA256")
         return replace(self, version=version, manifest=pin, wheel_only=True)
 
-    def configure(self, config, raw):
-        cfg = plans.load(config, raw, shared=self.shared)
+    def configure(self, config, raw, *, tolerant=False):
+        cfg = plans.load(config, raw, shared=self.shared, tolerant=tolerant)
         if self.group and (self.cases or self.all_cases):
             raise ValueError("--group 不能与 --case、--all 同用")
         if self.cases or self.all_cases or self.group:
@@ -72,7 +72,12 @@ class Selection:
         if self.cases:
             cases = plans.names(list(self.cases), plans.CASE_ID, "cases")
             if not set(cases) <= set(matrix.catalog(cfg)):
-                raise ValueError("用例不在当前套件中，请核对 --case")
+                if not tolerant or cfg.get("version") != 2:
+                    raise ValueError("用例不在当前套件中，请核对 --case")
+                for name in cases:
+                    if name not in cfg["catalog"]:
+                        cfg["catalog"][name] = None
+                        cfg["errors"][name] = "用例不在当前套件中，请核对 --case"
             cfg = dict(cfg, enabled_cases=list(cases))
         if self.local and self.version:
             raise ValueError("本地包与指定版本不能同时选择")

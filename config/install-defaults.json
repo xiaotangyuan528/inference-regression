@@ -1,6 +1,7 @@
 {
   "a2": {
-    "manual_parent": "/data/zsx",
+    "manual_parent": "/home",
+    "work_root": "/home/kvclient-daily",
     "manual_image": "660ce23a8357"
   },
   "a5": {

@@ -1,4 +1,5 @@
 """Audit a completed case against the frozen plan, independent of notification and release policy."""
+import workspace
 import json
 from pathlib import Path
 import re
@@ -120,9 +121,9 @@ def verify_case(folder, name, row, candidate, *, kind, mode):
             or row["exitCode"] != 0 or row["processExit"] != 0):
         raise ValueError("Case did not pass")
     session = Path(row["session"])
-    index = folder / name
+    index = workspace.index(folder, name)
     identifier = row["runId"]
-    if (session.parent != folder.parent or session.is_symlink() or index.is_symlink()
+    if (not workspace.owns(index, session) or (session / identifier).is_symlink()
             or not valid_session_name(session.name, mode)
             or index.read_text().strip() != str(session)
             or not re.fullmatch("[0-9a-f-]{36}", identifier)

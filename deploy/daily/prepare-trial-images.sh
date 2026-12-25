@@ -13,7 +13,11 @@ fi
 for name in "$@"; do
     [[ $name =~ ^tc[0-9]+$ ]] || { echo "Invalid trial name" >&2; exit 2; }
 done
-work=$(mktemp -d /home/kv-images.XXXXXXXX)
+root=${UCM_DOCKER_WORK_ROOT:-/home/kvclient-daily}
+[[ $root == /* && $root != / && $(realpath -m -- "$root/packages") == "$root/packages" &&
+   $(realpath -m -- "$root/cache/images") == "$root/cache/images" ]] || exit 2
+mkdir -p -m 700 -- "$root/packages" "$root/cache/images"
+work=$(mktemp -d "$root/packages/images.XXXXXXXX")
 cd "$work"
 echo "IMAGE_WORK=$work"
 export http_proxy="${http_proxy:-${https_proxy:-}}"
@@ -40,7 +44,7 @@ prepare_trial_image() {
         fi
     done
     /usr/bin/python3 -I -B -u "$kit" --prepare-image --work-root "$work" \
-        --image-cache /home/kvclient-image-cache "${args[@]}" 2>&1 | tee "$name.log" || return 2
+        --image-cache "$root/cache/images" "${args[@]}" 2>&1 | tee "$name.log" || return 2
     grep -q '^IMAGE_READY=1 ' "$name.log" || return 2
     image=$(sed -n 's/^TRIAL_IMAGE=//p' "$name.log")
     [[ $image =~ ^sha256:[a-f0-9]{64}$ ]] || return 2

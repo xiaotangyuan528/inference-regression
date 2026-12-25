@@ -109,14 +109,9 @@ class Catalog:
 
     def once(self, key, action, *args):
         if key not in self.cache:
-            try:
-                self.cache[key] = action(*args)
-            except (ValueError, OSError, subprocess.SubprocessError) as exc:
-                self.cache[key] = exc
-        value = self.cache[key]
-        if isinstance(value, Exception):
-            raise value
-        return value
+            # A timeout or a failed pull must not poison the next isolated case.
+            self.cache[key] = action(*args)
+        return self.cache[key]
 
     def prepare(self, image, source, case, interface, *, local_only=False):
         # With other local input failures, inspect only the existing ID. Do not pull or launch a probe.
@@ -161,16 +156,20 @@ def master_case(cfg, name):
     return connector_adapters.for_case(case).master == "mooncake"
 
 
+def probe_master(image):
+    probe = ('import os, sys, sysconfig; sys.exit(0 if os.access('
+             'sysconfig.get_path("platlib")+"/mooncake/mooncake_master", os.X_OK) else 1)')
+    subprocess.run(["docker", "run", "--rm", "--network", "none", "--entrypoint", "python",
+                    image, "-c", probe], check=True, timeout=60, stdout=sys.stderr)
+
+
 def master_image(cfg, catalog):
     for name in matrix.enabled_cases(cfg):
         if not master_case(cfg, name):
             continue
         try:
             image = prepare_case(cfg, name, catalog)
-            probe = ('import os, sys, sysconfig; sys.exit(0 if os.access('
-                     'sysconfig.get_path("platlib")+"/mooncake/mooncake_master", os.X_OK) else 1)')
-            subprocess.run(["docker", "run", "--rm", "--network", "none", "--entrypoint", "python",
-                            image, "-c", probe], check=True, timeout=60, stdout=sys.stderr)
+            catalog.once(("master", image), probe_master, image)
             return image
         except (OSError, KeyError, TypeError, IndexError, ValueError, subprocess.SubprocessError) as exc:
             print(f"{name} Master image unavailable: {type(exc).__name__}", file=sys.stderr)

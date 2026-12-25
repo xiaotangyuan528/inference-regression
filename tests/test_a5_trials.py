@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/daily"))
 import manual_trial
 import matrix
+import mooncake_fixture
 import cache_evidence as evidence
 import case_config
 import case_evidence
@@ -25,7 +26,6 @@ import launch_case
 import plans
 import report_checks
 import trial_budget
-import trial_mooncake
 from test_trial_budget import host
 
 NAMES = ("TC-03", "TC-04", "TC-05")
@@ -358,16 +358,9 @@ class A5Trial(unittest.TestCase):
             with self.assertRaises(ValueError):
                 case_evidence.verify_engine_args(run, profile)
 
-    def ranges(self, first):
-        rows = [dict(event="range", layer_id=i, key_count=2, requested_bytes=[16, 32],
-                     direction="save" if first else "load", results=[16, 32]) for i in (0, 1)]
-        if first:
-            rows.append(dict(event="commit", layer_id=1, key_count=2, results=[0, 0]))
-        return "".join("[Worker] [KVPOOL_RANGE_DEBUG] " + json.dumps(r) + "\n" for r in rows)
-
     def test_layerwise_requires_multiple_results_and_successful_commit(self):
         case = self.row("TC-03")["profile"]
-        raw = self.ranges(True)
+        raw = mooncake_fixture.ranges(True)
         self.assertIsNone(evidence.callback_error(case, "write", evidence.range_events(raw)))
         rows = raw.splitlines()
         unrelated = rows[-1].replace('"layer_id": 1', '"layer_id": 9')
@@ -500,7 +493,7 @@ class A5Trial(unittest.TestCase):
                             f"direct-load:{r}:78:{i}" for r in range(8) for i in range(78)]
                     elif name == "TC-03":
                         with (output / (phase + "-engine.log")).open("a") as stream:
-                            stream.write(self.ranges(first))
+                            stream.write(mooncake_fixture.ranges(first))
                         events = []
                     else:
                         events = ["prefetch-save" if first else "prefetch-load"]

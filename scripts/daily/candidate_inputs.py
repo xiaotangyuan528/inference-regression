@@ -7,6 +7,9 @@ import tarfile
 import time
 
 import delivery
+import workspace
+import artifact_cache
+import input_policy
 from batch_record import ERRORS
 import public_downloads
 import releases
@@ -39,26 +42,34 @@ def local_item(kind, folder, pin, interface):
     return releases.selection(data, base, pin)
 
 
-def select(options, kinds, env, folder, cfg, check, pins, *, started=None, timed=False):
+def select(options, kinds, env, folder, cfg, check, pins, *, started=None, timed=False,
+           policies=None, polling=None):
+    """Resolve a single source group. Legacy GitHub candidates keep their common source check."""
     interface = cfg.get("mooncake_sha", "")
-    if nightly_wheel.enabled(env) and not (options.local or options.version):
+    policies = policies or {k: input_policy.resolve(k, cfg, env, options) for k in kinds}
+    provider = input_policy.provider(policies)
+    if provider == "mixed":
+        raise ValueError("请按来源分别解析制品")
+    if provider == "release":
+        kind, = kinds
+        pin = policies[kind]
+        item = releases.read(kind, pin["version"], source=pin["source_sha"], interface=interface)
+        input_policy.verify_release(pin, item)
+        return dict(source=item["source_sha"], candidates={kind: item},
+                    repositories={kind: dict(status="ready", phase="release", version=pin["version"])})
+    if provider == "nightly":
         environment = cfg.get("environment")
         nightly_wheel.check_policy(env, environment)
-        if "wheel" not in kinds or pins:
+        if kinds != {"wheel"} or pins:
             raise ValueError("Nightly 需要启用 Wheel 用例及可信 HTTPS")
-        wait = cfg.get("build_wait_seconds", 3000) if timed and not check else 0
-        # Polling public Releases also reads tag and build metadata. Keep anonymous requests bounded.
+        wait = cfg.get("build_wait_seconds", 3000) if timed and not check and not options.trial else 0
         interval = max(300, cfg.get("build_poll_seconds", 300))
         dispatch = {}
-        if (environment == "a5" and wait > 0 and not options.trial and env.get("UCM_DAILY_DRILL") != "1"
+        if (environment == "a5" and wait > 0 and env.get("UCM_DAILY_DRILL") != "1"
                 and env.get(nightly_github.DISPATCH) == "1"):
             dispatch["dispatch_receipt"] = folder / "nightly-dispatch.json"
-        result = nightly_wheel.select(time.time() if started is None else started, environment,
-                                      wait=wait, interval=interval, env=env, **dispatch)
-        for kind in kinds - {"wheel"}:
-            result["repositories"][kind] = dict(status="incomplete", phase="selection",
-                                                error="当前 Nightly 仅提供 KV Client Wheel")
-        return result
+        return nightly_wheel.select(time.time() if started is None else started, environment,
+                                    wait=wait, interval=interval, env=env, **dispatch, **(polling or {}))
     mirror = "" if options.local else artifact_mirror.configured(env)
     if mirror:
         return artifact_mirror.resolve(mirror, kinds, interface, releases.selection, options.version)
@@ -77,7 +88,7 @@ def select(options, kinds, env, folder, cfg, check, pins, *, started=None, timed
                                               version=item["version"])})
     auto = not check and env.get("UCM_AUTO_BUILD") == "1"
     return delivery.resolve(
-        kinds, interface, auto=auto, archive=folder.parent,
+        kinds, interface, auto=auto, archive=workspace.archive_root(folder),
         credential=env.get("UCM_BUILD_TOKEN_FILE") if auto else None,
         seconds=cfg.get("build_wait_seconds", 3000), interval=cfg.get("build_poll_seconds", 30),
         **transport)
@@ -86,7 +97,7 @@ def select(options, kinds, env, folder, cfg, check, pins, *, started=None, timed
 STAGE_ERRORS = ERRORS + (tarfile.TarError,)
 
 
-def stage(result, kinds, directory, interface, pins, options, mirror):
+def stage(result, kinds, directory, interface, pins, options, mirror, *, cache=None):
     """Stage one verified candidate per kind. A broken archive affects only its own consumers."""
     for kind in sorted(kinds & result["candidates"].keys()):
         transfer_start = time.monotonic()
@@ -98,10 +109,17 @@ def stage(result, kinds, directory, interface, pins, options, mirror):
             continue
         try:
             item = result["candidates"][kind]
-            verified = releases.stage(kind, item, directory / kind, result["source"], interface,
-                                      **({"manifest_sha": pins[kind]} if pins else {}),
-                                      **({"staged": Path(options.local)} if options.local else {}),
-                                      **({"mirror": mirror} if mirror else {}))
+            source = result["sources"][kind] if "sources" in result else result["source"]
+            provider = result.get("artifactPolicies", {}).get(kind, {}).get("source")
+            if cache and provider in ("nightly", "release", "github") and not (
+                    options.local or options.version or mirror or pins or result.get("downloadTlsVerified") is False):
+                verified = artifact_cache.materialize(kind, item, directory / kind, source, interface, provider,
+                                                     cache, repo)
+            else:
+                verified = releases.stage(kind, item, directory / kind, source, interface,
+                                          **({"manifest_sha": pins[kind]} if kind in pins else {}),
+                                          **({"staged": Path(options.local)} if options.local else {}),
+                                          **({"mirror": mirror} if mirror else {}))
             if "nightly" in item and verified is False:
                 result["downloadTlsVerified"] = False
             repo["download"] = "verified"

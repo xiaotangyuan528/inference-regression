@@ -148,8 +148,8 @@ def site_path(root):
     return site
 
 
-def verify_site(root, site):
-    """Reuse the installed site checks, including assignment, Script/DSH and Wheel policies."""
+def verify_site(root, site, *, running=False):
+    """Reuse the installed site checks, including assignment and installed inputs."""
     daily = str(root / "scripts/daily")
     if daily not in sys.path:
         sys.path.insert(0, daily)
@@ -158,10 +158,16 @@ def verify_site(root, site):
     require(timer.site_layout.ROOT == root and timer.site_layout.site_dir(root) == site, "站点目录不匹配")
     filename = site / "nightly.json"
     installed.verify(filename)
-    cfg = installed.plans.load(filename)
-    installed.validate_wheel_scope(cfg)
     require(installed.nightly_wheel.enabled(os.environ), "需先把本站配置为 Nightly 渠道")
-    installed.nightly_wheel.check_policy(os.environ, cfg.get("environment"))
+    # Enrollment is strict. A damaged peer at dispatch time belongs in the daily batch report.
+    if not running:
+        cfg = installed.plans.load(filename)
+        if hasattr(installed, "validate_nightly_scope"):
+            installed.validate_nightly_scope(cfg, os.environ)
+            timer.check_budget(cfg)
+        else:
+            installed.validate_wheel_scope(cfg)
+            installed.nightly_wheel.check_policy(os.environ, cfg.get("environment"))
     return timer
 
 
@@ -245,7 +251,7 @@ def serve(root, site):
                 if EXTRA.exists():
                     cleanup()
             continue
-        timer = verify_site(root, site)
+        timer = verify_site(root, site, running=True)
         dispatch(timer, root, site, at.strftime("%Y%m%d"))
 
 
@@ -359,8 +365,12 @@ def apply_a5(root, site):
     old, unit = PROGRAM.read_bytes(), UNIT.read_bytes()
     new = Path(__file__).read_bytes()
     previous = old.replace(f'A5_TIME = "{SLOT}"'.encode(), f'A5_TIME = "{A5_TIME}"'.encode(), 1)
-    require(previous == new or hashlib.sha256(old).hexdigest() ==
-            "ab1000ec5088c4bb082b1dde984c5eaf32824e4f8f31dc1fc1a80d93e936bde9",
+    released = {
+        "ab1000ec5088c4bb082b1dde984c5eaf32824e4f8f31dc1fc1a80d93e936bde9",
+        "0264e0ce7bdf8681080aa0da27a092913ae7a10cf35ea1bf92018ae675ed12c9",
+        "26fad77ddd62cccbe98c9aec0a87020bfd55968df778a3550d7995c6ca6d6533",
+    }
+    require(previous == new or hashlib.sha256(old).hexdigest() in released,
             "当前调度器版本未识别，保留现状")
     use_slot(A5_TIME)
     now = reference()

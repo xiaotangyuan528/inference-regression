@@ -13,7 +13,10 @@ def render(session, code):
         for kind, repo in data.get("repositories", {}).items():
             lines.append(f"{kind} {repo.get('version', '-')} · {repo['phase']} · {repo['status']}")
         for name, row in data.get("cases", {}).items():
-            lines.append(f"{name} {row['status']} · {row['phase']} {row.get('runId', '')}")
+            kind = data.get("artifacts", {}).get(name)
+            item = data.get("candidates", {}).get(kind)
+            detail = f" · {kind} {item['version']} {item['source_sha'][:12]}" if item else ""
+            lines.append(f"{name} {row['status']} · {row['phase']} {row.get('runId', '')}{detail}")
         if data.get("rc"):
             lines.append(f"UCM RC {data['rc']['status']} {data['rc'].get('checking', '')}")
         lines.append(str(batch))

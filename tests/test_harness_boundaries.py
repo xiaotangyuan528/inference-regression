@@ -387,7 +387,7 @@ class SuiteCopy(unittest.TestCase):
                        "profile": cfg["cases"][name]["profile"]} for name in names}
         resources = {name: {} for name in names}
         result = dict(artifacts=dict.fromkeys(names, "wheel"), enabledCases=names, mode="script",
-                      candidates={"wheel": {"lock": "pin", "base": "release"}}, cases={})
+                      candidates={"wheel": {"lock": "pin", "base": "release", "source_sha": "c"*40}}, cases={})
         if invalidate_first:
             del rows["TC-01"]["model"]
         seen = []
@@ -403,7 +403,7 @@ class SuiteCopy(unittest.TestCase):
             entry.update(status="passed", phase="passed")
             return 0
 
-        release = {"status": "observed"}
+        release = {"status": "observed", "containerRemoved": True}
         responses = [release] if invalidate_first else [OSError("device poll failed"), release]
         with patch("progress.identify", return_value=self.tmp/"run"), \
              patch("progress.object_at", return_value={}), \

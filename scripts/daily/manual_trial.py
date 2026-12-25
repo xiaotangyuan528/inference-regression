@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import tempfile
 import os
 from pathlib import Path
 import re
@@ -20,6 +21,7 @@ import trial_image
 import trial_budget
 import trial_device
 import trial_mooncake
+import workspace
 from engine_adapters import device_requirements
 
 ROOT = plans.ROOT
@@ -79,9 +81,26 @@ def trial_checkpoint(row, override):
     return checkpoint(root, row)
 
 
-def tools(work, archive):
-    if archive is None:
-        archive = work / "tools.tar"
+def tool_digest(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def cached_tools():
+    import fcntl
+    pool = workspace.ensure(workspace.resolved(os.environ).work / "cache/tools")
+    target = pool / (TOOLS_SHA + ".tar")
+    with workspace.lock(target.with_suffix(".lock")) as handle, tempfile.TemporaryDirectory(dir=pool) as tmp:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if not workspace.safe(target):
+            raise ValueError("不允许通过符号链接加载工具包")
+        if target.is_file() and tool_digest(target) == TOOLS_SHA:
+            print("复用已核对的 ARM64 工具归档。")
+            return target
+        archive = Path(tmp) / "tools.tar"
         print("下载固定版本的 ARM64 工具，约 237 MB。只提取工具文件。")
         cmd = ["curl", "-q", "-fLsS", "--proto", "=https", "--proto-redir", "=https",
                "--retry", "2", "--connect-timeout", "15", "--max-time", "1800", "-o", str(archive)]
@@ -94,6 +113,14 @@ def tools(work, archive):
             subprocess.run([*cmd, "-k", TOOLS_URL], check=True)
         else:
             result.check_returncode()
+        if tool_digest(archive) != TOOLS_SHA:
+            raise ValueError("工具归档 SHA-256 不符，未写入缓存")
+        archive.replace(target)
+        return target
+
+
+def tools(work, archive):
+    archive = archive or cached_tools()
     digest = hashlib.sha256()
     with archive.open("rb") as stream:
         for block in iter(lambda: stream.read(1024 * 1024), b""):
@@ -122,7 +149,7 @@ def prepare_base(cache, image, source):
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
             if exc.cmd[:2] != ["docker", "pull"]:
                 raise
-            cache = ROOT.parent / "image-cache"
+            cache = workspace.resolved(os.environ).work / "cache/images"
             print("Docker 拉取失败，改用终端网络下载同一镜像。")
     try:
         return images.image_metadata(image, source, pull=lambda i, s: trial_image.load_public_base(cache, i, s))
@@ -203,11 +230,12 @@ def main():
             or ROOT.name != "app" or (work / "nightly.json").exists()):
         raise ValueError("请通过独立试跑部署包创建新的工作目录")
     config = work / "nightly.json"
+    layout = workspace.resolved(os.environ)
+    os.environ.update(layout.environment())
     os.environ.update(UCM_INSTALL_CASE=args.case, UCM_INSTALL_ENVIRONMENT=args.environment,
                       UCM_INSTALL_MODE="script", UCM_INSTALL_NIGHTLY="1", UCM_INSTALL_NOTIFY="off",
                       UCM_DAILY_WHEEL_CHANNEL="nightly", UCM_NOTIFY_WHEN="off",
-                      UCM_AUTO_BUILD="0", UCM_RC_PUBLISH="0", UCM_INSTALL_WORK_ROOT=str(work),
-                      UCM_DOCKER_WORK_ROOT=str(work), UCM_DAILY_ARCHIVE=str(work / "reports/ucm-daily"))
+                      UCM_AUTO_BUILD="0", UCM_RC_PUBLISH="0", UCM_INSTALL_WORK_ROOT=str(layout.work))
     defaults = plans.read(ROOT / "config/install-defaults.json")[args.environment]
     os.environ["UCM_SHARED_HBM_RESERVE_GIB"] = str(defaults["shared_hbm_reserve_gib"])
     spec = site.site_template("--shared")
@@ -217,8 +245,7 @@ def main():
     pin = None
     if plugin:
         pin = trial_mooncake.candidate(cfg)
-        os.environ.pop("UCM_DAILY_WHEEL_CHANNEL", None)
-        os.environ.pop("UCM_INSTALL_NIGHTLY", None)
+        spec["artifacts"] = {"mooncake": {"source": "release", "version": pin["version"], "master": "managed"}}
     else:
         site.validate_wheel_scope(cfg)
     if name != args.case or "base_image" not in profile or profile.get("image_recipe"):
@@ -227,9 +254,6 @@ def main():
     print(f"{name} | {cfg['environment']} | script | {channel} | {profile['model']} | "
           f"TP{profile['tensor_parallel_size']} DP{profile.get('data_parallel_size', 1)} | 共享联调，不通知、不发布")
     command = [sys.executable, "-u", "scripts/daily/nightly.py", str(config), "--case", name, "--shared"]
-    if plugin:
-        command.extend(["--version", pin["version"], "--manifest-sha256", pin["manifest_sha256"]])
-        spec["mooncake"] = str(work / "mooncake.json")
     if args.plan:
         save_trial(config, spec, row, args.model, args.image)
         return subprocess.call([*command, "--plan"])
@@ -261,8 +285,6 @@ def main():
     if args.prepare_image:
         print(f"TRIAL_IMAGE={image}\nIMAGE_READY=1 仅准备成品镜像，未执行模型或用例。")
         return 0
-    if plugin:
-        master = trial_mooncake.configure(work, spec, row.get("port", cfg["defaults"]["port"]))
     save_trial(config, spec, row, model, image)
     print(f"TRIAL_IMAGE={image}\nTRIAL_CONFIG={config}\nTRIAL_REPORT_ROOT={os.environ['UCM_DAILY_ARCHIVE']}")
     with (work / "plan.json").open("x", encoding="utf-8") as stream:
@@ -270,20 +292,18 @@ def main():
     plan = plans.read(work / "plan.json")
     case = plan["cases"][name]
     selected = plan["selection"]
-    correct = (selected == {"source": "version", "version": pin["version"]} if plugin
-               else selected.get("source") == "nightly")
+    correct = (selected.get("source") == "release" and plan["artifactPolicies"]["mooncake"] == {
+        **pin, "source": "release", "master": "managed"} if plugin else selected.get("source") == "nightly")
     if not (plan["enabledCases"] == [name] and plan["mode"] == "script"
             and correct and plan["environment"] == args.environment
             and case["model"] == str(model) and not case["exclusive"] and case["imagePinConfigured"]):
         raise ValueError("预览计划与单用例试跑配置不符")
     if args.check:
         command.append("--check")
-    if plugin:
-        with trial_mooncake.master(image, master):
-            return subprocess.call(command)
     # The host can already be on tomorrow's date. Only the live trial needs a
     # trusted sample. The offline preview stays offline, and the timer is unchanged.
-    command.append("--trial-github-clock")
+    if not plugin:
+        command.append("--trial-github-clock")
     os.execv(sys.executable, command)
 
 

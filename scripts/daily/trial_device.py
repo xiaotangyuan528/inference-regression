@@ -5,6 +5,7 @@ import subprocess
 import uuid
 
 import engine_health
+import workspace
 
 
 PROBE = """
@@ -101,7 +102,7 @@ def probe(work, image, devices, *, imports=(), native=False, base=False):
     args = command(image, physical, cidfile, label, imports=imports, native=native, base=base)
     entry = "image" if native else "direct"
     print(f"DEVICE_PROBE=start host={physical} image={image} entry={entry} log={log}", flush=True)
-    with log.open("xb") as stream:
+    with workspace.host_cards([physical]), log.open("xb") as stream:
         try:
             result = subprocess.run(args, stdout=stream, stderr=subprocess.STDOUT, timeout=180)
         except (subprocess.TimeoutExpired, KeyboardInterrupt) as exc:

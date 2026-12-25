@@ -16,6 +16,7 @@ import checkpoints
 import connector_adapters
 import runtime_limits
 from images import Catalog
+import images
 from host_paths import ENV_FILE, SITE, Problems, check_space, master_endpoint, mount_dir
 
 
@@ -172,7 +173,7 @@ def inspect(row, name, env, archive, catalog=None):
     except Problems as exc:
         issues.extend(exc.issues)
     service = connector_adapters.for_case(profile).master
-    if service:
+    if service and row.get("master_policy") != "managed":
         try:
             master(row[service])
         except (OSError, ValueError, KeyError, OverflowError, TypeError):
@@ -182,8 +183,11 @@ def inspect(row, name, env, archive, catalog=None):
     try:
         if row.get("image_error"):
             raise ValueError(row["image_error"])
-        (catalog or Catalog()).prepare(image, row.get("image_source"), profile, env.get("UCM_DAILY_MC_SHA"),
-                                       local_only=bool(issues))
+        catalog = catalog or Catalog()
+        catalog.prepare(image, row.get("image_source"), profile, env.get("UCM_DAILY_MC_SHA"),
+                        local_only=bool(issues))
+        if row.get("master_policy") == "managed" and not issues:
+            catalog.once(("master", image), images.probe_master, image)
     except (ValueError, TypeError, KeyError, IndexError, OSError, subprocess.SubprocessError) as exc:
         reason = str(exc) if isinstance(exc, ValueError) else "Docker 镜像检查或依赖探测失败"
         hint = row.get("image_hint") or f"核对 {site} 的 images.{alias}，填写固定成品镜像完整 ID"

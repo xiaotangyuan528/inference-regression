@@ -54,6 +54,11 @@ def case_environment(name, row, environ, *, standalone=False):
     env = dict(environ, UCM_DAILY_CASE=name, UCM_DAILY_IMAGE=row["image"],
                UCM_MODEL=row["model"], UCM_TEST_NPU=row["devices"],
                UCM_DAILY_MODEL_VARIANT=row.get("variant", profile.get("variant", "default")))
+    if row.get("candidate"):
+        candidate = row["candidate"]
+        env["UCM_DAILY_SDK_SHA"] = candidate["source_sha"]
+        if "mooncake_sha" in candidate:
+            env["UCM_DAILY_MC_SHA"] = candidate["mooncake_sha"]
     connector_adapters.artifact(profile).isolate(env)
     connector_adapters.service_env(profile, row, env)
     env.pop("UCM_RELEASE_LOCK", None)

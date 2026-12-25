@@ -10,6 +10,8 @@ import sys
 import tempfile
 import zipfile
 
+import workspace
+
 
 def unpack(package, work, settings):
     for name in ("framework.bundle", "pyyaml.zip"):
@@ -41,18 +43,31 @@ def main():
     if sys.version_info < (3, 9):
         raise ValueError("需要 Python 3.9 或以上版本")
     os.umask(0o077)
+    with zipfile.ZipFile(sys.argv[0]) as package:
+        settings = json.loads(package.read("trial.json"))
+    allowed = {"UCM_CA_BUNDLE", "UCM_DOCKER_WORK_ROOT", "UCM_DAILY_ARCHIVE"}
+    if settings.get("batch"):
+        allowed.update({"UCM_DAILY_GITHUB_USER", "UCM_DAILY_GITHUB_TOKEN_FILE"})
     for key in list(os.environ):
-        if ((key.startswith("UCM_") and key != "UCM_CA_BUNDLE") or key.startswith("GIT_")
+        if ((key.startswith("UCM_") and key not in allowed) or key.startswith("GIT_")
                 or key in {"GH_TOKEN", "GITHUB_TOKEN", "HARNESS_ALLOW_INSECURE_TLS", "PYTHONPATH",
                            "ENGINE_IMAGE", "OUTPUT_IMAGE"}):
             os.environ.pop(key)
     os.environ.update(GIT_TERMINAL_PROMPT="0", PYTHONDONTWRITEBYTECODE="1")
     with zipfile.ZipFile(sys.argv[0]) as package:
-        settings = json.loads(package.read("trial.json"))
-        if settings["case"] is None:
+        if settings["case"] is None and not settings.get("batch"):
             sys.exit(inspect_models(package, settings))
-    parser = argparse.ArgumentParser(description="独立运行一个 Docker 用例，不修改当前站点或定时器")
-    parser.add_argument("--work-root", type=Path, help="本次独立工作目录的父目录")
+    parser = argparse.ArgumentParser(description="独立运行 Docker 用例，不修改当前站点或定时器")
+    parser.add_argument("--work-root", type=Path, help="本次试跑的工作目录，默认沿用站点或 /home/kvclient-daily")
+    if settings.get("batch"):
+        actions = parser.add_mutually_exclusive_group()
+        for action in ("plan", "check", "run"):
+            actions.add_argument("--" + action, action="store_const", const=action, dest="action")
+        actions.add_argument("--report", metavar="BATCH")
+        args = parser.parse_args()
+        if not args.action and not args.report:
+            args.action = "plan"
+        return run(args, settings, temporary=bool(args.report or args.action == "plan"))
     parser.add_argument("--model", type=Path, help="模型根目录或包含 config.json 的权重目录")
     parser.add_argument("--tools-archive", type=Path, help="复用已下载的同版本工具归档，仍校验摘要")
     parser.add_argument("--image", help="复用上次本用例生成的完整成品镜像 ID")
@@ -70,13 +85,33 @@ def main():
         parser.error("单卡验证无需 --model 或 --tools-archive")
     if not shutil.which("git"):
         raise ValueError("缺少 git")
+    return run(args, settings, temporary=args.plan or args.inspect_model)
+
+
+def run(args, settings, *, temporary):
+    roots = {"UCM_DOCKER_WORK_ROOT": str(args.work_root)} if args.work_root else dict(os.environ)
+    roots.setdefault("UCM_DOCKER_WORK_ROOT", settings["parent"])
+    layout = workspace.resolved(roots)
+    os.environ.update(layout.environment())
+    if temporary:
+        with tempfile.TemporaryDirectory(prefix="kv-preview.") as temp:
+            return launch(args, settings, Path(temp), readonly=True)
+    work = layout.package(settings["prefix"])
+    print("TRIAL_WORK=" + str(work), flush=True)
+    return launch(args, settings, work)
+
+
+def launch(args, settings, work, readonly=False):
     with zipfile.ZipFile(sys.argv[0]) as package:
-        parent = args.work_root or Path(settings["parent"])
-        if not parent.is_absolute() or not parent.is_dir():
-            raise ValueError("请用 --work-root 指定已存在的绝对目录")
-        work = Path(tempfile.mkdtemp(dir=parent.resolve(), prefix=settings["prefix"] + "."))
-        print("TRIAL_WORK=" + str(work), flush=True)
         app = unpack(package, work, settings)
+    print("TRIAL_FRAMEWORK=" + settings["commit"], flush=True)
+    if settings.get("batch"):
+        params = [sys.executable, "-B", "-u", "scripts/daily/manual_batch.py", settings["batch"]]
+        params.extend(["--report", args.report] if args.report else ["--" + args.action])
+        if readonly:
+            return subprocess.call(params, cwd=app)
+        os.chdir(app)
+        os.execv(sys.executable, params)
     params = [sys.executable, "-B", "-u", "scripts/daily/manual_trial.py",
               settings["case"], settings["environment"]]
     for flag, path in (("--model", args.model), ("--tools-archive", args.tools_archive),
@@ -88,14 +123,15 @@ def main():
     for action in ("plan", "check", "prepare_image", "inspect_model", "probe_device"):
         if getattr(args, action):
             params.append("--" + action.replace("_", "-"))
-    print("TRIAL_FRAMEWORK=" + settings["commit"], flush=True)
+    if readonly:
+        return subprocess.call(params, cwd=app)
     os.chdir(app)
     os.execv(sys.executable, params)
 
 
 if __name__ == "__main__":
     try:
-        main()
+        sys.exit(main())
     except (OSError, ValueError, KeyError, zipfile.BadZipFile, subprocess.SubprocessError) as exc:
         print("无法准备独立试跑目录", exc, file=sys.stderr)
         sys.exit(2)

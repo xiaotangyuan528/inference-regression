@@ -54,7 +54,7 @@ class ResourcePlan(unittest.TestCase):
         with (patch.object(acceptance, "history", return_value=[(1, self.folder, report)]),
               patch.object(acceptance, "timer_matches", return_value=False),
               patch.object(acceptance, "receipt", return_value=False),
-              patch.object(acceptance.artifact_mirror, "configured", return_value=""),
+              patch.object(acceptance.input_evidence.artifact_mirror, "configured", return_value=""),
               patch.object(acceptance, "resources_released", return_value=True),
               patch.object(acceptance, "verify_case", return_value="synthetic") as verify,
               patch.object(nightly, "Path", PurePosixPath),

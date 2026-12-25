@@ -123,7 +123,7 @@ def main(argv=None):
     selection.add_argument("--nightly", action="store_true", help="按已安装站点的环境选取当天最新 Nightly")
     weights = parser.add_mutually_exclusive_group()
     weights.add_argument("--add-case", nargs=3, metavar=("ID", "IMAGE_ID", "MODEL_DIR"),
-                         help="在本机按顺序追加一组 Wheel 用例，指定成品镜像完整 ID 和模型绝对路径")
+                         help="在本机按顺序追加一个用例，插件制品需预先配置固定 Release，指定成品镜像完整 ID 和模型绝对路径")
     weights.add_argument("--case-model", dest="by_case", action="append", metavar="ID=/path",
                          help="逐组指定宿主机模型目录，可重复指定不同用例编号")
     weights.add_argument("--model", help="核对并切换已启用用例的宿主机权重目录，保留原镜像与其他站点字段")

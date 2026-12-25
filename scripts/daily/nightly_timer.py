@@ -150,6 +150,29 @@ def configure(root, site, *, enable=False):
         raise
 
 
+def timeout_seconds(text):
+    """Parse systemctl show's formatted TimeoutStartUSec without using host locale."""
+    if text == "infinity":
+        return float("inf")
+    units = {"w": 604800, "d": 86400, "h": 3600, "min": 60, "s": 1, "ms": .001, "us": .000001}
+    total = 0
+    for token in text.replace("µ", "u").split():
+        part = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)(min|ms|us|w|d|h|s)", token)
+        require(part is not None, "无法识别 systemd 的 TimeoutStartUSec，请核对实际服务时限")
+        total += float(part[1]) * units[part[2]]
+    require(total > 0, "没有可用的服务启动时限")
+    return total
+
+
+def check_budget(cfg):
+    import nightly
+    rows = {name: {**cfg["defaults"], **cfg["cases"][name]} for name in nightly.matrix.enabled_cases(cfg)}
+    requested = nightly.batch_limits(rows, cfg)["configuredSeconds"]
+    limit = timeout_seconds(prop("TimeoutStartUSec", SERVICE))
+    require(requested < limit, f"串行任务及等包需要 {requested} 秒，实际服务时限 {limit:g} 秒，未改动定时器")
+    print(f"已核对服务时限 {limit:g} 秒，等包和串行执行预算 {requested} 秒。")
+
+
 def main(args):
     require(args in (["check-nightly"], ["enable-nightly"]), "请使用 tc02.sh check-nightly 或 enable-nightly")
     import tc02_site as site
@@ -158,9 +181,9 @@ def main(args):
     config = folder / "nightly.json"
     site.verify(config)
     cfg = site.plans.load(config)
-    site.validate_wheel_scope(cfg)
     require(site.nightly_wheel.enabled(os.environ), "站点尚未选择 Nightly，请先运行 tc02.sh settings --nightly")
-    site.nightly_wheel.check_policy(os.environ, cfg.get("environment"))
+    site.validate_nightly_scope(cfg, os.environ)
+    check_budget(cfg)
     clock_check()
     configure(root, folder, enable=args == ["enable-nightly"])
 

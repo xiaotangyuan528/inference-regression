@@ -45,7 +45,8 @@ exit 125
         exe.chmod(0o700)
 
     def invoke(self, expected, mode="dsh"):
-        self.env["UCM_STAGED_CANDIDATE"] = str(self.index.parent / "inputs.host" / "wheel")
+        batch = self.index.parent.parent if self.index.parent.name == "indices" else self.index.parent
+        self.env["UCM_STAGED_CANDIDATE"] = str(batch / "inputs.host" / "wheel")
         (Path(self.env["UCM_STAGED_CANDIDATE"]) / "dist").mkdir(parents=True, exist_ok=True)
         job = subprocess.run(["bash", str(ROOT / "scripts/run-a2-docker-daily.sh"), mode],
                              capture_output=True, text=True, env=self.env, timeout=15)
@@ -119,6 +120,29 @@ esac
                      str(self.archive) + ":" + str(self.archive)):
             self.assertNotIn(item, " ".join(args))
         self.assertFalse((self.root / ".dsh-tools").exists())
+
+    def test_dated_batch_does_not_mount_siblings_or_physical_locks(self):
+        base = self.root / "2026-12-26" / "trial-030000-abc123_4"
+        self.index = base / "indices" / "TC-02"
+        self.index.parent.mkdir(parents=True)
+        self.archive = base / "TC-02/work"
+        plan = base / "plans/TC-02/case.json"
+        plan.parent.mkdir(parents=True)
+        plan.write_text("{}")
+        locks = self.root / "locks"
+        locks.mkdir()
+        self.env.update(UCM_SESSION_INDEX=str(self.index), UCM_DAILY_ARCHIVE=str(self.archive),
+                        UCM_DAILY_LOCK_DIR=str(locks), UCM_CASE_PLAN=str(plan), UCM_BATCH_MODE="script")
+        self.assertEqual(self.invoke(125, "script")["phase"], "docker-start")
+        args = (self.root / "args").read_text().splitlines()
+        mounts = [args[i + 1] for i, item in enumerate(args) if item == "-v"]
+        session = self.index.read_text().strip()
+        self.assertIn(session + ":" + session, mounts)
+        self.assertIn(str(locks / "containers") + ":" + str(self.archive / "locks"), mounts)
+        self.assertIn(str(plan.parent) + ":/opt/daily-case:ro", mounts)
+        self.assertIn(str(base / "inputs.host/wheel") + ":/opt/ucm-daily-input:ro", mounts)
+        for path in (base, self.archive, locks, base / "TC-01", base / "indices", self.root / "cache"):
+            self.assertFalse(any(mount.startswith(str(path) + ":") for mount in mounts))
 
     def test_fixed_tool_probe_fails_without_baked_runtime(self):
         # A host PATH containing Node/DSH is not a replacement for the image tools.

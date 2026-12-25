@@ -328,7 +328,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="部署或升级昇腾 Docker 每日看护站点", allow_abbrev=False)
     parser.add_argument("--upgrade", action="store_true", help="使用同一部署包升级已有站点，保留本机配置和镜像")
     parser.add_argument("--add-case", nargs=3, metavar=("ID", "IMAGE_ID", "MODEL_DIR"),
-                        help="配合 --upgrade 追加一组 Wheel 用例，指定本机成品镜像完整 ID 和模型绝对目录")
+                        help="配合 --upgrade 追加一个用例，插件制品需预先配置固定 Release，指定本机成品镜像完整 ID 和模型绝对目录")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--download-only", action="store_true", help="仅取包和校验，生成可转移目录")
     mode.add_argument("--verify-only", action="store_true", help="仅校验本地部署包，不联网")
@@ -349,7 +349,7 @@ def main(argv=None):
     parser.add_argument("--mode", choices=("script", "dsh"), help="首次安装的编排模式，A2 默认 script")
     parser.add_argument("--notify-channel", help="首次部署时选择通知渠道，由部署包中的渠道配置校验")
     parser.add_argument("--notify", choices=("off", "failure", "always"), help="首次安装的通知策略，默认取部署模板")
-    parser.add_argument("--work-root", help="首次部署的工作目录，默认 /data/zsx，报告写入其下的 reports/ucm-daily")
+    parser.add_argument("--work-root", help="首次部署的工作目录，默认 /home/kvclient-daily，报告按北京时间分日存放")
     parser.add_argument("--case", help="新装单镜像站点时显式选择一组用例，例如 TC-02")
     parser.add_argument("--site", type=Path, help="首次部署使用 v2 nightly.json，按套件检查全部模型和固定镜像")
     parser.add_argument("--model", help="首次部署时指定权重完整目录，默认按选定环境和用例解析")

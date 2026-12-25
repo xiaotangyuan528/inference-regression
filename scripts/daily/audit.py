@@ -1,28 +1,50 @@
 """List unfinished daily sessions for the scheduler or operator (read-only)."""
+if __package__:
+    from . import workspace
+else:
+    import workspace
+
 import argparse
 import json
 from pathlib import Path
 
 
+def sessions(archive, batches):
+    for root in workspace.roots(archive):
+        yield from root.glob("daily*/run-id")
+    for folder in batches:
+        if not workspace.dated(folder):
+            continue
+        for case in folder.iterdir():
+            if workspace.CASE.fullmatch(case.name) and workspace.safe(case / "work"):
+                yield from (case / "work").glob("daily*/run-id")
+
+
 def pending(archive):
-    for folder in sorted(archive.glob("batch.*")):
-        if folder.is_symlink() or not folder.is_dir():
+    batches = sorted(workspace.folders(archive))
+    for folder in batches:
+        if not workspace.safe(folder / "summary.json"):
             continue
         try:
             data = json.loads((folder / "summary.json").read_text())
-            if isinstance(data, dict) and data.get("batch") == folder.name and data.get("finished"):
+            if isinstance(data, dict) and data.get("batch") == workspace.batch_id(folder) and data.get("finished"):
                 notice = data.get("notification")
                 if isinstance(notice, dict) and notice.get("state") in ("pending", "unknown"):
-                    yield {"batch": folder.name, "status": "notification-" + notice["state"]}
+                    yield {"batch": workspace.batch_id(folder), "status": "notification-" + notice["state"]}
                 continue
         except (OSError, ValueError):
             pass
-        yield {"batch": folder.name, "status": "awaiting-finalization"}
-    for marker in sorted(archive.glob("daily*/run-id")):
+        yield {"batch": workspace.batch_id(folder), "status": "awaiting-finalization"}
+    for marker in sorted(sessions(archive, batches)):
+        if not workspace.safe(marker) or not marker.is_file():
+            continue
         session = marker.parent
         if (session / "daily-result.json").is_file() and (session / "exit-code").is_file():
             continue
-        run_id = marker.read_text().strip()
+        try:
+            run_id = marker.read_text().strip()
+        except (ValueError, OSError):
+            run_id = ""
         yield {"session": str(session), "runId": run_id, "status": "awaiting-finalization"}
 
 

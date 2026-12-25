@@ -74,12 +74,12 @@ def main(argv=None):
         if args.archive:
             return batch_view.show(args, args.archive)
         if os.getenv("UCM_DAILY_ARCHIVE") or not host_paths.ENV_FILE.exists():
-            return batch_view.show(args, Path(host_paths.output_paths(os.environ)["UCM_DAILY_ARCHIVE"]))
+            return batch_view.show(args, host_paths.report_location(os.environ, host_paths.SITE))
         # No secrets in arguments. Fetch the configured report path in a short-lived service.
         command = ["systemd-run", "--wait", "--pipe", "--quiet", "-p", f"EnvironmentFile={host_paths.ENV_FILE}",
                    "-p", f"WorkingDirectory={ROOT}", "/usr/bin/python3", "-c",
-                   "from scripts.daily.host_paths import output_paths; import os; "
-                   "print(output_paths(os.environ)['UCM_DAILY_ARCHIVE'])"]
+                   "from scripts.daily.host_paths import report_location,SITE; import os; "
+                   "print(report_location(os.environ, SITE))"]
         archive = subprocess.check_output(command, text=True, timeout=20).strip()
         if not Path(archive).is_absolute():
             raise ValueError("无法读取站点报告目录，请用 --archive 指定")
@@ -91,7 +91,7 @@ def main(argv=None):
             return subprocess.run(system_command("plan", argv[1:]), cwd=ROOT).returncode
         import nightly
         config = args.config or (host_paths.SITE if host_paths.SITE.is_file() else ROOT / "config/a2-site.json")
-        return nightly.preview(config, options=options)
+        return nightly.preview(config, options=options, env=os.environ)
     if not options.trial and not options.manifest:
         command = ["bash", str(ROOT / "deploy/daily/tc02.sh"), "manual" if args.action == "run" else "check"]
     else:

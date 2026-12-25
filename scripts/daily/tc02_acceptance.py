@@ -1,4 +1,5 @@
 """A2 acceptance without changes to the original evidence. Recheck real batch evidence, systemd attribution and delivery separately."""
+import workspace
 import argparse
 import json
 import os
@@ -9,12 +10,11 @@ import sys
 import nightly
 from ascend_devices import card_family_matches, valid_observations
 import execution_archive
-import artifact_mirror
-import nightly_wheel
-import nightly_contract
+import input_evidence
+import input_policy
 import trial_budget
 from case_evidence import verify_case
-from host_paths import SITE, output_paths
+from host_paths import SITE, report_location
 import releases
 from evidence import document
 import plans
@@ -38,15 +38,18 @@ def receipt(folder, report):
 def history(root, *, include_trials=False):
     """Keep the most recent real run, even if incomplete. Never cherry-pick an older success."""
     rows = []
-    for folder in root.glob("batch.*"):
-        if not folder.is_dir() or folder.is_symlink():
+    for folder in workspace.folders(root):
+        if not folder.is_dir() or folder.is_symlink() or (folder / "summary.json").is_symlink():
             continue
         try:
+            stamp = workspace.dated(folder)
+            if stamp and (stamp[1] in ("check", "build") or (not include_trials and stamp[1] == "trial")):
+                continue
             report = document(folder / "summary.json")
             if report.get("mode") == "check" or (not include_trials and
                     (report.get("trial") or report.get("replayWheel") is not None)):
                 continue
-            if report["batch"] != folder.name or not isinstance(report["started"], (int, float)):
+            if report["batch"] != workspace.batch_id(folder) or not isinstance(report["started"], (int, float)):
                 raise ValueError("Unidentified batch")
             rows.append((report["started"], folder, report))
         except (OSError, KeyError, ValueError):
@@ -81,7 +84,7 @@ def recovery(previous, current, received):
         return "failure-journal-missing"
     if not receipt(folder, report):
         return "failure-receipt-unconfirmed"
-    return "confirmed" if folder.name in received else "failure-delivery-unconfirmed"
+    return "confirmed" if workspace.batch_id(folder) in received else "failure-delivery-unconfirmed"
 
 
 def check_drill(root, config, started):
@@ -96,7 +99,7 @@ def check_drill(root, config, started):
                 and report.get("drill") == "preflight" and report.get("error") == nightly.DRILL_REASON
                 and report.get("exitCode") == report.get("serviceExitCode") == 2
                 and journal_matches(folder, report, DRILL) and receipt(folder, report)):
-            return dict(drill="expected-failure-confirmed", mode=mode, batch=folder.name,
+            return dict(drill="expected-failure-confirmed", mode=mode, batch=workspace.batch_id(folder),
                         notificationReceipt=True, acceptance="pending")
     return dict(drill="incomplete", acceptance="pending")
 
@@ -124,17 +127,21 @@ def resources_released(entry, row):
 
 def check(root, config, received=(), batch=None):
     rows = history(root)
+    if batch and sum(workspace.batch_id(p) == batch for _, p, _ in rows) > 1:
+        return dict(status="incomplete", reason="ambiguous-batch")
     if batch:
         # Explicit historical verification still compares the immediately preceding real batch.
-        start = next((i for i, (_, path, _) in enumerate(rows) if path.name == batch), len(rows))
+        start = next((i for i, (_, path, _) in enumerate(rows) if workspace.batch_id(path) == batch), len(rows))
         rows = rows[start:]
     if not rows:
         return dict(status="incomplete", reason="no-real-batch")
     _, folder, report = rows[0]
-    result = dict(status="incomplete", batch=folder.name, caseStatus=report.get("caseStatus"),
+    if sum(workspace.batch_id(p) == workspace.batch_id(folder) for _, p, _ in rows) != 1:
+        return dict(status="incomplete", reason="ambiguous-batch")
+    result = dict(status="incomplete", batch=workspace.batch_id(folder), caseStatus=report.get("caseStatus"),
                   phase=report.get("phase"))
     if len(rows) > 1:
-        result["previousBatch"] = rows[1][1].name
+        result["previousBatch"] = workspace.batch_id(rows[1][1])
     raw = config.read_bytes()
     cfg = plans.load(config, raw)
     mode = plans.execution_mode(cfg)
@@ -153,7 +160,7 @@ def check(root, config, received=(), batch=None):
     result["notificationReceipt"] = receipt(folder, report)
     result["notificationChannel"] = report.get("notificationChannel", "xiaoluban")
     result["notificationState"] = report.get("notification", {}).get("state", "unknown")
-    result["confirmedByOperator"] = folder.name in received
+    result["confirmedByOperator"] = workspace.batch_id(folder) in received
     if result["notificationChannel"] == "xiaoluban":
         result["weLinkConfirmedByOperator"] = result["confirmedByOperator"]
     result["scheduleEvidence"] = "verified" if result["timerJournal"] else "unconfirmed"
@@ -164,40 +171,20 @@ def check(root, config, received=(), batch=None):
         return dict(result, reason="batch-not-passed-or-not-finished")
     try:
         cases = {}
-        mirror = artifact_mirror.configured(os.environ)
         budgets = report.get("sharedHbm", {})
         if "sharedHbm" in report and (not shared or result["archiveStatus"] != "verified"
                                       or not isinstance(budgets, dict) or not set(budgets) <= set(selected)):
             return dict(result, reason="execution-archive-incomplete")
         for name in selected:
-            row = nightly.expand_case(cfg, name)
+            kind = nightly.matrix.artifact(name, cfg["cases"][name])
+            policy = input_policy.resolve(kind, cfg, os.environ)
+            row = nightly.expand_case(cfg, name, master_policy=policy.get("master"))
             if name in budgets:
                 row = trial_budget.replay(row, budgets[name])
             entry = report["cases"][name]
-            kind = nightly.matrix.artifact(name, row)
-            package = report["candidates"][kind]
-            repo = report["repositories"][kind]
-            if nightly_wheel.enabled(os.environ):
-                environment = cfg.get("environment")
-                nightly_wheel.check_policy(os.environ, environment)
-                day = nightly_contract.business_date(report["started"])
-                proof = package.get("nightly", {})
-                if (kind != "wheel" or proof.get("business_date") != day or proof.get("environment") != environment
-                        or type(report.get("downloadTlsVerified")) is not bool
-                        or (not report["downloadTlsVerified"] and not nightly_wheel.pinned(
-                            proof.get("tag"), package.get("lock")))
-                        or report.get("selection") != dict(source="nightly", businessDate=day)):
-                    return dict(result, reason="candidate-mismatch", case=name)
-                provider, base = "nightly", nightly_contract.base(proof["tag"])
-            else:
-                provider = "mirror" if mirror else "github"
-                base = (artifact_mirror.base(mirror, kind, package["version"]) if mirror
-                        else releases.release_base(kind, package["version"]))
-            if (report.get("artifactProvider", "github") != provider
-                    or package["source_sha"] != report["source"] or repo["status"] != "ready"
-                    or repo["version"] != package["version"] or repo["download"] != "verified"
-                    or package["base"] != base
-                    or (kind == "mooncake" and package["mooncake_sha"] != cfg["mooncake_sha"])):
+            try:
+                package = input_evidence.verify(report, name, kind, cfg=cfg, env=os.environ)
+            except (ValueError, KeyError, TypeError):
                 return dict(result, reason="candidate-mismatch", case=name)
             if entry.get("planSha256") != plans.digest(row["profile"]):
                 return dict(result, reason="case-plan-mismatch", case=name)
@@ -237,7 +224,7 @@ def check(root, config, received=(), batch=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=SITE)
-    parser.add_argument("--archive", type=Path, default=Path(output_paths(os.environ)["UCM_DAILY_ARCHIVE"]))
+    parser.add_argument("--archive", type=Path)
     parser.add_argument("--received", nargs="+", default=[], metavar="batch.ID",
                         help="Only batch IDs actually received by the operator")
     parser.add_argument("--batch", help="Recheck a named batch, default: most recent non-check run")
@@ -247,7 +234,9 @@ def main():
     drills.add_argument("--check-local-drill", type=float, metavar="START_TIME")
     args = parser.parse_args()
     try:
-        archive = args.archive.resolve(strict=True)
+        archive = args.archive or report_location(os.environ, args.config)
+        if not workspace.safe(archive) or not archive.is_dir():
+            raise ValueError("报告路径不可用")
         if args.check_local_drill is not None:
             from service_review import check_drill as check_local
             result = check_local(history(archive, include_trials=True), args.config, args.check_local_drill)
@@ -256,10 +245,11 @@ def main():
         else:
             result = check(archive, args.config, args.received, args.batch)
             if args.record and result["status"] == "passed":
-                nightly.save(archive / result["batch"] / "acceptance.json", result)
+                target = workspace.find(archive, result["batch"])
+                nightly.save(target / "acceptance.json", result)
                 # Keep the original file for consumers of the one-case rollout.
                 if len(result["cases"]) == 1:
-                    nightly.save(archive / result["batch"] / "tc02-acceptance.json", result)
+                    nightly.save(target / "tc02-acceptance.json", result)
     except nightly.ERRORS as exc:
         result = dict(status="incomplete", reason="unavailable-evidence", errorType=type(exc).__name__)
     print(json.dumps(result, indent=2))

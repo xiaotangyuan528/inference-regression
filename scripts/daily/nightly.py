@@ -1,4 +1,5 @@
 """Linux Docker batch controller. Each batch uses its configured workflow controller."""
+import workspace
 import argparse
 import hashlib
 import json
@@ -14,6 +15,8 @@ from urllib.parse import urlsplit
 import delivery
 from batch_record import ERRORS, blocked, describe, save
 import batch_cases
+import batch_inputs
+import input_policy
 import candidate_inputs
 import nightly_wheel
 import nightly_contract
@@ -110,7 +113,9 @@ def execute(name, row, cmd, env, folder, entry, check, catalog=None):
         entry["status"] = "ready"
         return 0
     entry["phase"] = "docker"
-    index = folder / name
+    index = workspace.index(folder, name)
+    if workspace.dated(folder):
+        env["UCM_DAILY_ARCHIVE"] = str(workspace.case_folder(folder, name) / "work")
     for key in channels.HOST_ONLY:
         env.pop(key, None)
     mode = plans.execution_mode(row)
@@ -128,7 +133,22 @@ def execute(name, row, cmd, env, folder, entry, check, catalog=None):
     session = run.parent
     entry["session"] = str(session)
     entry["phase"] = "report-validation"
-    evidence = collect(session, name, actual, row["manifest_lock"], row.get("profile"), mode=mode)
+    try:
+        evidence = collect(session, name, actual, row["manifest_lock"], row.get("profile"), mode=mode)
+    except Exception as exc:
+        if actual:
+            state = progress.object_at(run / "result.json") or progress.object_at(run / "state.json")
+            steps = state.get("steps", {}) if isinstance(state, dict) else {}
+            workflow = row.get("profile", {}).get("workflow", [])
+            for step in workflow:
+                label = step["id"]
+                detail = steps.get(label) if isinstance(steps, dict) else None
+                if isinstance(detail, dict) and detail.get("state") in ("failed", "incomplete", "workflow_error"):
+                    entry.update(phase=label, error=f"{label} 未通过，报告不完整",
+                                 stepExitCode=detail.get("exitCode"), status="incomplete")
+                    batch_cases.secondary(entry, "report-validation", describe(exc))
+                    return 2
+        raise
     if not actual:
         entry["frameworkCommit"] = verify_runtime(session, name, row, entry.get("resources"))
         releases.verify_local(matrix.artifact(name, row), row["candidate"],
@@ -158,7 +178,7 @@ def execute(name, row, cmd, env, folder, entry, check, catalog=None):
 
 def track_selection(folder, result):
     """Compare the selected manifest with the previous real batch, including failed attempts."""
-    path = folder.parent / "last-selection.json"
+    path = workspace.archive_root(folder) / "last-selection.json"
     try:
         previous = document(path)
     except (ValueError, OSError):
@@ -232,11 +252,25 @@ def batch_limits(rows, cfg):
                                 plans.ROOT / "deploy/daily/kvclient-daily.service")
 
 
+def clock_sample(options, env, check, github):
+    started = time.time()
+    if github:
+        if not (options.shared and (options.cases or options.group) and not (options.local or options.version)):
+            raise ValueError("GitHub 取包日仅适用于共享单用例或多用例 Nightly 试跑")
+        try:
+            return workspace.Clock(started, nightly_wheel.trial_timestamp(env), "github")
+        except ERRORS as exc:
+            # Other providers do not depend on this timestamp. Never select a Wheel with an unverified day.
+            return workspace.Clock(started, started, "host", describe(exc))
+    sample = started if check or options.trial else workspace.scheduled_sample(service_context(env), started)
+    return workspace.Clock(started, sample, "host" if sample == started else "beijing-clock")
+
+
 def batch(config, folder, env, check=False, *, probe_connections=False, shared=False,
-          replay_wheel=None, options=None, trial_github_clock=False):
+          replay_wheel=None, options=None, trial_github_clock=False, clock=None, raw=None):
     options = options or run_options.Selection(shared=shared, version=replay_wheel or "", wheel_only=bool(replay_wheel))
     env = dict(env)
-    result = {"batch": folder.name, "mode": "check" if check else "unknown",
+    result = {"batch": workspace.batch_id(folder), "mode": "check" if check else "unknown",
               "status": "incomplete", "phase": "configuration", "started": time.time(), "cases": {}}
     if not check:
         result["host"] = service_context(env)
@@ -244,28 +278,30 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
     code = 2
     enabled = ()
     staging = None
+    preparation_started = time.monotonic()
     try:
-        raw = config.read_bytes()
+        raw = config.read_bytes() if raw is None else raw
         if options.all_cases and not check:
             raise ValueError("--all 仅用于预览和预检，不允许直接执行全部用例")
         options = options.site_selection(env)
         result.update(trial=options.trial, selection=options.describe())
         if options.group:
             result["trialGroup"] = options.group
-        cfg = options.configure(config, raw)
-        use_nightly = nightly_wheel.enabled(env) and not (options.local or options.version)
-        if trial_github_clock and not (use_nightly and options.shared and len(options.cases) == 1):
-            raise ValueError("GitHub 取包日仅适用于共享单用例 Nightly 试跑")
-        selection_time = result["started"]
+        cfg = options.configure(config, raw, tolerant=True)
+        use_nightly = input_policy.nightly(cfg, env, options)
+        if trial_github_clock and not use_nightly:
+            raise ValueError("GitHub 取包日仅适用于共享单用例或多用例 Nightly 试跑")
+        clock = clock or clock_sample(options, env, check, trial_github_clock)
+        result.update(started=clock.started, businessDate=clock.describe()["businessDate"],
+                      triggerKind=workspace.trigger(check, options, result.get("host", {})))
+        selection_time = clock.epoch
+        if clock.source != "host":
+            result["selectionClock"] = {"source": clock.source, "epoch": selection_time}
+        if trial_github_clock and not clock.error:
+            print("TRIAL_NIGHTLY_DATE=" + result["businessDate"] + " CLOCK=github", flush=True)
         if use_nightly:
             result["artifactProvider"] = "nightly"
-            nightly_wheel.check_policy(env, cfg.get("environment"))
-            if trial_github_clock:
-                selection_time = nightly_wheel.trial_timestamp(env)
-                result["selectionClock"] = {"source": "github", "epoch": selection_time}
-                print("TRIAL_NIGHTLY_DATE=" + nightly_contract.business_date(selection_time)
-                      + " CLOCK=github", flush=True)
-            result["selection"] = dict(source="nightly", businessDate=nightly_contract.business_date(selection_time))
+            result["selection"] = dict(source="nightly", businessDate=result["businessDate"])
         mode = plans.execution_mode(cfg)
         if check:
             result["executionMode"] = mode
@@ -294,6 +330,8 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
         result["scheduledCases"] = cfg.get("scheduled_cases", list(enabled))
         result["inactiveCases"] = sorted(set(matrix.catalog(cfg)) - set(enabled))
         result["artifacts"] = {}
+        result["artifactPolicies"] = {}
+        result["executionOrder"] = []
         result["configured"] = sorted(set(enabled) & cfg["cases"].keys())
         if not check and env.get("UCM_DAILY_DRILL") == "1":
             # Exercise the real failure path without probing hardware or calling external services.
@@ -306,15 +344,22 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
                 result["cases"][name] = blocked("configuration", f"{config} · {name} · {reason}")
                 continue
             try:
-                instance = ExecutionInstance.assemble(cfg, name, config, env, diagnose=check)
+                if workspace.dated(folder):
+                    workspace.prepare_case(folder, name)
+                kind = matrix.artifact(name, cfg["cases"][name])
+                policies = result["artifactPolicies"]
+                if kind not in policies:
+                    policies[kind] = input_policy.resolve(kind, cfg, env, options)
+                instance = ExecutionInstance.assemble(cfg, name, config, env, diagnose=check, policy=policies[kind])
                 instance.freeze(folder, cfg, result)
                 rows[name] = instance.row
             except Exception as exc:
                 result["cases"][name] = blocked("configuration", f"{config} · {name} · {describe(exc)}")
         result["budget"] = batch_limits(rows, cfg)
         mirror = "" if options.local else artifact_mirror.configured(env)
-        if not use_nightly:
-            result["artifactProvider"] = "local" if options.local else "mirror" if mirror else "github"
+        result["artifactProvider"] = input_policy.provider(result["artifactPolicies"]) if result["artifactPolicies"] else "unavailable"
+        if result["artifactProvider"] in ("mixed", "release"):
+            result["selection"] = dict(source=result["artifactProvider"], businessDate=result["businessDate"])
         if options.local:
             pins, pin_errors = {}, {}
         else:
@@ -339,7 +384,7 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
         if not check and env.get("UCM_KEEP_DAYS"):
             from retention import expire
             result["phase"] = "retention"
-            expire(folder.parent, int(env["UCM_KEEP_DAYS"]))
+            expire(workspace.archive_root(folder), int(env["UCM_KEEP_DAYS"]))
         result["phase"] = "preflight"
         save(target, result)
         catalog = images.Catalog()
@@ -362,26 +407,22 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
             raise ValueError(f"请检查 {host_paths.ENV_FILE}，共有 {len(problems)} 项配置异常")
         result["phase"] = "release-selection"
         save(target, result)
-        kinds = {result["artifacts"][name] for name in available}
-        if kinds:
-            result.update(candidate_inputs.select(options, kinds, env, folder, cfg, check, pins,
-                                                 started=selection_time,
-                                                 timed=bool(result.get("host", {}).get("triggerUnit"))))
-            public_downloads.filter_selection(result, pins)
-            if options.version and options.manifest:
-                # Pin a specific replay even under normal HTTPS. Never weaken site policy.
-                public_downloads.filter_selection(result, {kind: options.manifest for kind in kinds},
-                                                  origin="--manifest-sha256")
-            env["UCM_DAILY_SDK_SHA"] = result["source"]
-            if not check:
-                if not options.trial:
-                    track_selection(folder, result)
-                result["phase"] = "candidate-download"
-                save(target, result)
-                staging = tempfile.TemporaryDirectory(dir=folder, prefix="inputs.")
-                candidate_inputs.stage(result, kinds, Path(staging.name), env["UCM_DAILY_MC_SHA"],
-                                       pins, options, mirror)
-        code = batch_cases.run(folder, result, rows, available, catalog, check, staging, env, execute, mode)
+        if not check and available:
+            staging = tempfile.TemporaryDirectory(dir=folder, prefix="inputs.")
+        inputs = batch_inputs.Preparation(cfg, options, env, check, folder, staging, pins, mirror, clock,
+                                          bool(result.get("host", {}).get("triggerUnit")),
+                                          preparation_started + cfg.get("build_wait_seconds", 3000))
+        batches = inputs.ready(result, available)
+        try:
+            for consumers in batches:
+                batch_cases.run(folder, result, rows, consumers, catalog, check, staging, env, execute, mode)
+        finally:
+            batches.close()
+        if workspace.dated(folder):
+            execution_archive.write_reports(folder, result, save)
+        code = batch_cases.aggregate(result, check)
+        if not check and not options.trial and result["candidates"]:
+            track_selection(folder, result)
         if not check:
             result["phase"] = "archive"
             if not execution_archive.record(folder, result, save):
@@ -392,13 +433,12 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
             if result["rc"]["status"] in {"error", "blocked"} and code == 0:
                 code, result["status"] = 2, "incomplete"
         result["phase"] = "finished"
-    except ERRORS as exc:
+    except Exception as exc:
         code = 2
         result["error"] = describe(exc)
         result["status"] = "incomplete"
-        if not check:
-            for name in enabled:
-                result["cases"].setdefault(name, blocked(result["phase"], result["error"]))
+        for name in enabled:
+            result["cases"].setdefault(name, blocked(result["phase"], result["error"]))
         print(f"批次未完成，阶段 {result['phase']}，{result['error']}", file=sys.stderr)
     finally:
         if staging is not None:
@@ -407,6 +447,8 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
             except OSError:
                 result["cleanupWarning"] = "Could not remove temporary input directory"
         result.update(exitCode=code, finished=time.time())
+        if workspace.dated(folder) and "caseReports" not in result and "artifactPolicies" in result:
+            execution_archive.write_reports(folder, result, save)
         if not check and "archiveStatus" not in result:
             execution_archive.record(folder, result, save)
         save(target, result)
@@ -418,7 +460,7 @@ def notify(folder, code, env):
     when = env.get("UCM_NOTIFY_WHEN", "failure")
     if when not in ("failure", "always") or (when == "failure" and code == 0):
         return "disabled" if when == "off" else "not-required"
-    (folder / "run-id").write_text(folder.name)
+    (folder / "run-id").write_text(workspace.batch_id(folder))
     (folder / "exit-code").write_text(str(code))
     env = channels.environment(env)
     with (folder / "notification.log").open("w") as log:
@@ -461,7 +503,8 @@ def describe_check(folder, env):
         if phase == "release-build-required":
             kind = report.get("artifacts", {}).get(name) or matrix.artifact(name)
             repo = report["repositories"][kind]
-            print(f"上游提交 {report['source']}，缺少匹配候选包，计划版本 {repo['version']}")
+            source = report.get("sources", {}).get(kind, report.get("source", "-"))
+            print(f"上游提交 {source}，缺少匹配候选包，计划版本 {repo['version']}")
             print("预检不写 GitHub。" + ("正式服务可按授权触发出包。"
                   if env.get("UCM_AUTO_BUILD") == "1" else "当前未启用自动出包。"))
         if entry.get("resources"):
@@ -480,13 +523,18 @@ def preview(config, *, shared=False, options=None, env=None):
     raw = config.read_bytes()
     env = env or {}
     options = (options or run_options.Selection(shared=shared)).site_selection(env)
-    cfg = options.configure(config, raw)
+    cfg = options.configure(config, raw, tolerant=True)
     selected = matrix.enabled_cases(cfg)
-    overview = dict(environment=cfg.get("environment", "legacy"), trial=options.trial, selection=options.describe(), mode=plans.execution_mode(cfg),
+    layout = workspace.resolved(env, cfg.get("workspace"))
+    for path in (layout.work, layout.archive):
+        workspace.absolute(str(path))
+        if not workspace.safe(path):
+            raise ValueError("工作目录不能经过符号链接")
+    overview = dict(workspace=layout.describe(), environment=cfg.get("environment", "legacy"), trial=options.trial, selection=options.describe(), mode=plans.execution_mode(cfg),
                     scheduledCases=cfg.get("scheduled_cases", list(selected)), enabledCases=list(selected), cases={},
                     **plans.identities(cfg, raw), **promotion.policy_snapshot(selected))
-    if nightly_wheel.enabled(env) and not (options.version or options.local):
-        nightly_wheel.check_policy(env, cfg.get("environment"))
+    overview["artifactPolicies"] = {}
+    if input_policy.nightly(cfg, env, options):
         overview["selection"] = dict(source="nightly", businessDate=nightly_contract.business_date(time.time()))
     if "assignment" in cfg:
         overview["assignment"] = cfg["assignment"]
@@ -504,7 +552,10 @@ def preview(config, *, shared=False, options=None, env=None):
                 pinned = True
             except (KeyError, TypeError, ValueError):
                 pinned = False
-            artifact_sources.spec(matrix.artifact(name, row))
+            kind = matrix.artifact(name, row)
+            artifact_sources.spec(kind)
+            if name in selected:
+                overview["artifactPolicies"][kind] = input_policy.resolve(kind, cfg, env, options)
             overview["cases"][name] = dict(
                 enabled=name in selected, scheduled=name in overview["scheduledCases"],
                 image=row["image"], imagePinConfigured=pinned, imageRecipe=profile.get("image_recipe"),
@@ -529,10 +580,15 @@ def preview(config, *, shared=False, options=None, env=None):
                 artifact=matrix.artifact(name, row), steps=[s["id"] for s in profile["workflow"]],
                 checks={p: sorted(required_checks(name, p, profile)) for p in phases(profile)},
                 minimumDeltas=profile.get("minimum_deltas", {}), planSha256=plans.digest(profile))
-        except ERRORS as exc:
+        except Exception as exc:
             errors[name] = describe(exc)
     valid_rows = {name: {**cfg["defaults"], **cfg["cases"][name]} for name in selected
                   if name not in errors and name in cfg["cases"]}
+    if overview["artifactPolicies"]:
+        overview["artifactProvider"] = input_policy.provider(overview["artifactPolicies"])
+        if overview["artifactProvider"] in ("mixed", "release"):
+            overview["selection"] = dict(source=overview["artifactProvider"],
+                                         businessDate=nightly_contract.business_date(time.time()))
     overview["budget"] = batch_limits(valid_rows, cfg)
     overview["errors"] = {k: v for k, v in errors.items() if k in selected}
     overview["inactiveErrors"] = {k: v for k, v in errors.items() if k not in selected}
@@ -540,16 +596,16 @@ def preview(config, *, shared=False, options=None, env=None):
     return 2 if overview["errors"] else 0
 
 
-def main():
+def main(argv=None, *, verify_completed=False):
     parser = argparse.ArgumentParser()
     parser.add_argument("config", type=Path, nargs="?", default=plans.DEFAULT)
     run_options.arguments(parser)
     parser.add_argument("--trial-github-clock", action="store_true",
-                        help="共享单用例试跑按 GitHub 响应对应的北京时间取 Nightly，离线预览仍使用主机时间")
+                        help="共享试跑按 GitHub 响应对应的北京时间取 Nightly，离线预览仍使用主机时间")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true")
     mode.add_argument("--plan", action="store_true", help="Inspect the suite offline, without Docker or credentials")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     try:
         options = run_options.parse(args)
     except ValueError as exc:
@@ -562,7 +618,6 @@ def main():
         except ERRORS as exc:
             print("Invalid plan:", describe(exc), file=sys.stderr)
             return 2
-    import fcntl
     os.umask(0o077)
     # The read-only replay CLI must never inherit global TLS bypasses from a login shell.
     # Public downloads still require an independently pinned digest in public_downloads.
@@ -575,28 +630,36 @@ def main():
     if env.get("UCM_CA_BUNDLE"):
         os.environ["SSL_CERT_FILE"] = os.environ["GIT_SSL_CAINFO"] = env["UCM_CA_BUNDLE"]
     try:
-        archive = host_paths.check_outputs(env).resolve()
-        env["UCM_DAILY_ARCHIVE"] = str(archive)
-        archive.mkdir(parents=True, exist_ok=True)
-        lock_file = (archive / "nightly.lock").open("a")
-    except (OSError, host_paths.Problems) as exc:
-        print(f"无法准备工作盘或报告目录（{exc}）。请核对 {host_paths.ENV_FILE} 的 "
-              "UCM_DOCKER_WORK_ROOT 和 UCM_DAILY_ARCHIVE", file=sys.stderr)
-        return 2
-    with lock_file as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            print("Daily batch already running", file=sys.stderr)
-            return 2
-        folder = Path(tempfile.mkdtemp(prefix="batch.", dir=archive))
-        print("BATCH_REPORT=" + str(folder / "summary.json"), flush=True)
-        code = batch(args.config, folder, env, args.check, probe_connections=args.check,
-                     options=options, trial_github_clock=args.trial_github_clock)
-        if args.check:
-            describe_check(folder, env)
-            return code
-        return finish_delivery(folder, code, env)
+        raw = args.config.read_bytes()
+        request = plans.read(args.config, raw)
+        spec = plans.merged_setting(request, "workspace")
+        layout = workspace.resolved(env, spec)
+        env.update(layout.environment())
+        host_paths.check_outputs(env)
+        with workspace.reserve(layout):
+            opts = options.site_selection(env)
+            clock = clock_sample(opts, env, args.check, args.trial_github_clock)
+            kind = workspace.trigger(args.check, opts, service_context(env))
+            folder = layout.create(kind, clock.epoch)
+            print("BATCH_REPORT=" + str(folder / "summary.json"), flush=True)
+            code = batch(args.config, folder, env, args.check, probe_connections=args.check,
+                         options=options, trial_github_clock=args.trial_github_clock, clock=clock, raw=raw)
+            if args.check:
+                describe_check(folder, env)
+                return code
+            delivered = finish_delivery(folder, code, env)
+            if verify_completed:
+                import batch_view
+                reviewed = batch_view.review(folder, document(folder / "summary.json"))
+                print("TRIAL_REVIEW=" + json.dumps(reviewed, ensure_ascii=False))
+                if reviewed["status"] != "verified":
+                    return delivered or 2
+            return delivered
+    except BlockingIOError:
+        print("Daily batch already running", file=sys.stderr)
+    except ERRORS as exc:
+        print(f"无法完成批次（{describe(exc)}）。请核对站点配置、工作目录和挂载权限", file=sys.stderr)
+    return 2
 
 
 if __name__ == "__main__":

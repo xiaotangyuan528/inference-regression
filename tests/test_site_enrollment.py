@@ -2,6 +2,7 @@
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -32,7 +33,7 @@ class Enrollment(unittest.TestCase):
         catalog = patch.object(site.images.Catalog, "prepare")
         self.probe = catalog.start()
         self.addCleanup(catalog.stop)
-        models = patch.object(site.preflight, "check_model", side_effect=lambda row, *_: (row["profile"], 1))
+        models = patch.object(site.preflight, "check_model", side_effect=lambda row, *_: (dict(row["profile"], model_variant=row["variant"]), 1))
         self.inspect = models.start()
         self.addCleanup(models.stop)
 
@@ -96,6 +97,31 @@ class Enrollment(unittest.TestCase):
                 self.add()
             self.assertFalse(self.proposed.exists())
         self.probe.assert_not_called()
+
+    def test_explicit_plugin_enrollment_requires_its_own_images_models_and_pins(self):
+        data = json.loads((ROOT / "config/trials/a5-assembly.json").read_bytes())
+        original = json.dumps(dict(self.dual, artifacts=data["artifacts"])).encode()
+        self.current.write_bytes(original)
+        pin = data["images"]["vllm"]
+        args = self.current, self.proposed, "TC-03", pin, data["models"]["GLM-5.3-Flash"]
+        with patch.dict(os.environ, dict(UCM_DAILY_WHEEL_CHANNEL="nightly"), clear=True):
+            with patch.object(site.images, "probe_master", side_effect=ValueError("Master unavailable")):
+                with self.assertRaisesRegex(ValueError, "TC-03.*Master unavailable"):
+                    site.add_case(*args)
+                self.assertFalse(self.proposed.exists())
+            with patch.object(site.images, "probe_master") as master:
+                site.add_case(*args)
+                master.assert_called_once_with(pin)
+            cfg = site.plans.load(self.proposed)
+            policies = site.validate_nightly_scope(cfg, os.environ)
+            self.assertEqual(policies["wheel"]["source"], "nightly")
+            self.assertEqual(policies["mooncake"]["version"], "0.1.0rc4")
+            self.assertEqual(cfg["enabled_cases"], data["enabled_cases"])
+            with patch.object(site.images, "probe_master") as master:
+                site.check_upgrade(self.proposed, self.current.with_name("upgrade.json"))
+                master.assert_called_once_with(pin)
+        self.assertEqual(self.current.read_bytes(), original)
+        self.assertEqual(self.preview(self.proposed)["artifactProvider"], "mixed")
 
     def test_unknown_case_and_plugin_cannot_silently_expand_wheel_site(self):
         for name in ("TC-999", "TC-03"):
