@@ -137,6 +137,12 @@ A5 使用[正式调度脚本 9f20b42](https://github.com/xiaotangyuan528/inferen
 
 ### 隔离环境回归
 
+2026 年 12 月 25 日，[03:00 版看护部署包](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261225.4)对应提交 `88d2193`。已通过公开链接重新下载 8 个附件，逐一核对长度和 SHA-256。另行校验了该提交的调度脚本。
+
+在隔离 Linux 环境分别用 `update-tc02.pyz` 和 `install.py --upgrade` 升级模拟站点。两次都从 `c647f90` 和 11:10 调度器开始，保留站点配置和测试凭据，目标均切换至次日北京时间 03:00。回放使用 12 月 25 日真实 A5 Wheel，时钟、GitHub 接口、systemd、Docker 和推理使用模拟实现。离线回归通过 520 项 Python 测试、17 项 Node 测试及两组 DSH 回环。
+
+#### 12 月 24 日双用例部署演练
+
 2026 年 12 月 24 日，使用两组 A5 **独立实机结果**核对镜像、Nightly 版本与摘要。以下为隔离 Linux 环境的**同批模拟结果**。使用实际部署包和已校验的 `0.1.0.dev20261224002+develop.a5` Wheel，以本地文件重放下载，模拟 systemd、Docker、设备、安装与推理服务。
 
 | 检查 | 结果 |

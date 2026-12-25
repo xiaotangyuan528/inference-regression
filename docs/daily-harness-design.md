@@ -33,7 +33,7 @@
 
 [11:10 验证版](https://github.com/xiaotangyuan528/inference-regression/blob/9f20b42278ad8c695b67533f22d0f517e365706e/deploy/daily/beijing_schedule.py)使用正常的 `kvclient-beijing-clock.service`、`kvclient-daily.timer` 和 `kvclient-daily.service`。现场 [`batch._5tpbdfr`](a5-ucm-daily.md#2026-年-12-月-25-日持续看护的账号取包验证) 确认账号认证、当日 A5 Wheel、TC-02 → TC-01、资源释放与归档。两组使用 `0.1.0.dev20261225001+develop.a5`。脚本模式的定时来源和服务日志均核验通过。共享执行、通知关闭，未验证 DSH、故障恢复、通知或 RC 放行。
 
-通过后将 [A5 排期](../deploy/daily/beijing_schedule.py)的 `A5_TIME` 从 11:10 改回 03:00。升级包和首次安装器使用[同一版框架](../config/deployment.json)。现有站点在空闲时[重新应用排期](beijing-schedule.md)，保留站点配置和两个时段的调度记录。已离线验证切换、备份和异常回滚。现场重新排期与次日执行分别核对。
+通过后，[提交 88d2193](https://github.com/xiaotangyuan528/inference-regression/commit/88d2193971e3b0b5eab8e31ee51d9c3cb6a827b4) 将 A5 的 `A5_TIME` 从 11:10 改回 03:00。升级包和首次安装器使用[同一版框架](../config/deployment.json)。已核对 8 个公开附件，并[演练两种升级入口](a5-ucm-daily.md#隔离环境回归)。后续版本可从该提交升级，见[可升级版本清单](../config/upgrade-bases.json)。站点在空闲时[重新应用排期](beijing-schedule.md)，现场重新排期与次日执行分别核对。
 
 ### 2026-12-25　首次调度停在选包阶段
 
@@ -56,7 +56,7 @@ A5 站点示例允许等待 5 小时，每 10 分钟查一次。已有站点通�
 
 [独立调度脚本](../deploy/daily/beijing_schedule.py)可在框架安装前预览。安装后显式启用，时钟正常时复用原定时器，存在偏差且取包日一致时由独立服务计算倒计时。原定时器仍触发 `kvclient-daily.service`，按站点策略运行 `nightly.py` 和 Docker。A5 站点使用 Script，按 TC-02 → TC-01 串行执行。脚本不改整机时间、用例、镜像、制品选择或发布规则。停用和日志查询见[操作说明](beijing-schedule.md)。
 
-[调度回归](../tests/test_beijing_schedule.py)覆盖跨日、重复设置、旧倒计时、临时试跑、校时失败和重启恢复。Linux 离线检查通过 495 项 Python、17 项 Node 测试以及 Script 和 DSH 回环。用 A5 已安装版本 `ce18f9a` 隔离演练主机快 28,796 秒的情形。模拟北京时间 03:00 启动原定时器，再进入次日等待。用 12 月 24 日第 2 版真实 Wheel 验证同批取包和两组流程。systemd、Docker、NPU 和推理使用模拟实现。长期调度首轮已触发，结果见上方记录。定时双用例实机通过、DSH 真机以及 RC 放行仍待分别验证。
+[调度回归](../tests/test_beijing_schedule.py)覆盖跨日、重复设置、旧倒计时、临时试跑、校时失败和重启恢复。Linux 离线检查通过 495 项 Python、17 项 Node 测试以及 Script 和 DSH 回环。用 A5 已安装版本 `ce18f9a` 隔离演练主机快 28,796 秒的情形。模拟北京时间 03:00 启动原定时器，再进入次日等待。用 12 月 24 日第 2 版真实 Wheel 验证同批取包和两组流程。systemd、Docker、NPU 和推理使用模拟实现。后续 Script 双用例已于 12 月 25 日 11:10 在 A5 定时实跑通过。DSH 真机和 RC 放行仍待分别验证。
 
 ### 2026-12-24　A5 双用例每日看护
 
