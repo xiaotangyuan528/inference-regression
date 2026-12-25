@@ -98,7 +98,7 @@ class Host(unittest.TestCase):
         self.once = self.temp / "run" / "90-nightly-once.conf"
         self.extra = self.once.with_name("99-kvclient-beijing.conf")
         self.api = Mock(ONCE=self.once, replace=timer.replace, regular=timer.regular)
-        stack.enter_context(patch.multiple(clock, UNIT=self.helper, STATE=self.state,
+        stack.enter_context(patch.multiple(clock, UNIT=self.helper, STATE=self.state, SLOT="03:00",
             PROGRAM=self.state / "beijing_schedule.py", LAST=self.state / "last-dispatch",
             FIRST=self.state / "first-day", EXTRA=self.extra, ROOT=self.root, SITE=self.site,
             verify_site=Mock(return_value=self.api), ctl=self.command, prop=self.prop,
@@ -131,16 +131,23 @@ class Host(unittest.TestCase):
             self.assertEqual(args, ("daemon-reload",))
         return ""
 
-    def test_installed_a5_keeps_morning_receipt_and_dispatches_new_slot_only_once(self):
+    def switch_a5(self, previous, requested, now, expected, *, bad_status=False):
         self.env.write_text("")
         (self.site / "nightly.json").write_text('{"environment":"a5"}')
         self.state.mkdir()
-        self.helper.write_bytes(clock.unit_text(self.root, self.site))
-        clock.PROGRAM.write_bytes(Path(clock.__file__).read_bytes())
-        clock.LAST.write_text(DAY)
+        old_unit = clock.unit_text(self.root, self.site, previous)
+        self.helper.write_bytes(old_unit)
+        code = Path(clock.__file__).read_bytes()
+        setting = f'A5_TIME = "{clock.A5_TIME}"'.encode()
+        self.assertEqual(code.count(setting), 1)
+        old_code = code.replace(setting, f'A5_TIME = "{previous}"'.encode())
+        clock.PROGRAM.write_bytes(old_code)
+        release = self.temp / "release.py"
+        release.write_bytes(code.replace(setting, f'A5_TIME = "{requested}"'.encode()))
+        (self.state / "last-dispatch").write_text(DAY)
+        if previous == "11:10":
+            (self.state / "last-dispatch-1110").write_text(DAY)
         clock.FIRST.write_text(DAY)
-        now = DUE.replace(hour=11, minute=2)
-        at = DUE.replace(hour=11, minute=10)
         clock.reference.return_value = now
         clock.time.time.return_value = now.timestamp() + 28796
         self.states[clock.HELPER].update(ActiveState="active", UnitFileState="enabled")
@@ -149,24 +156,52 @@ class Host(unittest.TestCase):
             if args == ("stop", clock.HELPER):
                 self.states[clock.HELPER].update(ActiveState="inactive")
             elif args == ("start", clock.HELPER):
-                self.states[clock.HELPER].update(ActiveState="active",
-                    StatusText=f"Beijing 11:10 target {at.isoformat()}")
+                status = "unexpected" if bad_status else f"Beijing {requested} target {expected.isoformat()}"
+                self.states[clock.HELPER].update(ActiveState="active", StatusText=status)
             else:
                 self.assertEqual(args, ("daemon-reload",))
             return ""
 
-        with patch.object(clock, "SLOT", "03:00"), patch.object(clock, "A5_TIME", "11:10"):
-            with patch.object(clock, "ctl", side_effect=control):
+        with patch.multiple(clock, __file__=str(release), A5_TIME=requested, ctl=control):
+            if bad_status:
+                with self.assertRaisesRegex(ValueError, "预期排期"):
+                    clock.main(["apply-a5", "--site-env"])
+            else:
                 clock.main(["apply-a5", "--site-env"])
-            self.assertIn(b"KVCLIENT_BEIJING_TIME=11:10", self.helper.read_bytes())
-            self.assertEqual(clock.route(now, 28796, running=True)[1], at)
-            self.assertEqual((self.state / "last-dispatch").read_text(), DAY)
-            self.assertEqual(clock.last_day(), "")
-            clock.reference.return_value = at
-            clock.time.time.return_value = at.timestamp() + 28796
-            clock.dispatch(self.api, self.root, self.site, DAY)
-            self.assertEqual(clock.target(at, clock.last_day(), running=True), at + timedelta(days=1))
-            self.assertEqual(self.calls.count(("start", clock.TIMER)), 1)
+        backup, = self.state.glob("before-slot-*")
+        self.assertEqual((backup / self.helper.name).read_bytes(), old_unit)
+        self.assertEqual((backup / clock.PROGRAM.name).read_bytes(), old_code)
+        self.assertTrue(clock.helper_enabled())
+        self.assertEqual((self.state / "last-dispatch").read_text(), DAY)
+        if previous == "11:10":
+            self.assertEqual((self.state / "last-dispatch-1110").read_text(), DAY)
+        if bad_status:
+            self.assertEqual(clock.PROGRAM.read_bytes(), old_code)
+            self.assertEqual(self.helper.read_bytes(), old_unit)
+            return
+        self.assertEqual(clock.PROGRAM.read_bytes(), release.read_bytes())
+        self.assertEqual(self.helper.read_bytes(), clock.unit_text(self.root, self.site, requested))
+        self.assertEqual(clock.route(now, 28796, clock.last_day(), running=True)[1], expected)
+
+    def test_installed_a5_keeps_morning_receipt_and_dispatches_new_slot_only_once(self):
+        at = DUE.replace(hour=11, minute=10)
+        self.switch_a5("03:00", "11:10", at - timedelta(minutes=8), at)
+        self.assertEqual(clock.last_day(), "")
+        clock.reference.return_value = at
+        clock.time.time.return_value = at.timestamp() + 28796
+        clock.dispatch(self.api, self.root, self.site, DAY)
+        self.assertEqual(clock.target(at, clock.last_day(), running=True), at + timedelta(days=1))
+        self.assertEqual(self.calls.count(("start", clock.TIMER)), 1)
+
+    def test_return_to_0300_keeps_both_receipts_and_waits_until_tomorrow(self):
+        tomorrow = DUE + timedelta(days=1)
+        self.switch_a5("11:10", "03:00", DUE.replace(hour=11, minute=45), tomorrow)
+        self.assertEqual(clock.LAST, self.state / "last-dispatch")
+        self.assertEqual(clock.check_day(tomorrow, 28796).isoformat(), "2026-12-26T10:59:56+08:00")
+        self.assertFalse(self.calls)
+
+    def test_return_to_0300_rolls_back_on_unexpected_service_status(self):
+        self.switch_a5("11:10", "03:00", DUE.replace(hour=12), DUE + timedelta(days=1), bad_status=True)
 
     def test_preinstall_plan_does_not_touch_system(self):
         self.assertEqual(clock.main([]), 0)

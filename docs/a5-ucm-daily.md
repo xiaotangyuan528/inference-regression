@@ -53,6 +53,20 @@ bash /opt/inference-regression/deploy/daily/tc02.sh manual
 
 如需临时恢复单组，确认服务和定时器空闲后，将本机 `nightly.json` 的 `enabled_cases` 设为 `["TC-02"]` 并重新预览。保留双用例镜像及模型路径即可。
 
+### 查看当前进度
+
+在宿主机查看最近一批的关键进度。命令从最后一个批次目录开始筛选，避免把上一轮的通过结论当作当前结果。
+
+```bash
+systemctl show kvclient-daily.service -p ActiveState -p SubState -p Result
+journalctl -u kvclient-daily.service --no-pager -o cat | awk '
+  /^BATCH_REPORT=/ { batch=$0 ORS; next }
+  batch && /^(NIGHTLY_QUERY=|NIGHTLY_API=|NIGHTLY_API_HTTP=|NIGHTLY_DISPATCH=|NIGHTLY=|Running TC-|RUN_ID=|\[TC-|批次未完成|DAILY_STATUS=|\{"TC-)/ { batch=batch $0 ORS }
+  END { printf "%s", batch }' | tail -n 12
+```
+
+服务类型为 `oneshot`，执行期间通常为 `activating`。成功结束后可能为 `inactive`。启动和重启期间可以从进度行找到对应的引擎日志。需要持续跟踪时运行 `journalctl -fu kvclient-daily.service -o cat`，按 Ctrl+C 退出查看。账号核验见[最近一批是否用了站点令牌](nightly-wheel.md#验证最近一批是否用了站点令牌)。
+
 ## 验证记录
 
 ### A5 站点升级与执行计划
@@ -102,7 +116,15 @@ bash /opt/inference-regression/deploy/daily/tc02.sh manual
 - 服务日志显示 `DISPATCHED=20261225`。A5 的 `ce18f9a` 版本启动 Script 批次 `batch.94c6sa33`。日志摘录没有时间戳，无法据此核定触发秒数。
 - 在 `release-selection` 阶段匿名 GitHub API 额度耗尽。结果为 `incomplete`，退出码 2，通知关闭。没有选定 Wheel，TC-02、TC-01 均未启动。现场证据为 `/home/kvclient-daily/reports/ucm-daily/batch.94c6sa33/summary.json` 对应的服务日志。
 - [构建 51677655695](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51677655695)于北京时间 06:22:45 创建并开始，[A5 第 1 版](https://github.com/xiaotangyuan528/unified-cache-management/releases/tag/kvclient-nightly/a5-develop-20261225)于 06:31:54 发布。即使额度充足，按 03:00 开始和默认 50 分钟等待，也会先超时。
-- 工作站通过现有账号独立核验了 `0.1.0.dev20261225001+develop.a5`。源码 `d161600131afa84133c91e09e11655289198209a`，Wheel SHA-256 为 `f00b433135e698da00291824a240f5b1baee3540ef07602d1480a74245289b47`。此结果仅证明发布后可以取包。后续可选用[定时补包与账号取包](nightly-wheel.md#a5-定时补包)，首次录入后由服务自动读取，现场定时执行结果待核验。
+- 工作站通过现有账号独立核验了 `0.1.0.dev20261225001+develop.a5`。源码 `d161600131afa84133c91e09e11655289198209a`，Wheel SHA-256 为 `f00b433135e698da00291824a240f5b1baee3540ef07602d1480a74245289b47`。此项独立核验只证明工作站能取到制品。
+
+#### 2026 年 12 月 25 日持续看护的账号取包验证
+
+A5 使用[正式调度脚本 9f20b42](https://github.com/xiaotangyuan528/inference-regression/blob/9f20b42278ad8c695b67533f22d0f517e365706e/deploy/daily/beijing_schedule.py)将当日第二次目标设在北京时间 11:10。站点快约 28,796 秒，预计主机显示 19:09:56。保留 03:00 的调度记录，不调整整机时间。
+
+- 正式服务批次 `batch._5tpbdfr` 的日志先显示 `NIGHTLY_QUERY=20261225 TARGET=a5 AUTH=configured WAIT_SECONDS=18000 POLL_SECONDS=600`，随后显示 `NIGHTLY_API=authenticated LIMIT=5000 REMAINING=4954`。GitHub 已确认站点账号。可用[本批身份检查](nightly-wheel.md#验证最近一批是否用了站点令牌)复核。
+- 选中 `kvclient-nightly/a5-develop-20261225`，Release ID `496675733`，构建 `51677655695`。版本、源码和 Wheel 摘要均与上述独立核验一致。当日已有包，本批未实际发送构建请求，无法据此验证 Actions 写权限或缺包等待时长。
+- 已启动 TC-02，运行 ID `d5f86068-7457-4fe6-a04b-db4f2687136b`。执行结果待核对。
 
 ### 隔离环境回归
 

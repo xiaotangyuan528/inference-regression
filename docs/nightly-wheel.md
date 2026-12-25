@@ -61,6 +61,28 @@ bash /opt/inference-regression/deploy/daily/tc02.sh github-dispatch xiaotangyuan
 
 批次目录的 `nightly-dispatch.json` 只记录派发检查结果，最终是否通过请查 `summary.json`。执行 `bash /opt/inference-regression/deploy/daily/tc02.sh github-dispatch --disable` 可停止补包并保留账号查询。若还需收回写权限，请换用只读令牌并在 GitHub 撤销旧令牌。
 
+### 验证最近一批是否用了站点令牌
+
+在 A5 上查正式服务日志。以下命令只保留最近一次 `BATCH_REPORT` 之后的关键行，不请求 GitHub，也不读取令牌文件。
+
+```bash
+journalctl -u kvclient-daily.service --no-pager -o cat | awk '
+  /^BATCH_REPORT=/ { batch=$0 ORS; next }
+  batch && /^(NIGHTLY_QUERY=|NIGHTLY_API=|NIGHTLY_API_HTTP=|NIGHTLY_DISPATCH=|NIGHTLY=|Running TC-|RUN_ID=|批次未完成|DAILY_STATUS=)/ { batch=batch $0 ORS }
+  END { printf "%s", batch }'
+```
+
+核对取包日和批次目录，避免把上一次的认证结果套到本次。没有新批次时先查 `kvclient-beijing-clock.service` 的排期与派发记录。
+
+| 本批日志 | 判断 |
+| --- | --- |
+| `NIGHTLY_QUERY=… AUTH=configured` | 已配置令牌文件，尚需查看认证结果 |
+| `NIGHTLY_API=authenticated` | GitHub 返回的账号与站点配置一致。随后用同一令牌查 Release、标签和构建。LIMIT 和 REMAINING 是核验时的额度上限和剩余次数 |
+| `NIGHTLY_QUERY=… AUTH=anonymous` | 未配置令牌文件。账号和文件均未配置时使用匿名查询，配置残缺会报错 |
+| 仅有定时器等待、安装检查或下载成功记录 | 无法确认本批使用了哪种身份 |
+
+令牌失效或账号不匹配会停止选包。公开附件单独下载并校验，不携带令牌。当日包已发布时直接取包，不会为验证写权限触发构建。
+
 ### A5 缺包处理
 
 只有正式定时批次会等待。遇到 GitHub API 限流时，使用响应中的 `Retry-After` 或 GitHub 的 `Date` 与 `X-RateLimit-Reset` 计算剩余时间。恢复时间超出等待窗口时，批次记为未完成。身份验证、版本或摘要错误不会触发换包。
