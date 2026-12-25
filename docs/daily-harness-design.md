@@ -12,6 +12,8 @@ TC-04、TC-05 试跑环境改用官方 950 P250 `20261222` 的完整 ARM64 摘�
 
 完整试跑仍从 `manual_trial.py` 进入 `nightly.py`、Docker 和 Script，按下载、安装、启动、写入、重启、回读推进。仅试跑的镜像检查不调用 DSH 或推理服务。部署站点的定时器、指派、编排和出包仓保持原状。两组新镜像需分别取得 A5 业务证据后再讨论接入。
 
+[试跑包 20261225.3](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc03-05-a5-20261225.3)来自 [`09e3b29b9cbe`](https://github.com/xiaotangyuan528/inference-regression/commit/09e3b29b9cbe5f56777106f552241afbe37a0a37)，公开下载的五份附件均已核对摘要。[操作命令和依赖对照](a5-trials.md#先验证-sglang-运行环境)包括原始基础镜像、成品和六步试跑。Linux 离线回归通过 514 项 Python、17 项 Node 测试和 Script、DSH 回环。独立包模拟 28 种场景，另验证批量构建双组成功及两种单组下载失败。模拟的设备、引擎和连接器行为不计 A5 实机验收。
+
 ### 2026-12-25　A5 五组模型核对与 Mooncake 正式接入边界
 
 [模型检查入口](../scripts/daily/inspect_models.py)从用例清单编译所有配置，只读取站点的环境与模型路径。检查主模型规格、量化描述、分词器、索引和 safetensors 文件头。TC-01 和 TC-04 分别核对引擎要求，复用同一目录的分片扫描。任何一组不完整都会继续检查其余组。该入口不分配设备，不触发 Workflow，也不将文件检查计为功能通过。
