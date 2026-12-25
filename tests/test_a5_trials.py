@@ -87,13 +87,27 @@ class A5Trial(unittest.TestCase):
         self.assertEqual(self.row("TC-05")["profile"]["transfer_mode"], "direct_batch_write_layer_load")
         for name in ("TC-04", "TC-05"):
             base = self.row(name)["profile"]["base_image"]
-            self.assertEqual(base["id"], "sha256:8b61ddda9e9cf556389a54f1ba55fa024c4d38ccd980c219f9e44fdd611aa4e6")
+            self.assertEqual(base["id"], "sha256:774073ddd64d55f254f55c026adfb02585d9457bc7bdb528afa375d5b4c576a3")
             self.assertTrue(base["source"].endswith(
-                "@sha256:0071fd7816359ce4ad8eb4a132b81442b9b23e5f75a9cbdea890970b9ce3db33"))
+                "@sha256:807776bef725815f1e58081f74e63a9e5f0ced6bf9b58b1dfdadabf9b1b9f884"))
         a2 = site(environment="a2")
         for name in NAMES:
             self.assertNotIn("weight_format", a2["cases"][name]["profile"])
         self.assertNotIn("transfer_mode", a2["cases"]["TC-04"]["profile"])
+
+    def test_imported_sglang_base_needs_no_tag_or_registry_download(self):
+        for name in ("TC-04", "TC-05"):
+            base = self.row(name)["profile"]["base_image"]
+            meta = {"Id": base["id"], "Architecture": "arm64", "Os": "linux",
+                    "Config": {}, "RepoTags": None}
+            with self.subTest(name=name), patch.object(
+                manual_trial.subprocess, "check_output", return_value=json.dumps([meta]).encode()
+            ) as inspect, patch.object(manual_trial.trial_image, "load_public_base") as download:
+                actual = manual_trial.prepare_base(self.root / "image-cache", base["id"], base["source"])
+                self.assertEqual(actual, meta)
+                self.assertEqual(inspect.call_count, 1)
+                self.assertEqual(inspect.call_args.args[0], ["docker", "image", "inspect", base["id"]])
+                download.assert_not_called()
 
     def test_model_identity_and_missing_quant_descriptor(self):
         for name in NAMES:

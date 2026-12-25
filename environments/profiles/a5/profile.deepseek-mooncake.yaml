@@ -1,9 +1,9 @@
-# SGLang 950 cann9.3.0-950-20261216 (8457f1b3), pending A5 hardware validation.
+# SGLang 950 cann9.3.0.P250-950-20261222.post1. A5 device probe passed, inference pending.
 # Attention DP and EP share the eight TP ranks.
 image: sglang-mooncake
 base_image:
-  id: sha256:8b61ddda9e9cf556389a54f1ba55fa024c4d38ccd980c219f9e44fdd611aa4e6
-  source: swr.cn-southwest-2.myhuaweicloud.com/base_image/dockerhub/lmsysorg/sglang@sha256:0071fd7816359ce4ad8eb4a132b81442b9b23e5f75a9cbdea890970b9ce3db33
+  id: sha256:774073ddd64d55f254f55c026adfb02585d9457bc7bdb528afa375d5b4c576a3
+  source: swr.cn-southwest-2.myhuaweicloud.com/base_image/dockerhub/lmsysorg/sglang@sha256:807776bef725815f1e58081f74e63a9e5f0ced6bf9b58b1dfdadabf9b1b9f884
 npu_count: 8
 tensor_parallel_size: 8
 shm_size: 512g
