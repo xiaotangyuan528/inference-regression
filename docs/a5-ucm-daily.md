@@ -124,7 +124,16 @@ A5 使用[正式调度脚本 9f20b42](https://github.com/xiaotangyuan528/inferen
 
 - 正式服务批次 `batch._5tpbdfr` 的日志先显示 `NIGHTLY_QUERY=20261225 TARGET=a5 AUTH=configured WAIT_SECONDS=18000 POLL_SECONDS=600`，随后显示 `NIGHTLY_API=authenticated LIMIT=5000 REMAINING=4954`。GitHub 已确认站点账号。可用[本批身份检查](nightly-wheel.md#验证最近一批是否用了站点令牌)复核。
 - 选中 `kvclient-nightly/a5-develop-20261225`，Release ID `496675733`，构建 `51677655695`。版本、源码和 Wheel 摘要均与上述独立核验一致。当日已有包，本批未实际发送构建请求，无法据此验证 Actions 写权限或缺包等待时长。
-- 已启动 TC-02，运行 ID `d5f86068-7457-4fe6-a04b-db4f2687136b`。执行结果待核对。
+- 现场执行 `python3 /opt/inference-regression/daily.py report --batch batch._5tpbdfr --verify --service`，返回 `status=verified`、`caseStatus=passed`、`serviceExitCode=0`。两组用例均出现在 `functionalEvidence` 和 `resourcesReleased`。归档位于 `/home/kvclient-daily/reports/ucm-daily/batch._5tpbdfr/summary.json`。
+
+| 顺序 | 用例 | 运行 ID | 业务核验 | 资源释放 |
+| --- | --- | --- | --- | --- |
+| 1 | TC-02 | `d5f86068-7457-4fe6-a04b-db4f2687136b` | 通过 | 已确认 |
+| 2 | TC-01 | `174513cf-60e5-447d-9bbf-b5bc382cec5e` | 通过 | 已确认 |
+
+两组报告的版本都是 `0.1.0.dev20261225001+develop.a5`，源码提交均为 `d161600131afa84133c91e09e11655289198209a`。本批为 Script，`trial=false`，`service.result=passed`，`serviceJournal=true`，`timerJournal=true`。这些记录共同确认本批由正式定时器触发。站点启用 `UCM_DAILY_NIGHTLY_DISPATCH=1`。首次查询已有当日包，未触发第二次构建。
+
+本次使用共享卡，通知关闭，未执行 RC 放行。`localRecovery=unconfirmed` 表示缺少可配对的本地故障恢复演练。11:10 通过后，仓库的 A5 目标时间改回北京时间 03:00。站点切换仍须[应用新版排期](beijing-schedule.md)并核对下一次目标，次日执行结果另行归档。
 
 ### 隔离环境回归
 
@@ -137,4 +146,4 @@ A5 使用[正式调度脚本 9f20b42](https://github.com/xiaotangyuan528/inferen
 | 首装和两组同批执行 | `--site` 预检通过。先 TC-02 后 TC-01，只下载一次 Wheel。两组各有一个运行 ID，写入与回读检查分别为 4/4、6/6 和 5/5、6/6 |
 | 失败隔离 | 模拟 TC-02 容器启动失败，TC-01 完整执行，批次返回 `incomplete` |
 
-实机结果见[两分钟倒计时双用例同批通过](#两分钟倒计时双用例同批通过)。
+实机结果分别见[倒计时试跑](#两分钟倒计时双用例同批通过)和[正式定时验证](#北京时间调度现场记录)。

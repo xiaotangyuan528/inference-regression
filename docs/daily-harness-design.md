@@ -7,8 +7,8 @@
 | 项目 | 汇报内容 |
 |---|---|
 | **目标** | 1. 每日使用最新源码对应的候选包验证 KV Client 核心功能，失败时可定位到版本、请求和步骤。<br>2. 在已有执行能力内，新增、停用或删除用例只改测试目录。不同环境复用同一套调度、执行、验收和归档机制。 |
-| **进展** | 1. A5 已有 **2/5 组**用例[同批实机通过](a5-ucm-daily.md#两分钟倒计时双用例同批通过)。现场 Script 批次 `batch.72t6pcwg` 共用一个 A5 Nightly Wheel，四份断言报告 21/21 项通过。<br>2. [A5 双用例配置](../config/a5-ucm-site.json)按 TC-02 → TC-01 串行执行，两组分别绑定成品镜像。通用套件仍默认仅跑 TC-02。 |
-| **下一步计划** | 1. A5 [11:10 正式调度](a5-ucm-daily.md#北京时间调度现场记录)已确认账号取包。核对同批的两个运行 ID 和四份断言报告，通过后再切回北京时间 03:00。<br>2. 其余[三组用例](#p0-五组用例接入每日看护)先独立试跑，优先复用 DeepSeek 权重验证 TC-04。 |
+| **进展** | 1. A5 [正式定时服务](a5-ucm-daily.md#北京时间调度现场记录)已跑通 **2/5 组**。现场 Script 批次 `batch._5tpbdfr` 使用账号取得当日 Nightly，两个用例同批通过，资源释放和定时来源已核实。<br>2. [A5 双用例配置](../config/a5-ucm-site.json)按 TC-02 → TC-01 串行执行，两组分别绑定成品镜像。通用套件仍默认仅跑 TC-02。 |
+| **下一步计划** | 1. 核实 A5 站点[重新应用 03:00 排期](beijing-schedule.md)后的下次目标。观察次日取包，在实际缺包时核对补包和去重。<br>2. 其余[三组用例](#p0-五组用例接入每日看护)先独立试跑，优先复用 DeepSeek 权重验证 TC-04。 |
 | **待决策** | [A2 与 A5 能否共用一个 Wheel](#a2-与-a5-能否共用一个-wheel)。建议先验证同包兼容性与性能，再决定是否统一。 |
 
 ### P0 官方出包接入前核对
@@ -29,11 +29,11 @@
 - [ ] 验证官方当日最高有效序号、构建成功记录、源码 SHA、三份附件和 Wheel 摘要。模拟当天缺包、构建中、API 限流及权限不足。不得误触发个人 Fork、重复出包或回退旧制品。
 - [ ] A5 正式定时服务在无人工输入下完成 Script 模式 TC-02 → TC-01。核对两个运行 ID 共用同一份官方 Wheel，四份断言报告全部通过。保留可回滚的站点配置。切换稳定后撤销不再需要的个人授权。
 
-### 2026-12-25　A5 正式站点改到北京时间 11:10 验证
+### 2026-12-25　A5 正式定时双用例通过
 
-[调度器](../deploy/daily/beijing_schedule.py) 的 A5 排期经 `apply-a5` 显式安装后生效。沿用正式补偿服务、原定时器和 `kvclient-daily.service`，由站点读取凭据并自动选包。原 03:00 的调度记录保留。验收前保持 11:10，记录同一批的 Nightly、TC-02 和 TC-01 结果。确认通过后再将仓库的 A5 排期改回 03:00，提交并在机器重新应用，检查下一次目标时间。未收到现场报告前不得标记为通过。
+[11:10 验证版](https://github.com/xiaotangyuan528/inference-regression/blob/9f20b42278ad8c695b67533f22d0f517e365706e/deploy/daily/beijing_schedule.py)使用正常的 `kvclient-beijing-clock.service`、`kvclient-daily.timer` 和 `kvclient-daily.service`。现场 [`batch._5tpbdfr`](a5-ucm-daily.md#2026-年-12-月-25-日持续看护的账号取包验证) 确认账号认证、当日 A5 Wheel、TC-02 → TC-01、资源释放与归档。两组使用 `0.1.0.dev20261225001+develop.a5`。脚本模式的定时来源和服务日志均核验通过。共享执行、通知关闭，未验证 DSH、故障恢复、通知或 RC 放行。
 
-本轮在 [main 的下载配置](../config/deployment.json)中同步已经公开的账号取包版，避免从安装说明下载到缺少 `github-dispatch` 的旧安装器。已有站点可用 `python3 /opt/inference-regression/daily.py status` 查看当前阶段。结束后用 `report --verify --service` 核对[同批业务与定时触发证据](a5-ucm-daily.md#查看当前进度)。
+通过后将 [A5 排期](../deploy/daily/beijing_schedule.py)的 `A5_TIME` 从 11:10 改回 03:00。升级包和首次安装器使用[同一版框架](../config/deployment.json)。现有站点在空闲时[重新应用排期](beijing-schedule.md)，保留站点配置和两个时段的调度记录。已离线验证切换、备份和异常回滚。现场重新排期与次日执行分别核对。
 
 ### 2026-12-25　首次调度停在选包阶段
 
@@ -490,7 +490,7 @@ python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 
 ### 首次部署入口（2026-12-17）
 
-- [install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261217.2/install.py) 是可单独下载的 Python 入口，[源码与测试](https://github.com/xiaotangyuan528/inference-regression/commit/2dea9f84d560908b4fb937b82c7fccf0e9acc918)独立于部署包。A2 首次运行 `python3 install.py`，自动取得并校验上面的固定包，调用原有安装器完成镜像、站点、系统服务和预检。跨区可先执行 `--download-only`，在 A2 复用同一命令。操作见[首次部署](tc02-download.md#1-首次部署)。
+- [install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261217.2/install.py) 是可单独下载的 Python 入口，[源码与测试](https://github.com/xiaotangyuan528/inference-regression/commit/2dea9f84d560908b4fb937b82c7fccf0e9acc918)独立于部署包。A2 首次运行 `python3 install.py`，自动取得并校验上面的固定包，调用原有安装器完成镜像、站点、系统服务和预检。跨区可先执行 `--download-only`，在 A2 复用同一命令。操作见[首次部署](tc02-download.md#1-a2-首次部署)。
 - 入口保持原有执行边界。安装不会启用定时器或发送通知。正式执行仍由 `kvclient-daily.service → nightly.py → matrix.py → run-a2-docker-daily.sh dsh` 进入固定镜像，由 DSH 逐步决策。安装提示 `CHECK_RESULT=ready` 只表示预检通过。
 - 该分支新增 [11 项安装回归](../tests/test_first_install.py)。合计 176 项 Python、17 项 Node.js、16 项 Docker 测试通过。DSH 离线验证 TC-02 运行 ID 为 `fd7dbdeb-1630-4241-96eb-65a5a3a990cb`，临时扩展组为 `28822e8f-2038-4a83-98cd-f987421cc295`。隔离 Linux 环境用真实 Git bundle 和交互终端演练首次安装及同版复检，配置未变，未重复构建。安装演练中的 ARM64 设备、Docker 构建、systemd 和候选服务均为模拟，A2 正式验收进度未改变。
 

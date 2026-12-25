@@ -2,11 +2,11 @@
 
 **适用范围**　Linux ARM64、CPython 3.12、UCM Connector、KV Client FAKE。通用套件默认启用 TC-02，A5 双用例站点按 TC-02、TC-01 顺序串行执行。同一批次只取一次对应机型的当日包。
 
-**A5 进度**　[两组用例已通过同批试跑](a5-ucm-daily.md#两分钟倒计时双用例同批通过)。已安装的站点可以选择[只读查询](#定时服务使用只读账号)或[定时补包](#a5-定时补包)。两种方式都只在配置或轮换令牌时需要人工输入。配置前先确认部署版本的 `tc02.sh` 支持相应命令。
+**A5 进度**　[两组用例已通过 A5 正式服务的同批验证](a5-ucm-daily.md#北京时间调度现场记录)。已安装的站点可以选择[只读查询](#定时服务使用只读账号)或[定时补包](#a5-定时补包)。两种方式都只在配置或轮换令牌时需要人工输入。配置前先确认部署版本的 `tc02.sh` 支持相应命令。
 
 ## 最短操作路径
 
-从[看护框架下载页](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261225.3)取得 [install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261225.3/install.py) ，新装与升级共用同一入口。按可信摘要校验后使用。
+从[看护框架下载页](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261225.4)取得 [install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261225.4/install.py) ，新装与升级共用同一入口。按可信摘要校验后使用。
 
 ### 先验证取包
 

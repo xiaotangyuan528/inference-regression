@@ -105,11 +105,11 @@ A5 宿主机查找当天最新 A5 包，选定后锁定版本及摘要
 
 ### 下载统一安装器
 
-新装和升级都从[看护部署包](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261225.3)取得 `install.py`。包名中的 `a2` 是历史名称。A5 的业务 Wheel 按站点 `environment` 选择，每个批次单独解析。建议在空目录执行。企业网络应先用 `export UCM_CA_BUNDLE=/实际路径/公司证书.pem` 指定可信 CA。已有站点可沿用 `daily.env` 中的证书路径，不要把含凭据的文件作为 Shell 脚本加载。
+新装和升级都从[看护部署包](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261225.4)取得 `install.py`。包名中的 `a2` 是历史名称。A5 的业务 Wheel 按站点 `environment` 选择，每个批次单独解析。建议在空目录执行。企业网络应先用 `export UCM_CA_BUNDLE=/实际路径/公司证书.pem` 指定可信 CA。已有站点可沿用 `daily.env` 中的证书路径，不要把含凭据的文件作为 Shell 脚本加载。
 
 ```bash
 set -e
-base=https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261225.3
+base=https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261225.4
 tls=()
 if [[ -n ${UCM_CA_BUNDLE:-} ]]; then tls=(--cacert "$UCM_CA_BUNDLE"); fi
 for f in install.py SHA256SUMS; do

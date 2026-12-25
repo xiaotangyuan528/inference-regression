@@ -1,10 +1,21 @@
 # 每日看护的北京时间排期
 
-## A5 正式站点的 11:10 验证
+## A5 站点从验证时段切回每天 03:00
 
-已启用 `kvclient-beijing-clock.service` 且已部署双用例的 A5，在 root 终端用本站代理和 CA 下载并校验本次提交的调度脚本后执行 `python3 -I -B -u beijing_schedule.py apply-a5`。仓库中 `A5_TIME` 暂定为 `11:10`。本次保留正式服务、时钟和已完成的 03:00 调度记录。原调度器和单元文件备份在 `CLOCK_BACKUP`。检查 `BEIJING_TIMER=waiting` 的日期和北京时间。过了当天执行时间会排到次日。
+[11:10 验证版](https://github.com/xiaotangyuan528/inference-regression/blob/9f20b42278ad8c695b67533f22d0f517e365706e/deploy/daily/beijing_schedule.py)仅用于核对 A5 正式服务。已启用 `kvclient-beijing-clock.service` 的站点先确认当批已结束。使用 root，下载并校验[同版升级包](tc02-download.md#更新已有站点)，在下载目录执行以下命令。
 
-核对 `kvclient-daily.service` 运行结果和两个用例的制品证据。确认通过后，在仓库把 `A5_TIME` 改回 `03:00`，提交后将新版脚本重新下载并执行同一命令，确认下一次触发时间。以下普通站点默认 03:00 安装流程保持不变。
+```bash
+/usr/bin/python3 -I -B update-tc02.pyz &&
+/usr/bin/python3 -I -B -u /opt/inference-regression/deploy/daily/beijing_schedule.py apply-a5
+```
+
+第一行升级框架并保留本站配置。第二行用已安装的站点环境重新应用仓库里的 `A5_TIME`，只重启北京时间调度服务。没有补偿服务的新站点请走下方预览和启用步骤。
+
+- 服务空闲和版本核对通过后，原调度器和单元文件备份在 `CLOCK_BACKUP`。新排期与预期不符时恢复备份。调度器按时段保留原 03:00 和 11:10 的登记记录。
+- 查看 `BEIJING_TIMER=waiting Beijing 03:00 target` 后的北京时间。当日 03:00 已触发或已过触发窗口时，目标应为次日 03:00。若主机仍快 28,796 秒，本机预计显示 10:59:56。
+- 应用排期不改整机时钟、不触发推理，也无需重新输入现有令牌。看到等待状态只能确认已排期。到点后请查[本批结果](a5-ucm-daily.md#查看当前进度)和[账号认证](nightly-wheel.md#验证最近一批是否用了站点令牌)。
+
+## 新装或尚未启用的站点
 
 先下载 [beijing_schedule.py](../deploy/daily/beijing_schedule.py) 并校验文件摘要。在 Linux 宿主机上使用系统 Python 3.9 或更高版本。新机器先预览，再安装框架。已有 Nightly 站点直接预览，保留当前框架、镜像和权重。
 
