@@ -40,6 +40,10 @@ done
 unit=(systemd-run --wait --quiet --property="EnvironmentFile=$envfile" --property="WorkingDirectory=$root"
       --property=UMask=0077)
 case "$action" in
+  github-read)
+    [[ $# == 1 && ( $1 == --disable || $1 =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,38}$ ) ]] ||
+      { echo '用法 tc02.sh github-read GitHub登录名 或 tc02.sh github-read --disable。不要将令牌写进命令。' >&2; exit 2; }
+    exec "${unit[@]}" --pty "$python" scripts/daily/tc02_site.py github-read "$envfile" "$1" ;;
   settings)
     exec "$python" scripts/daily/tc02_site.py settings "$envfile" "$@" ;;
   check-nightly|enable-nightly)
@@ -92,5 +96,5 @@ case "$action" in
     esac ;;
   report)
     exec "${unit[@]}" --pipe "$python" scripts/daily/tc02_acceptance.py --record "$@" ;;
-  *) echo "Usage: bash deploy/daily/tc02.sh prepare|settings|check|check-nightly|enable-nightly|manual|drill|drill-local|report" >&2; exit 64 ;;
+  *) echo "Usage: bash deploy/daily/tc02.sh prepare|settings|github-read|check|check-nightly|enable-nightly|manual|drill|drill-local|report" >&2; exit 64 ;;
 esac

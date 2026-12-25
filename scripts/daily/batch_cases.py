@@ -13,12 +13,13 @@ import notification_channels as channels
 import preflight
 import progress
 import public_downloads
+import nightly_github
 
 
 def child_environment(env):
     # All downloads were staged by the host. Never pass its credentials to case executors.
     host_only = {"UCM_BUILD_TOKEN_FILE", "UCM_RC_TOKEN_FILE", *channels.HOST_ONLY,
-                 "UCM_CANDIDATE_MIRROR", "UCM_DAILY_WHEEL_CHANNEL",
+                 "UCM_CANDIDATE_MIRROR", "UCM_DAILY_WHEEL_CHANNEL", nightly_github.TOKEN_FILE, nightly_github.USER,
                  public_downloads.SWITCH, *public_downloads.PINS.values()}
     return {k: v for k, v in env.items() if k not in host_only
             and k.lower() not in ("https_proxy", "http_proxy", "all_proxy")}

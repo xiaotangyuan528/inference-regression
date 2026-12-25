@@ -8,10 +8,12 @@ import sys
 import tempfile
 import time
 from datetime import datetime
+from urllib.error import HTTPError
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tasks/daily"))
 import download
+import nightly_github
 import nightly_contract as contract
 from nightly_contract import require
 
@@ -213,18 +215,35 @@ def resolve(day, environment, *, get=None, metadata=None):
     return result
 
 
-def select(started, environment, *, wait=0, interval=300):
+def select(started, environment, *, wait=0, interval=300, env=None):
     day = contract.business_date(started)
     deadline = time.monotonic() + wait
+    reader = None
     while True:
         try:
-            return resolve(day, environment)
+            if reader is None and env is not None:
+                reader = nightly_github.service_reader(env, contract.repository())
+            if reader is None:
+                return resolve(day, environment)
+            return resolve(day, environment, metadata=reader)
         except NotReady as exc:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise
             print(str(exc) + "，等待下一轮检查。", flush=True)
             time.sleep(min(interval, remaining))
+        except HTTPError as exc:
+            if env is None:
+                raise
+            seconds = nightly_github.retry_seconds(exc)
+            if seconds is None:
+                if exc.code in (403, 429) and (exc.headers or {}).get("X-RateLimit-Remaining") == "0":
+                    raise ValueError("GitHub API 额度已用完，无法确定恢复时间。请稍后重试") from None
+                raise
+            if seconds > deadline - time.monotonic():
+                raise ValueError(f"GitHub API 限流，当前等待时间不足。请至少 {seconds} 秒后重试") from None
+            print(f"GitHub API 限流，{seconds} 秒后重试 {day} 的 Nightly，尚未启动用例。", flush=True)
+            time.sleep(seconds)
 
 
 def verify_candidate(item, data):
@@ -280,12 +299,14 @@ def verify_public(environment="a2", *, github_user=None):
     import releases
     if os.getenv("UCM_CA_BUNDLE"):
         os.environ["SSL_CERT_FILE"] = os.environ["UCM_CA_BUNDLE"]
-    if github_user is None:
+    if github_user is None and (os.getenv(nightly_github.USER) or os.getenv(nightly_github.TOKEN_FILE)):
+        check_policy(os.environ, environment)
+        result = select(time.time(), environment, env=os.environ)
+    elif github_user is None:
         result = select(time.time(), environment)
     else:
-        from nightly_github import metadata_reader
         day = contract.business_date(time.time())
-        reader = metadata_reader(github_user, contract.repository())
+        reader = nightly_github.metadata_reader(github_user, contract.repository())
         result = resolve(day, environment, metadata=reader)
     with tempfile.TemporaryDirectory() as tmp:
         releases.stage("wheel", result["candidates"]["wheel"], Path(tmp) / "wheel", result["source"], "")
@@ -294,7 +315,6 @@ def verify_public(environment="a2", *, github_user=None):
 
 if __name__ == "__main__":
     import argparse
-    from urllib.error import HTTPError
     parser = argparse.ArgumentParser()
     parser.add_argument("--github-user")
     parser.add_argument("--environment", default="a2")
@@ -303,7 +323,7 @@ if __name__ == "__main__":
         verify_public(args.environment, github_user=args.github_user)
     except HTTPError as exc:
         limited = exc.code in (403, 429) and (exc.headers or {}).get("X-RateLimit-Remaining") == "0"
-        if limited and not args.github_user:
+        if limited and not args.github_user and not os.getenv(nightly_github.TOKEN_FILE):
             print("NIGHTLY_DOWNLOAD=incomplete GitHub 匿名 API 配额已用完。可稍后重试，"
                   "或在已有 Git 登录的工作站使用 --verify-nightly --github-user 登录名。", file=sys.stderr)
         else:

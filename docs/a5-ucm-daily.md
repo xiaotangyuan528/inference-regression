@@ -80,7 +80,7 @@ bash /opt/inference-regression/deploy/daily/tc02.sh manual
 
 两个运行目录的 `output/wheel-result.json` 都指向 [A5 Nightly 第 2 版](https://github.com/xiaotangyuan528/unified-cache-management/releases/tag/kvclient-nightly%2Fa5-develop-20261224-2) `0.1.0.dev20261224002+develop.a5`。两份清单和已下载 Wheel 的 SHA-256 一致，均为 `5296e44e748ec782b1bbdfb19959bbaa9d2d5e08760bed69c7235c4d95923c66`。[构建记录 51493390931](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51493390931) 对应源码 `ca0eb894b6d6f44443b7661b1f44bb6b3901465a`。
 
-两组 `output/write/test-report.json` 与 `output/readback/test-report.json` 合计 21/21 项通过。镜像绑定见 [A5 站点配置](../config/a5-ucm-site.json)。本批证明两组可用同一个 Nightly 包顺序执行。长期调度的首轮需另核对原服务日志及新批次。
+两组 `output/write/test-report.json` 与 `output/readback/test-report.json` 合计 21/21 项通过。镜像绑定见 [A5 站点配置](../config/a5-ucm-site.json)。本批证明两组可用同一个 Nightly 包顺序执行。[正式定时任务](#北京时间调度现场记录)单独记录。
 
 ### 北京时间调度现场记录
 
@@ -93,7 +93,14 @@ bash /opt/inference-regression/deploy/daily/tc02.sh manual
 | `kvclient-daily.timer inactive disabled`，`OnActiveUSec=2min`，`next_elapse=0` | 上次倒计时未排期，补偿服务到点再启动原定时器 |
 | `kvclient-daily.service inactive static` | 原服务等待触发。站点沿用 Script、TC-02 → TC-01，通知关闭 |
 
-查看排期用 `systemctl status kvclient-beijing-clock.service --no-pager`。查看取包和执行结果用 `journalctl -u kvclient-daily.service -n 150 --no-pager -o cat`。核对同一批次的 `NIGHTLY=`、两个运行 ID、四份测试报告和最终状态。现场已确认安装及排期，首轮运行结果待验证。详情见[调度操作说明](beijing-schedule.md)。
+查看排期用 `systemctl status kvclient-beijing-clock.service --no-pager`。查看取包和执行结果用 `journalctl -u kvclient-daily.service -n 150 --no-pager -o cat`。核对同一批次的 `NIGHTLY=`、两个运行 ID、四份测试报告和最终状态。详情见[调度操作说明](beijing-schedule.md)。
+
+#### 2026 年 12 月 25 日首次正式调度
+
+- 服务日志显示 `DISPATCHED=20261225`。A5 的 `ce18f9a` 版本启动 Script 批次 `batch.94c6sa33`。日志摘录没有时间戳，无法据此核定触发秒数。
+- 在 `release-selection` 阶段匿名 GitHub API 额度耗尽。结果为 `incomplete`，退出码 2，通知关闭。没有选定 Wheel，TC-02、TC-01 均未启动。现场证据为 `/home/kvclient-daily/reports/ucm-daily/batch.94c6sa33/summary.json` 对应的服务日志。
+- [构建 51677655695](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51677655695)于北京时间 06:22:45 创建并开始，[A5 第 1 版](https://github.com/xiaotangyuan528/unified-cache-management/releases/tag/kvclient-nightly/a5-develop-20261225)于 06:31:54 发布。即使额度充足，按 03:00 开始和默认 50 分钟等待，也会先超时。
+- 工作站通过现有账号独立核验了 `0.1.0.dev20261225001+develop.a5`。源码 `d161600131afa84133c91e09e11655289198209a`，Wheel SHA-256 为 `f00b433135e698da00291824a240f5b1baee3540ef07602d1480a74245289b47`。此结果仅证明发布后可以取包。后续按[只读账号和等待窗口](nightly-wheel.md#定时服务使用只读账号)处理，现场定时执行结果待核验。
 
 ### 隔离环境回归
 

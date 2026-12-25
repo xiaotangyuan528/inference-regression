@@ -6,12 +6,14 @@ from importlib.metadata import Distribution
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 import time
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError
 from urllib.parse import quote
 from zipfile import ZipFile
 
@@ -19,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/daily"))
 
 import nightly
+import nightly_github
 import nightly_wheel as provider
 import nightly_contract as contract
 import download
@@ -315,6 +318,70 @@ class NightlyTests(unittest.TestCase):
             provider.select(1797868800, "a2", wait=20)
         sleep.assert_called_once_with(20)
 
+    def test_timer_uses_server_clock_for_quota_and_keeps_a_single_business_date(self):
+        headers = {"Date": "Fri, 25 Dec 2026 02:00:00 GMT", "X-RateLimit-Remaining": "0",
+                   "X-RateLimit-Reset": "1798164600"}
+        limited = HTTPError(API, 403, "quota", headers, None)
+        env = dict(ENV, UCM_DAILY_GITHUB_USER="operator", UCM_DAILY_GITHUB_TOKEN_FILE="/unused")
+        with patch.object(provider.time, "sleep") as sleep, \
+                patch.object(provider.time, "time", return_value=1798164000 + 28800), \
+                patch.object(nightly_github, "service_reader", side_effect=[limited, self.feed.get]) as read, \
+                patch.object(provider, "resolve", side_effect=[provider.NotReady(), {"ready": True}]) as lookup:
+            result = provider.select(1798164000, "a5", env=env, wait=18000, interval=600)
+            self.assertTrue(result["ready"])
+            self.assertEqual([c.args[0] for c in sleep.call_args_list], [601, 600])
+            self.assertEqual(read.call_count, 2)
+            self.assertEqual(lookup.call_count, 2)
+            for call in lookup.call_args_list:
+                self.assertEqual(call.args, ("20261225", "a5"))
+                self.assertEqual(call.kwargs["metadata"], self.feed.get)
+
+    def test_permission_denials_and_untrusted_responses_do_not_cause_long_waits(self):
+        for url, code, headers, wait, error in [
+                (API, 403, {}, 3000, HTTPError),
+                (API, 403, {"X-RateLimit-Remaining": "0"}, 3000, ValueError),
+                (API, 403, {"Retry-After": "600"}, 500, ValueError),
+                (API, 429, {"Retry-After": "12"}, 0, ValueError),
+                ("https://other.example/", 403, {"Retry-After": "600"}, 3000, HTTPError)]:
+            with self.subTest(url=url, code=code, wait=wait), patch.object(provider.time, "sleep") as sleep, \
+                    patch.object(provider, "resolve", side_effect=HTTPError(url, code, "failure", headers, None)):
+                with self.assertRaises(error):
+                    provider.select(1797868800, "a2", env=ENV, wait=wait)
+                sleep.assert_not_called()
+
+    def test_host_login_only_for_metadata_and_never_in_job_or_report(self):
+        self.feed.add(a5=True)
+        env = dict(ENV, UCM_DAILY_GITHUB_USER="operator", UCM_DAILY_GITHUB_TOKEN_FILE="/host-only")
+        with patch.object(nightly_github, "service_reader", return_value=self.feed.get) as reader:
+            selected = nightly.candidate_inputs.select(Selection(), {"wheel"}, env, self.root,
+                                                        dict(environment="a5"), False, {},
+                                                        started=1797868800, timed=True)
+            reader.assert_called_once_with(env, OWNER)
+        self.assertEqual(selected["candidates"]["wheel"]["nightly"]["environment"], "a5")
+        for key in (nightly_github.USER, nightly_github.TOKEN_FILE):
+            self.assertNotIn(env[key], json.dumps(selected))
+            self.assertNotIn(key, nightly.batch_cases.child_environment(env))
+
+    def test_site_download_check_routes_only_metadata_to_the_site_reader(self):
+        self.feed.add(a5=True, day=contract.business_date(time.time()))
+        env = dict(ENV, UCM_DAILY_GITHUB_USER="operator", UCM_DAILY_GITHUB_TOKEN_FILE="/host-only")
+        with patch.dict(os.environ, env, clear=True), patch.object(nightly_github, "service_reader") as reader:
+            calls = []
+
+            def metadata(url, *, limit):
+                calls.append(url)
+                return self.feed.get(url, limit=limit)
+
+            reader.return_value = metadata
+            provider.verify_public("a5")
+            self.assertEqual(len(calls), 3)
+            self.assertTrue(all(url.startswith(API + "/") for url in calls))
+            self.assertEqual(sum(url.endswith(".whl") for url in self.feed.calls), 1)
+            os.environ["UCM_DAILY_INSECURE_DOWNLOADS"] = "1"
+            with self.assertRaisesRegex(ValueError, "可信 HTTPS"):
+                provider.verify_public("a5")
+            reader.assert_called_once()
+
     def test_invalid_newest_never_selects_earlier_package(self):
         self.feed.add()
         for edit in [lambda r: r["assets"].pop(),
@@ -505,9 +572,9 @@ class NightlyTests(unittest.TestCase):
                 nightly.candidate_inputs.select(Selection(), {"wheel"}, ENV, self.root,
                                                 dict(environment="a2", build_wait_seconds=700), check, {},
                                                 started=1797868800, timed=timed)
-            query.assert_called_once_with(1797868800, "a2", wait=wait, interval=300)
+            query.assert_called_once_with(1797868800, "a2", wait=wait, interval=300, env=ENV)
         with patch.object(provider, "select", return_value={"repositories": {}}) as query:
             nightly.candidate_inputs.select(Selection(), {"wheel"}, ENV, self.root,
                                             dict(environment="a2", build_poll_seconds=600), False, {},
                                             started=1797868800, timed=True)
-            query.assert_called_once_with(1797868800, "a2", wait=3000, interval=600)
+            query.assert_called_once_with(1797868800, "a2", wait=3000, interval=600, env=ENV)

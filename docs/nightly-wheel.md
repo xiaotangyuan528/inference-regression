@@ -14,7 +14,33 @@
 python3 install.py --verify-nightly --environment a5
 ```
 
-独立验包需要 Git 与 Python 3.9 以上，无需模型或 NPU。A2 改用 `--environment a2`。可使用完整检出目录或独立安装器。成功输出 `NIGHTLY_DOWNLOAD=verified`。匿名 API 限流时，已登录 GitHub 的工作站可给验包命令加 `--github-user 登录名`，仅用于可信 HTTPS 查询元数据，下载附件仍为匿名。服务器不要求登录。
+独立验包需要 Git 与 Python 3.9 以上，无需模型或 NPU。A2 改用 `--environment a2`。可使用完整检出目录或独立安装器。成功输出 `NIGHTLY_DOWNLOAD=verified`。已登录 GitHub 的工作站可给验包命令加 `--github-user 登录名`，仅用于本次查询。定时服务默认仍使用匿名额度。
+
+### 定时服务使用只读账号
+
+[GitHub 匿名额度](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api)按出口 IP 计算。共用代理的站点可单独配置细粒度 Token，使用账号的 REST API 额度。在出包 Fork 的所有者账号下[创建 Token](https://github.com/settings/personal-access-tokens/new)，设置有效期，选择 Only select repositories，仅勾选出包仓 `unified-cache-management`。将 [Contents](https://docs.github.com/en/rest/releases/releases#list-releases) 和 [Actions](https://docs.github.com/en/rest/actions/workflow-runs#get-a-workflow-run) 设为 Read-only，保留默认 Metadata 读取权限。不要复用构建和发布令牌。
+
+升级至支持 `github-read` 的版本后，用 root 在 A5 宿主机的交互终端执行以下命令。仅在隐藏输入提示出现后粘贴令牌。以下以当前 Fork 所有者为例。
+
+```bash
+bash /opt/inference-regression/deploy/daily/tc02.sh github-read xiaotangyuan528
+```
+
+命令沿用站点代理和 CA，核对账号并查询出包仓 Release 列表，成功时输出 `NIGHTLY_API=authenticated` 和 `GITHUB_READ=ready`。令牌单独存放在站点目录的 `github-nightly-read.token`，权限为 0600。`daily.env` 只写入 `UCM_DAILY_GITHUB_USER` 和 `UCM_DAILY_GITHUB_TOKEN_FILE`。下次启动服务时生效，不会修改定时器或启动推理。认证仅用于 GitHub API 的账号、Release 列表、标签及构建记录，附件继续公开下载并校验，Docker 和用例进程均无需令牌。
+
+以下命令只验证当天 A5 取包。主机时钟偏差导致本机已跨日时，先核对业务日期。
+
+```bash
+systemd-run --wait --pipe --quiet -p EnvironmentFile=/etc/ucm-daily/daily.env -p UMask=0077 /usr/bin/python3 -B /opt/inference-regression/scripts/daily/nightly_wheel.py --environment a5
+```
+
+轮换时重新执行 `github-read 登录名`。令牌失效、账号不符或无权限时会停止取包。执行 `bash /opt/inference-regression/deploy/daily/tc02.sh github-read --disable` 可恢复匿名查询。此操作保留令牌文件，退役时还应在 GitHub 撤销令牌。
+
+### 处理额度耗尽和迟发包
+
+只有正式定时批次会等待。遇到 GitHub API 限流时，使用响应中的 `Retry-After` 或 GitHub 的 `Date` 与 `X-RateLimit-Reset` 计算剩余时间。恢复时间超出等待窗口时，批次记为未完成。身份验证、版本或摘要错误不会触发换包。
+
+共享代理限流和出包延迟要分别处理。站点默认等待 3,000 秒。如果需要保留 03:00 的启动时间并允许等到 08:00，可在 `/etc/ucm-daily/nightly.json` 顶层设置 `"build_wait_seconds": 18000`、`"build_poll_seconds": 600`。这两个值只调整等包窗口和查询间隔，手动执行和预检仍立即返回当前结果。取包日期始终按本批开始时的北京时间固定。
 
 ### A5 新站点与已有站点
 

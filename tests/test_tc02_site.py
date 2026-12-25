@@ -26,6 +26,53 @@ class Site(unittest.TestCase):
                         UCM_XIAOLUBAN_RECEIVER="user", UCM_XIAOLUBAN_TOKEN="example-token")
 
     @unittest.skipUnless(os.name == "posix", "Linux file owner and modes")
+    def test_readonly_nightly_token_install_rotate_disable_and_rollback(self):
+        config = self.folder / "nightly.json"
+        config.write_bytes((ROOT / "config/a5-ucm-site.json").read_bytes())
+        original = config.read_bytes()
+        env_file = self.folder / "daily.env"
+        env_file.write_text("UCM_DAILY_WHEEL_CHANNEL=nightly\nUCM_NOTIFY_WHEN=off\n")
+        env_file.chmod(0o600)
+        token = self.folder / "github-nightly-read.token"
+        with patch.dict(os.environ, {"UCM_DAILY_WHEEL_CHANNEL": "nightly"}, clear=True), \
+                patch.object(sys.stdin, "isatty", return_value=True) as tty, \
+                patch.object(site.getpass, "getpass", return_value="secret-1") as prompt, \
+                patch.object(site.nightly_github, "metadata_reader") as reader, \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            reader.return_value.return_value = b"[]"
+            site.github_read(env_file, "operator")
+            reader.assert_called_once_with("operator", "xiaotangyuan528/unified-cache-management", token="secret-1")
+            self.assertTrue(reader.return_value.call_args.args[0].startswith("https://api.github.com/repos/"))
+            self.assertEqual(token.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(token.read_text(), "secret-1\n")
+            self.assertIn("GITHUB_READ=ready", out.getvalue())
+            stored = env_file.read_bytes()
+            self.assertIn(b"UCM_DAILY_GITHUB_USER='operator'", stored)
+            self.assertIn(b"UCM_NOTIFY_WHEN=off", stored)
+            self.assertNotIn(b"secret-", stored)
+            prompt.return_value = "secret-2"
+            reader.return_value.return_value = b"{}"
+            with self.assertRaises(ValueError):
+                site.github_read(env_file, "operator")
+            reader.return_value.return_value = b"[]"
+            with patch.object(site, "save_settings", side_effect=OSError), self.assertRaises(OSError):
+                site.github_read(env_file, "operator")
+            self.assertEqual(env_file.read_bytes(), stored)
+            self.assertEqual(token.read_text(), "secret-1\n")
+            site.github_read(env_file, "operator")
+            self.assertEqual(token.read_text(), "secret-2\n")
+            self.assertEqual(env_file.read_bytes(), stored)
+            tty.return_value = False
+            prompt.reset_mock()
+            with self.assertRaisesRegex(ValueError, "交互终端"):
+                site.github_read(env_file, "operator")
+            site.github_read(env_file, "--disable")
+            prompt.assert_not_called()
+            self.assertNotIn("UCM_DAILY_GITHUB", env_file.read_text())
+            self.assertNotIn("secret-", out.getvalue())
+            self.assertEqual(config.read_bytes(), original)
+
+    @unittest.skipUnless(os.name == "posix", "Linux file owner and modes")
     def test_nightly_config_and_switches_preserve_other_site_options(self):
         (self.folder / "nightly.json").write_bytes((ROOT / "config/a2-site.json").read_bytes())
         env_file = self.folder / "daily.env"

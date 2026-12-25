@@ -9,6 +9,7 @@ from pathlib import Path
 import stat
 import sys
 import tempfile
+import warnings
 from urllib.parse import urlsplit
 
 import public_downloads
@@ -17,6 +18,7 @@ import wheel_catalog
 
 from host_paths import ENV_FILE, Problems, check_ca, check_outputs, output_paths
 import nightly
+import nightly_github
 import nightly_wheel
 import plans
 import images
@@ -362,6 +364,57 @@ def save_settings(target, raw, values, *, remove=()):
             temp.unlink(missing_ok=True)
 
 
+def github_read(target, login):
+    """Verify before replacing a site credential. Never take the token in argv or the environment."""
+    raw = private_settings(target)
+    user, key = nightly_github.USER, nightly_github.TOKEN_FILE
+    if login == "--disable":
+        save_settings(target, raw, {}, remove=(user, key))
+        print("已关闭 Nightly 账号读取。后续使用匿名额度，令牌文件保留。")
+        return
+    if not nightly_wheel.enabled(os.environ):
+        raise ValueError("请先在本站启用 Nightly 只读取包")
+    cfg = plans.load(target.with_name("nightly.json"))
+    nightly_wheel.check_policy(os.environ, cfg.get("environment"))
+    check_ca(os.environ)
+    if os.getenv("UCM_CA_BUNDLE"):
+        os.environ["SSL_CERT_FILE"] = os.environ["UCM_CA_BUNDLE"]
+    if not sys.stdin.isatty():
+        raise ValueError("需要交互终端以隐藏输入，请直接在宿主机运行 tc02.sh github-read 登录名")
+    path = target.with_name("github-nightly-read.token")
+    previous = private_settings(path) if path.exists() or path.is_symlink() else None
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", getpass.GetPassWarning)
+        try:
+            token = getpass.getpass("GitHub 只读 Token（隐藏输入） ").strip()
+        except (getpass.GetPassWarning, EOFError, KeyboardInterrupt):
+            raise ValueError("没有安全取得令牌，保留原配置") from None
+    repository = nightly_wheel.contract.repository()
+    reader = nightly_github.metadata_reader(login, repository, token=token)
+    if not isinstance(nightly_wheel.api("/releases?per_page=100&page=1", reader), list):
+        raise ValueError("GitHub Release 列表无效，保留原配置")
+    # Secret bytes only ever live in a private file in the site's own directory.
+    with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as output:
+        pending = Path(output.name)
+        try:
+            output.write(token.encode("ascii") + b"\n")
+            output.flush()
+            if private_settings(target) != raw:
+                raise ValueError("daily.env 已变动，未覆盖")
+            pending.replace(path)
+        finally:
+            pending.unlink(missing_ok=True)
+    try:
+        save_settings(target, raw, {user: login, key: str(path)})
+    except Exception:
+        if previous is None:
+            path.unlink(missing_ok=True)
+        else:
+            path.write_bytes(previous)
+        raise
+    print("GITHUB_READ=ready 已验证账号和出包仓 Release 列表。下次取包生效，未启动推理或修改定时器。")
+
+
 def settings(target, *args):
     """Update selected host settings without putting proxy credentials in command arguments."""
     parser = argparse.ArgumentParser(prog="tc02.sh settings", allow_abbrev=False)
@@ -604,7 +657,7 @@ if __name__ == "__main__":
     try:
         action, filename, *args = sys.argv[1:]
         {"defaults": install_defaults, "site-inputs": site_inputs, "seed-site": seed_site, "verify": verify, "configure": configure, "settings": settings,
-         "check-upgrade": check_upgrade, "add-case": add_case,
+         "check-upgrade": check_upgrade, "add-case": add_case, "github-read": github_read,
          "init": init_tc02, "inputs": inputs}[action](Path(filename), *args)
     except Problems as exc:
         for issue in exc.issues:

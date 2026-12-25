@@ -49,7 +49,7 @@ def select(options, kinds, env, folder, cfg, check, pins, *, started=None, timed
         # Polling public Releases also reads tag and build metadata. Keep anonymous requests bounded.
         interval = max(300, cfg.get("build_poll_seconds", 300))
         result = nightly_wheel.select(time.time() if started is None else started, environment,
-                                      wait=wait, interval=interval)
+                                      wait=wait, interval=interval, env=env)
         for kind in kinds - {"wheel"}:
             result["repositories"][kind] = dict(status="incomplete", phase="selection",
                                                 error="当前 Nightly 仅提供 KV Client Wheel")
