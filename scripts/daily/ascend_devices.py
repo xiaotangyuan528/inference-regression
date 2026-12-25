@@ -14,12 +14,20 @@ _DEVICE = re.compile(r"^\|\s*(\d+)(?:\s*\|\s*|\s+)([A-Za-z0-9_.-]+)\s*\|\s*([^\s
 _PROCESS = re.compile(r"^\|\s*(\d+)(?:\s+\d+)?\s*\|\s*([1-9]\d*)\s*\|\s*[^|]+\|\s*\d+\s*\|")
 
 
+def check_balance(free, policy):
+    """SGLang checks min free across TP ranks against each local free value at startup."""
+    if "mem_fraction_static" in policy and free and min(free.values()) * 10 < max(free.values()) * 9:
+        raise ValueError("SGLang TP 组显存不均衡，最少可用显存不足最多的 90%"
+                         f"（{min(free.values())} / {max(free.values())} MiB）。请等显存释放后重试")
+
+
 def snapshot(info, ids, minimum, policy=None):
     """Read free HBM and host PIDs from the same npu-smi sample, including the 26.x PID column."""
     policy = policy or {}
     npu_policy.validate(policy)
     exclusive = policy.get("exclusive", True)
-    fraction = max(policy.get(field, 0) for field, _ in npu_policy.BUDGETS.values())
+    # Only vLLM's flag requests a fraction of total HBM. SGLang uses available HBM.
+    fraction = policy.get("gpu_memory_utilization", 0)
     idle = set(re.findall(r"No running processes found in NPU\s+(\d+)\b", info))
     pids = {device: set() for device in ids}
     stats = {}
@@ -59,6 +67,7 @@ def snapshot(info, ids, minimum, policy=None):
             problems.append(f"NPU {device} 有 {len(pids[device])} 个进程，独占模式要求空闲")
     if problems:
         raise ValueError("；".join(problems))
+    check_balance(free, policy)
     return dict(freeHBMmb=free, totalHBMmb={i: stats[i][1] for i in ids},
                 cardModels=card_models(info, ids), exclusive=exclusive,
                 devicePids={device: sorted(values) for device, values in pids.items()})
@@ -112,7 +121,7 @@ def valid_observations(before, after, devices, policy, minimum=0):
         return False
     try:
         npu_policy.validate(policy)
-        fraction = max(policy.get(field, 0) for field, _ in npu_policy.BUDGETS.values())
+        fraction = policy.get("gpu_memory_utilization", 0)
         for sample in (before, after):
             if sample["exclusive"] is not exclusive:
                 return False
@@ -133,6 +142,7 @@ def valid_observations(before, after, devices, policy, minimum=0):
                 # A later case always receives a fresh admission check.
                 if (exclusive or sample is before) and free < max(minimum, math.ceil(total * fraction)):
                     return False
+        check_balance(before["freeHBMmb"], policy)
     except (KeyError, TypeError, ValueError, OverflowError):
         return False
     return True
@@ -153,7 +163,8 @@ def verified_session_resources(entry, profile, exclusive, budget=None):
         if (exclusive is not False or not isinstance(budget, dict)
                 or set(entry["resources"]["totalHBMmb"].values()) != {budget["totalMiB"]}):
             return False
-        ceiling = dict(policy, gpu_memory_utilization=budget["cap"])
+        field, _ = npu_policy.BUDGETS[profile["engine"]]
+        ceiling = {**policy, field: budget["cap"]}
         npu_policy.validate(ceiling)
         row = dict(devices=",".join(devices), exclusive=False, min_free_hbm_mb=1,
                    profile=dict(profile, npu_policy=ceiling))

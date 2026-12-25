@@ -528,6 +528,56 @@ class NightlyTests(unittest.TestCase):
             self.assertEqual(report["mode"], mode)
         self.assertEqual(self.feed.calls, [])
 
+    def test_isolated_wheel_trial_uses_fresh_https_date(self):
+        def request(req, **kwargs):
+            self.assertEqual(req.get_header("Cache-control"), "no-cache")
+            self.assertTrue(req.full_url.startswith("https://api.github.com/rate_limit?trial="))
+            reply = io.BytesIO()
+            reply.url = req.full_url
+            reply.status = 200
+            reply.headers = headers
+            return reply
+
+        headers = {"Date": "Thu, 24 Dec 2026 09:00:00 GMT"}
+        with patch.object(provider, "urlopen", side_effect=request), \
+                patch.object(provider.ssl, "create_default_context") as tls:
+            epoch = provider.trial_timestamp({"UCM_CA_BUNDLE": "/site.pem"})
+            tls.assert_called_once_with(cafile="/site.pem")
+            self.assertEqual(contract.business_date(epoch), "20261224")
+            self.assertEqual(contract.business_date(epoch + 28800), "20261225")
+            for headers in ({"Date": "stale"}, {"Date": "Thu, 24 Dec 2026 09:00:00 GMT", "Age": "300"}, {}):
+                with self.assertRaisesRegex(ValueError, "取包日期"):
+                    provider.trial_timestamp({})
+
+    def test_trial_clock_does_not_change_host_or_scheduled_selection(self):
+        epoch = 1798102800
+        host_time = epoch + 28800
+        self.assertNotEqual(contract.business_date(host_time), contract.business_date(epoch))
+        trial = Selection(cases=("TC-02",), shared=True)
+        with patch.object(nightly.time, "time", return_value=host_time), \
+                patch.object(nightly.preflight, "inspect", return_value={}), \
+                patch.object(nightly.trial_budget, "allocate", side_effect=lambda row, env: row), \
+                patch.object(provider, "trial_timestamp", return_value=epoch) as sample, \
+                patch.object(provider, "select", side_effect=ValueError("stop before download")) as select:
+            config = self.site(environment="a5")
+            self.assertEqual(nightly.batch(config, self.root, ENV, options=trial, trial_github_clock=True), 2)
+            report = json.loads((self.root / "summary.json").read_bytes())
+            self.assertEqual(report["started"], host_time)
+            self.assertEqual(report["selectionClock"], {"source": "github", "epoch": epoch})
+            self.assertEqual(report["selection"]["businessDate"], contract.business_date(epoch))
+            self.assertEqual(select.call_args.args, (epoch, "a5"))
+            invalid, scheduled = self.root / "invalid", self.root / "scheduled"
+            invalid.mkdir()
+            scheduled.mkdir()
+            self.assertEqual(nightly.batch(config, invalid, ENV, trial_github_clock=True), 2)
+            self.assertIn("共享单用例", json.loads((invalid / "summary.json").read_bytes())["error"])
+            select.reset_mock()
+            self.assertEqual(nightly.batch(config, scheduled, ENV), 2)
+            sample.assert_called_once()
+            select.assert_called_once()
+            self.assertEqual(select.call_args.args, (host_time, "a5"))
+            self.assertNotIn("selectionClock", json.loads((scheduled / "summary.json").read_bytes()))
+
     def test_batch_passes_frozen_input_to_tc02_without_dispatch_or_promotion(self):
         self.check_frozen_input("a2")
 

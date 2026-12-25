@@ -1,4 +1,4 @@
-"""Observe rc5 direct Store completions without replacing the KV transport."""
+"""Observe direct Store completions without replacing the KV transport."""
 import os
 
 from ucm.integration.sglang.ucm_direct_linker import UcmDirectLinker
@@ -18,20 +18,32 @@ class DailyDirectLinker(UcmDirectLinker):
         wait = adapter.wait
         path = os.environ["DAILY_IO_EVENTS"]
 
-        def offload(transfers, **kwargs):
-            tasks = dump(transfers, **kwargs)
+        def record(event):
+            with open(path, "a", encoding="ascii") as stream:
+                stream.write(event + "\n")
+
+        def observe(call, *args, **kwargs):
+            try:
+                return call(*args, **kwargs)
+            except Exception:
+                record("direct-io-error")
+                raise
+
+        def offload(transfers, *args, **kwargs):
+            tasks = observe(dump, transfers, *args, **kwargs)
             return ObservedTasks(tasks, "direct-save")
 
-        def load_layer(prepared, logical_layer, **kwargs):
-            tasks = load(prepared, logical_layer, **kwargs)
+        def load_layer(prepared, logical_layer, *args, **kwargs):
+            tasks = observe(load, prepared, logical_layer, *args, **kwargs)
             return ObservedTasks(tasks, f"direct-load:{self._tp_rank}:{self.num_layers}:{logical_layer}")
 
         def complete(tasks):
             event = getattr(tasks, "event", None) if tasks else None
-            result = wait(tasks)
-            if event:
-                with open(path, "a", encoding="ascii") as stream:
-                    print(event, file=stream)
+            result = observe(wait, tasks)
+            if result is False:
+                record("direct-io-error")
+            elif event:
+                record(event)
             return result
 
         adapter.submit_offload = offload

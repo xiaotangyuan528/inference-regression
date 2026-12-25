@@ -7,6 +7,7 @@ from matrix import plans
 import npu_policy
 import checkpoints
 from engine_adapters import required_flags
+from connector_adapters import direct_linker
 from scenarios import engine_logs
 import releases
 from report_checks import verify_assertions
@@ -17,6 +18,31 @@ def verify_run(run, name, profile, mode):
     history = workflow_evidence(run, profile["workflow"], mode)
     verify_assertions(run / "output", name, profile)
     return history
+
+
+def verify_transfer(args, profile, phase):
+    """Reject changed transfer modes and ambiguous duplicate options on either launch."""
+    def value(flag):
+        if (args.count(flag) != 1 or any(x.startswith(flag + "=") for x in args)
+                or args.index(flag) + 1 >= len(args)):
+            raise ValueError(f"{phase} missing or ambiguous {flag}")
+        return args[args.index(flag) + 1]
+
+    if profile["engine"] == "sglang":
+        if (args.count("--enable-unified-cache-external-linker") != 1 or "--enable-hierarchical-cache" in args
+                or value("--unified-cache-external-linker-backend") != "dynamic"):
+            raise ValueError(f"{phase} SGLang linker mismatch")
+        spec = json.loads(value("--unified-cache-external-linker-config"))
+        extra = spec.get("linker_extra_config") if isinstance(spec, dict) else None
+        if (not isinstance(extra, dict) or spec != direct_linker(profile, extra)
+                or (profile["connector"] == "ucm" and not extra.get("UCM_CONFIG_FILE"))):
+            raise ValueError(f"{phase} SGLang transfer configuration mismatch")
+    elif profile["connector"] == "mooncake":
+        config = json.loads(value("--kv-transfer-config"))
+        if config != {"kv_connector": "AscendStoreConnector",
+                      "kv_role": "kv_both", "kv_connector_extra_config": {
+                          "backend": "mooncake", "use_layerwise": True, "load_async": False}}:
+            raise ValueError(f"{phase} Mooncake layer transfer mismatch")
 
 
 def verify_engine_args(run, profile):
@@ -32,6 +58,8 @@ def verify_engine_args(run, profile):
         args = json.loads((run / "output" / (phase + "-argv.json")).read_text())
         if not isinstance(args, list) or not all(isinstance(x, str) for x in args):
             raise ValueError(f"{phase} 启动参数无效")
+        if profile.get("weight_format"):
+            verify_transfer(args, profile, phase)
         if (profile.get("expert_parallel") is False
                 and any(arg.split("=", 1)[0] in ("--enable-expert-parallel", "-ep") for arg in args)):
             raise ValueError(f"{phase} 专家并行与站点配置不符")
@@ -47,13 +75,31 @@ def verify_engine_args(run, profile):
 
 
 def verify_store(run, expected):
-    if "kv_ns_ids" not in expected:
+    direct = (expected.get("weight_format") and expected["connector"] == "ucm"
+              and expected.get("transfer_mode") == "direct_batch_write_layer_load")
+    if "kv_ns_ids" not in expected and not direct:
         return
     from fake_store import check_store
     output = run / "output"
     for phase in engine_logs(expected):
         args = json.loads((output / (phase + "-argv.json")).read_text(encoding="utf-8"))
         saved = output / (phase + "-ucm.yaml")
+        if direct:
+            flag = "--unified-cache-external-linker-config"
+            if (args.count(flag) != 1 or args.index(flag) + 1 >= len(args)
+                    or json.loads(args[args.index(flag) + 1]) != direct_linker(
+                        expected, {"UCM_CONFIG_FILE": str(saved)})):
+                raise ValueError(f"{phase} UCM Direct Linker configuration mismatch")
+            config = plans.read(saved)
+            connector, = config["ucm_connectors"]
+            store = connector["ucm_connector_config"]
+            check_store(store)
+            if (config.get("use_layerwise") is not expected["layerwise"]
+                    or store.get("asu_fake_backend_path") != str(output / "cache")
+                    or store.get("asu_fake_backend_complete_immediately") is not False
+                    or store.get("storage_backends") != str(output / "direct-storage")):
+                raise ValueError(f"{phase} UCM FAKE store or transfer mode mismatch")
+            continue
         if args.count("--kv-transfer-config") != 1:
             raise ValueError("Missing UCM transfer arguments")
         transfer = json.loads(args[args.index("--kv-transfer-config") + 1])
@@ -97,12 +143,16 @@ def verify_case(folder, name, row, candidate, *, kind, mode):
                    for key in ("engine", "model", "layerwise", "transfer_mode", "workflow", "acceptance",
                                "prompt", "report_version", "verifier_sha256", "suite", "npu_policy", "checkpoint", "image_recipe",
                                "minimum_deltas", "max_model_len", "max_answer_tokens", "reasoning_parser",
-                               "engine_options", "backend", "data_parallel_size", "kv_ns_ids", "base_image"))
+                               "engine_options", "backend", "data_parallel_size", "kv_ns_ids", "base_image", "weight_format"))
             or not re.fullmatch("sha256:[0-9a-f]{64}", image)
             or (session / "image-id.txt").read_text().strip() != image):
         raise ValueError("Case or pinned image mismatch")
     checkpoints.verify(expected, profile)
     resources = row["resources"]
+    if expected.get("weight_format") and (
+            "modelConfigSha256" not in resources or
+            resources.get("quantizationDescriptionSha256") != profile.get("quantization_description_sha256")):
+        raise ValueError("Host and container checkpoint descriptor mismatch")
     if ("modelConfigSha256" in resources and
             (not re.fullmatch("[0-9a-f]{64}", resources["modelConfigSha256"])
              or resources["modelConfigSha256"] != profile.get("model_config_sha256")

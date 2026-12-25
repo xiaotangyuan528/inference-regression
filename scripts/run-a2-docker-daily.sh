@@ -119,6 +119,7 @@ for var in \
   http_proxy https_proxy no_proxy HTTP_PROXY HTTPS_PROXY NO_PROXY \
   UCM_TEST_PORT UCM_DAILY_CASE UCM_DAILY_MODEL_VARIANT UCM_DAILY_WHEEL_BASE UCM_DAILY_WHEEL_MANIFEST_SHA256 UCM_DAILY_INSECURE_DOWNLOADS UCM_DAILY_SOURCE_REF UCM_GIT_URL UCM_DAILY_TIMEOUT UCM_STEP_SECONDS UCM_ENGINE_READY_SECONDS UCM_ASCEND_INIT PIP_INDEX_URL \
   VLLM_USE_V2_MODEL_RUNNER TASK_QUEUE_ENABLE OMP_PROC_BIND OMP_NUM_THREADS HCCL_CONNECT_TIMEOUT HCCL_EXEC_TIMEOUT \
+  SGLANG_RAGGED_VERIFY_MODE SGLANG_HICACHE_MOONCAKE_REUSE_TE ASCEND_USE_FIA PYTHONHASHSEED \
   VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS VLLM_ENGINE_READY_TIMEOUT_S \
   UCM_RELEASE_LOCK UCM_DAILY_SDK_SHA UCM_DAILY_MC_SHA UCM_DAILY_MOONCAKE_BASE ASCEND_GLOBAL_RESOURCE_CONFIG HCCL_OP_EXPANSION_MODE HCCL_BUFFSIZE PYTORCH_NPU_ALLOC_CONF; do
   args+=(-e "$var")
@@ -143,7 +144,14 @@ cleanup_host_container() {
     timeout --kill-after=5s 40s docker stop --time 20 "${BASH_REMATCH[1]}" || echo 'Check this session for residual resources' >&2
   fi
 }
-"${watchdog[@]}" docker run "${args[@]}" --label "kvclient.daily.run=$id" --entrypoint /bin/bash "$image" -c '
+# With an initializing image ENTRYPOINT, /bin/bash must be its command, not its replacement.
+case ${UCM_ASCEND_INIT:-0} in
+  image) launch=("$image" /bin/bash) ;;
+  0|1) launch=(--entrypoint /bin/bash "$image") ;;
+  *) echo 'UCM_ASCEND_INIT must be 0, 1 or image' >&2; exit 2 ;;
+esac
+printf 'ASCEND_INIT=%s\n' "${UCM_ASCEND_INIT:-0}"
+"${watchdog[@]}" docker run "${args[@]}" --label "kvclient.daily.run=$id" "${launch[@]}" -c '
   set -eu
   if [[ ${UCM_ASCEND_INIT:-0} == 1 ]]; then
     set +u

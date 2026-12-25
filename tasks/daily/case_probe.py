@@ -128,7 +128,8 @@ def probe(profile, node, out, cache, session, request):
         write_json(out / "observations.json", {"checks": checks})
         return finish(profile, node, out, checks, sample=prompt.get("id"))
     before, files_before = snapshot("before")
-    events = session / "callbacks.log"
+    native_ranges = evidence.contract(profile).collector == "ranges"
+    events = session / (node.engine_log + ".log" if native_ranges else "callbacks.log")
     offset = events.stat().st_size if events.exists() else 0
     keys = set()
     if phase == "readback":
@@ -153,15 +154,20 @@ def probe(profile, node, out, cache, session, request):
         log_files = [session / f"{log_name}.log", *sorted((session / f"{log_name}-ucm").rglob("*.log*"))]
         logs = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in log_files if p.is_file())
         objects = sorted(set(files_after) - set(files_before)) if phase == "write" else accessed
-        callbacks = []
+        callbacks, io = [], {"objects": objects}
         if events.exists():
             with events.open("rb") as stream:
                 stream.seek(offset)
-                callbacks = stream.read().decode("ascii").splitlines()
+                raw = stream.read()
+                if native_ranges:
+                    io["engine_log_span"] = [offset, stream.tell()]
+                    callbacks = evidence.range_events(raw.decode("utf-8", errors="replace"))
+                else:
+                    callbacks = raw.decode("ascii").splitlines()
         checks, unavailable = evidence.assess(profile, phase, deltas, logs, callbacks, objects, cache)
         checks["answer_correct"] = correct
         evaluate_minimums(minimums, deltas, checks, unavailable, mapping)
-        write_json(out / "io.json", {"objects": objects, "callbacks": callbacks})
+        write_json(out / "io.json", dict(io, callbacks=callbacks))
         if (not checks["answer_correct"] or not checks["no_cache_errors"]
                 or (all(checks.values()) and not unavailable) or time.monotonic() >= deadline):
             break

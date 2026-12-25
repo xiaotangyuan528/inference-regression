@@ -2,6 +2,9 @@
 vllm_ascend:
   image: vllm
   variants:
+    - model: GLM-5.3-Flash
+      connector: mooncake
+      profile: glm-flash-mooncake
     - model: DeepSeek-V4.1-Flash
       profile: deepseek-v41-dp8
     - model: MiniMax-M2.7
@@ -12,3 +15,10 @@ vllm_ascend:
       profile: minimax-w8a8-tp8
 sglang:
   image: sglang
+  variants:
+    - model: DeepSeek-V4.1-Flash
+      connector: mooncake
+      profile: deepseek-mooncake
+    - model: GLM-5.3
+      connector: ucm
+      profile: glm-ucm

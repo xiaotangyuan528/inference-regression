@@ -10,6 +10,12 @@ import time
 
 
 MESSAGES = {
+    "deepep-missing": "当前 Python 环境缺少 deep_ep，请核对 MoE 通信后端与镜像依赖",
+    "vision-moe-backend": "视觉编码器与 MoE 通信后端不兼容，请核对引擎的纯文本加载选项或视觉并行配置",
+    "sglang-kernel-symbol": "SGLang 的 libsgl_kernel_npu.so 存在未解析符号，请核对镜像内 torch、torch-npu 和 sgl-kernel-npu 的配套版本",
+    "ascend-hybm-load": "CANN E39011，设备加载 cann-hybm-compat.tar.gz 失败，请核对镜像和宿主机驱动的兼容性",
+    "ascend-soc-init": "CANN aclInit 507008，获取 SoC 版本失败，请核对镜像入口、CANN 初始化和设备挂载",
+    "ascend-runtime-context": "NPU 初始化失败，运行时没有可用的设备上下文，请检查此前的 CANN 和驱动日志",
     "kv-cache-memory": "KV cache memory exhausted during engine startup. KV 缓存分配失败",
     "ascend-host-register": "KV Client 主机内存映射失败，CANN 107000 参数校验错误，请检查锁页标志及设备指针",
     "ascend-host-buffer": "KV Client 初始化传输缓冲区失败，请查看此前的 ascend_buffer.cc 记录",
@@ -50,6 +56,13 @@ CODES = dict(hostregister="ascend-host-register", hostbuffer="ascend-host-buffer
 KV = re.compile(r"Available KV cache memory:\s*(-?\d{1,6}(?:\.\d{1,6})?)\s*GiB")
 SHARDS = re.compile(r"Loading (?:safetensors )?checkpoint shards[^\r\n]{0,256}?\b(\d{1,7})/(\d{1,7})\b", re.I)
 BLOCK = 128 * 1024
+HYBM_FAILURE = re.compile(r"\bE39011\b[^\r\n]{0,160}Failed to load the package cann-hybm-compat\.tar\.gz\b", re.I)
+CONTEXT_FAILURE = re.compile(r"\baclrtGetMemInfo\b[^\r\n]{0,180}\berror code is 107002\b", re.I)
+KERNEL_SYMBOL = re.compile(r"\b(?:OS|Import)Error:[^\r\n]{0,320}\blibsgl_kernel_npu\.so:\s*undefined symbol:")
+VISION_MOE = re.compile(r"\bValueError:[^\r\n]{0,100}\bvision\b[^\r\n]{0,180}\bMoE A2A requires\b", re.I)
+DEEPEP_MISSING = re.compile(r"""\bModuleNotFoundError: No module named ['"]deep_ep['"]""")
+ACL_INIT_UNSUPPORTED = re.compile(r"\baclInit,\s*error code is 507008\b")
+SOC_FAILURE = re.compile(r"Failed to obtain the SOC version\b|init SoC version failed\b", re.I)
 
 
 def bounded_text(path, *, tail=False):
@@ -72,6 +85,8 @@ def diagnose(path, fallback=None):
     if fallback not in (None, "worker-died", "engine-core", "engine-exited", "readiness-timeout"):
         return fallback
     flags = set()
+    context_failure = False
+    acl_unsupported = soc_failure = False
     markers = {"ValueError: Expected dtype ['fp16', 'fp32'] but got bf16",
                "swiglu_quant.py", "tl.sigmoid(x1)", "triton.compiler.errors.CompilationError"}
     try:
@@ -87,6 +102,21 @@ def diagnose(path, fallback=None):
                     break
                 text = overlap + raw.decode("utf-8", errors="replace")
                 overlap = text[-512:]
+                # The Python error is often printed before the more specific driver
+                # error. Neither marker should stop a still-running engine.
+                if HYBM_FAILURE.search(text):
+                    return "ascend-hybm-load"
+                if KERNEL_SYMBOL.search(text):
+                    return "sglang-kernel-symbol"
+                if VISION_MOE.search(text):
+                    return "vision-moe-backend"
+                if DEEPEP_MISSING.search(text):
+                    return "deepep-missing"
+                acl_unsupported |= bool(ACL_INIT_UNSUPPORTED.search(text))
+                soc_failure |= bool(SOC_FAILURE.search(text))
+                if acl_unsupported and soc_failure:
+                    return "ascend-soc-init"
+                context_failure |= bool(CONTEXT_FAILURE.search(text))
                 flags.update(m for m in markers if m in text)
                 if flags == markers:
                     return "ascend-triton-swiglu-bf16"
@@ -96,7 +126,7 @@ def diagnose(path, fallback=None):
                 fallback = fallback or code
     except OSError:
         pass
-    return fallback
+    return "ascend-runtime-context" if context_failure else fallback
 
 
 def log_stats(text):

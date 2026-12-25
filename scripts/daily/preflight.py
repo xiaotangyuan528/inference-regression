@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tasks/daily"))
 from case_config import resolve
-from a2_weights import checked_size
+from a2_weights import check_numbered_shards, checked_size
 # Keep the public diagnostic functions used by the existing A2 probe.
 from ascend_devices import cards, card_models, device_snapshot, release_state, snapshot
 import checkpoints
@@ -28,7 +28,7 @@ def readable_file(path, root):
         return bool(stream.read(1))
 
 
-def check_weights(folder, *, check_headers=False):
+def check_weights(folder, *, check_headers=False, inventory=None):
     root = Path(folder).resolve()
     indexes = list(root.glob("*.safetensors.index.json")) or list(root.glob("pytorch_model*.bin.index.json"))
     if check_headers and len(indexes) > 1:
@@ -55,13 +55,17 @@ def check_weights(folder, *, check_headers=False):
             raise ValueError("分片权重缺少 *.safetensors.index.json 或 pytorch_model*.bin.index.json")
     if not files:
         raise ValueError("未找到模型权重（weights），需要 .safetensors 或 pytorch_model*.bin")
+    if inventory is not None:
+        names = sorted(str(path.relative_to(root)) for path in files)
+        check_numbered_shards(names)
+        inventory.extend(names)
     invalid = []
     size = 0
     for path in sorted(files):
         try:
             if readable_file(path, root):
                 if check_headers and path.suffix != ".safetensors":
-                    raise ValueError("W8A8 需要 safetensors 权重")
+                    raise ValueError("文件头检查需要 safetensors 权重")
                 size += checked_size(path) if check_headers else path.stat().st_size
                 continue
         except (OSError, ValueError, RuntimeError):
@@ -186,6 +190,8 @@ def inspect(row, name, env, archive, catalog=None):
         issues.append(f"镜像 {alias} 不可用（{reason}）。{hint}")
     if issues:
         raise Problems(issues)
+    if profile.get("weight_format") in ("modelslim", "w8a8_mxfp8"):
+        device_info["quantizationDescriptionSha256"] = case["quantization_description_sha256"]
     return dict(weightBytes=size, modelConfigSha256=case["model_config_sha256"],
                 checkpointQuantization=case["checkpoint_quantization"], imageRecipe=profile.get("image_recipe"),
                 **device_info, engine=case["engine"], image=image,

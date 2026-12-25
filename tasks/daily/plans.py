@@ -1,4 +1,5 @@
 """Compile suite inputs once on the host. No test code is imported during discovery."""
+from copy import deepcopy
 import hashlib
 import json
 from pathlib import Path, PurePosixPath
@@ -133,9 +134,11 @@ def launch_binding(case, bindings, env):
     selected = None
     fields = {"model", "variant", "tensor_parallel_size"}
     for entry in variants:
-        keys(entry, fields | {"image", "expert_parallel", "profile"}, "environment binding")
-        if not (fields <= set(entry) or set(entry) == {"model", "profile"}):
+        keys(entry, fields | {"image", "expert_parallel", "profile", "connector"}, "environment binding")
+        if not (fields <= set(entry) or set(entry) - {"connector"} == {"model", "profile"}):
             raise ValueError("Incomplete environment binding")
+        if "connector" in entry and entry["connector"] != case["connector"]:
+            continue
         if all(case.get(field) == entry.get(field) for field in fields):
             if selected is not None:
                 raise ValueError("Ambiguous environment binding")
@@ -184,9 +187,11 @@ def compile_case(root, suite, name, defaults=None, *, environment=None, bindings
         if isinstance(settings, dict):
             for key in ("engine_options", "expert_parallel", "image_recipe", "image", "base_image",
                         "npu_count", "tensor_parallel_size", "data_parallel_size", "quantization",
-                        "reasoning_parser", "kv_ns_ids"):
+                        "reasoning_parser", "kv_ns_ids", "weight_format", "transfer_mode"):
                 if key in settings:
                     case[key] = settings.pop(key)
+            if "checkpoint_directory" in settings:
+                case["checkpoint"] = {**case.get("checkpoint", {}), "directory": settings.pop("checkpoint_directory")}
             if "image_recipe" in case and (case["engine"] != "vllm_ascend"
                     or not isinstance(case["image_recipe"], str)
                     or not re.fullmatch("[0-9a-f]{40}", case["image_recipe"])):
@@ -322,7 +327,10 @@ def site_config(overrides):
     if not env_path.is_file():
         raise ValueError(f"缺少 {env_path}。请核对 environment 字段")
     env = read(env_path)
-    keys(env, {"model_root", "models", "checkpoints", "mooncake", "resources", "images", "profiles"}, "environment")
+    keys(env, {"model_root", "models", "checkpoints", "mooncake", "resources", "images", "profiles", "engines"},
+         "environment")
+    engines = env.get("engines", {})
+    keys(engines, set(ENGINES), "environment engines")
     if not isinstance(env.get("profiles", {}), dict):
         raise ValueError("Invalid environment profiles")
     resources = {**env["resources"], **cfg.get("resources", {})}
@@ -369,7 +377,13 @@ def site_config(overrides):
             profile = compile_case(root, suite, name, suite_defaults[suite], environment=cfg["environment"],
                                    bindings=bindings, env=env)
             tuning = profile.pop("resource_profile", {})
-            local = npu_policy.settings(profile["engine"], tuning, resources, cfg.get("resources", {}))
+            engine = profile["engine"]
+            defaults = engines.get(engine, {})
+            keys(defaults, {"base_image", "launch_env"}, f"engines.{engine}")
+            if "base_image" in defaults:
+                profile.setdefault("base_image", deepcopy(defaults["base_image"]))
+            local = npu_policy.settings(engine, tuning, resources, cfg.get("resources", {}),
+                                        engine_defaults=defaults)
             profile = npu_policy.bind(profile, {**resources, **local})
             model_path, source = checkpoints.locate(profile, model_root, cfg, env)
             row = dict(image=profile.pop("image"), model=model_path, model_source=source, **local,

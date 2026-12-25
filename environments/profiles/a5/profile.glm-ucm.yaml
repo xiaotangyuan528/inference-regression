@@ -1,0 +1,24 @@
+# Single-node trial. The published GLM-5.3 ModelSlim reference uses TP16.
+image: sglang-ucm
+npu_count: 8
+tensor_parallel_size: 8
+shm_size: 512g
+checkpoint_directory: GLM-5.3-w8a8
+weight_format: modelslim
+quantization: modelslim
+# The W8A8 reference has 711.57 GiB in 182 weight shards. At TP8 the mean is just under
+# 89 GiB per rank before activations and KV. This is an admission floor, not a fit guarantee.
+min_free_hbm_mb: 91136
+mem_fraction_static: 0.85
+engine_options:
+  attention_backend: ascend
+  dtype: bfloat16
+  page_size: 128
+  chunked_prefill_size: 4096
+  max_prefill_tokens: 4096
+  max_running_requests: 1
+  disable_shared_experts_fusion: true
+  watchdog_timeout: 1800
+launch_env:
+  HCCL_BUFFSIZE: "1000"
+  PYTORCH_NPU_ALLOC_CONF: "expandable_segments:True"

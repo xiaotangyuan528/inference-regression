@@ -36,7 +36,9 @@ class Matrix(unittest.TestCase):
     def profile(self, n):
         kind = {1: "deepseek_v41", 3: "glm5_next", 4: "deepseek_v41", 5: "glm_moe_dsa"}[n]
         config = {"model_type": kind}
-        if n == 1:
+        if n == 3:
+            config["text_config"] = dict(model_type="glm5_next_text", num_hidden_layers=45, hidden_size=4096)
+        if n in (1, 4):
             config["text_config"] = dict(model_type="deepseek_v41_text", num_hidden_layers=40, hidden_size=5120)
         if n == 5:
             config.update(num_hidden_layers=78, hidden_size=6144)
@@ -48,7 +50,7 @@ class Matrix(unittest.TestCase):
                                    {"kv_connector_extra_config": {"UCM_CONFIG_FILE": "ucm.yaml"}}, self.env)
 
     def test_checkpoint_shape_is_bound_to_the_language_stack(self):
-        for n in (1, 5):
+        for n in (1, 3, 4, 5):
             case = self.profile(n)
             self.assertRegex(case["model_config_sha256"], "[a-f0-9]{64}")
             path = self.root / "config.json"
@@ -258,7 +260,8 @@ class Matrix(unittest.TestCase):
             a.wait(a.submit_offload([]))
             with self.assertRaises(RuntimeError):
                 a.wait(a.submit_prepared_load_layer([["bad"]], 0))
-            self.assertFalse(events.exists())
+            self.assertEqual(events.read_text().splitlines(), ["direct-io-error"])
+            events.unlink()
             a.wait(a.submit_offload(["ok"]))
             for i in range(2):
                 a.wait(a.submit_prepared_load_layer([[1], [2]], i))

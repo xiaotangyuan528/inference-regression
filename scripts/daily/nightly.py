@@ -233,7 +233,7 @@ def batch_limits(rows, cfg):
 
 
 def batch(config, folder, env, check=False, *, probe_connections=False, shared=False,
-          replay_wheel=None, options=None):
+          replay_wheel=None, options=None, trial_github_clock=False):
     options = options or run_options.Selection(shared=shared, version=replay_wheel or "", wheel_only=bool(replay_wheel))
     env = dict(env)
     result = {"batch": folder.name, "mode": "check" if check else "unknown",
@@ -254,10 +254,18 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
             result["trialGroup"] = options.group
         cfg = options.configure(config, raw)
         use_nightly = nightly_wheel.enabled(env) and not (options.local or options.version)
+        if trial_github_clock and not (use_nightly and options.shared and len(options.cases) == 1):
+            raise ValueError("GitHub 取包日仅适用于共享单用例 Nightly 试跑")
+        selection_time = result["started"]
         if use_nightly:
-            result["selection"] = dict(source="nightly", businessDate=nightly_contract.business_date(result["started"]))
             result["artifactProvider"] = "nightly"
             nightly_wheel.check_policy(env, cfg.get("environment"))
+            if trial_github_clock:
+                selection_time = nightly_wheel.trial_timestamp(env)
+                result["selectionClock"] = {"source": "github", "epoch": selection_time}
+                print("TRIAL_NIGHTLY_DATE=" + nightly_contract.business_date(selection_time)
+                      + " CLOCK=github", flush=True)
+            result["selection"] = dict(source="nightly", businessDate=nightly_contract.business_date(selection_time))
         mode = plans.execution_mode(cfg)
         if check:
             result["executionMode"] = mode
@@ -357,7 +365,7 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
         kinds = {result["artifacts"][name] for name in available}
         if kinds:
             result.update(candidate_inputs.select(options, kinds, env, folder, cfg, check, pins,
-                                                 started=result["started"],
+                                                 started=selection_time,
                                                  timed=bool(result.get("host", {}).get("triggerUnit"))))
             public_downloads.filter_selection(result, pins)
             if options.version and options.manifest:
@@ -536,6 +544,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("config", type=Path, nargs="?", default=plans.DEFAULT)
     run_options.arguments(parser)
+    parser.add_argument("--trial-github-clock", action="store_true",
+                        help="共享单用例试跑按 GitHub 响应对应的北京时间取 Nightly，离线预览仍使用主机时间")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true")
     mode.add_argument("--plan", action="store_true", help="Inspect the suite offline, without Docker or credentials")
@@ -582,7 +592,7 @@ def main():
         folder = Path(tempfile.mkdtemp(prefix="batch.", dir=archive))
         print("BATCH_REPORT=" + str(folder / "summary.json"), flush=True)
         code = batch(args.config, folder, env, args.check, probe_connections=args.check,
-                     options=options)
+                     options=options, trial_github_clock=args.trial_github_clock)
         if args.check:
             describe_check(folder, env)
             return code
