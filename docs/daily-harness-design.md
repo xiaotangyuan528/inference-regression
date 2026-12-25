@@ -4,6 +4,12 @@
 
 ## 01 目标与当前进展
 
+### 2026-12-25　A5 上 TC-04 成品构建完成
+
+现场构建目录为 `/home/kv-images.ZGzmRJla`，TC-04 成品为 `sha256:f06603e5ec8374920db1cea768fdd8499e229152ad781f2055857dec6763cd4b`。构建日志显示 RDMA 依赖安装完成、Store 层构建成功并返回 `IMAGE_READY=1`。仍需验证成品单卡探测、模型启动、写入与重启回读。[复用命令](a5-trials.md#复用-12-月-25-日的-tc-04-成品)通过本机启动包进入 `manual_trial.py → nightly.py → Docker → Script`。隔离 Linux 环境使用公开启动包与真实 rc4 归档，模拟设备、Docker 和引擎，已核对正式任务忙时退出、启动包损坏时停止、复用成品不重建镜像与临时 Master 清理。未将模拟结果作为实机或 DSH 通过凭据。
+
+[A5 上次正式排期](https://github.com/xiaotangyuan528/inference-regression/blob/edf359894954d0b9fe6ce63a8e3630361b66f88a/docs/a5-ucm-daily.md#L140-L150)为北京时间每日 03:00，Script 依次执行 TC-02 和 TC-01。TC-03 目前只有独立实跑记录。准备镜像和独立试跑均不修改该站点的指派、定时器或取包策略。
+
 ### 2026-12-25　A5 五组模型核对与 Mooncake 正式接入边界
 
 [模型检查入口](../scripts/daily/inspect_models.py)从用例清单编译所有配置，只读取站点的环境与模型路径。检查主模型规格、量化描述、分词器、索引和 safetensors 文件头。TC-01 和 TC-04 分别核对引擎要求，复用同一目录的分片扫描。任何一组不完整都会继续检查其余组。该入口不分配设备，不触发 Workflow，也不将文件检查计为功能通过。

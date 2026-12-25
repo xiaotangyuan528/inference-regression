@@ -72,7 +72,7 @@ TC-04 和 TC-05 共用 [SGLang 昇腾镜像](https://ascend.github.io/sglang/) �
 
 ## 一次准备 TC-05 和 TC-04 的镜像
 
-在已配好站点证书和代理的 A5 宿主机以 root 运行。与模型传输可并行。此处按已发布的 20261225.1 版本脚本保留构建命令。该版本与 20261225.2 的基础镜像和构建配方一致。试跑请用 20261225.2 启动包配合成品 ID，才能检查 C8 标记。后台任务仅调用 `--prepare-image`，不读权重、不占用 NPU，不启动 Master，不取本日 Wheel。TC-05 和 TC-04 的成品分开生成，任一组失败仍会尝试另一组。已缓存的工具归档必须通过独立摘要校验才能复用，缺失时自动获取。
+在已配好站点证书和代理的 A5 宿主机以 root 运行。与模型传输可并行。此处按已发布的 20261225.1 版本脚本保留构建命令。该版本与 20261225.2 的基础镜像和构建配方一致。TC-05 请用 20261225.2 启动包配合成品 ID，才能检查 GLM 权重的 C8 标记。TC-04 使用 DeepSeek FP8，可以直接复用 20261225.1 的启动包。后台任务仅调用 `--prepare-image`，不读权重、不占用 NPU，不启动 Master，不取本日 Wheel。TC-05 和 TC-04 的成品分开生成，任一组失败仍会尝试另一组。已缓存的工具归档必须通过独立摘要校验才能复用，缺失时自动获取。
 
 ```bash
 systemd-run --expand-environment=no --collect --unit=kvclient-a5-images -p EnvironmentFile=/etc/ucm-daily/daily.env -p UMask=0077 /bin/bash -eu -c '
@@ -86,6 +86,23 @@ journalctl -u kvclient-a5-images.service -n 30 -f -o cat
 ```
 
 使用打印的 `IMAGE_WORK` 找到 `images.txt`、两份启动包及各自的日志。`tc05 sha256:…` 和 `tc04 sha256:…` 分别代表两组的成品。若有 `BUILD_FAILED`，查看对应组的日志。下一次仅保留要重试的用例名。构建成功只证明镜像准备完成，后续以各自的 `--image` 逐组试跑。
+
+### 复用 12 月 25 日的 TC-04 成品
+
+本节只适用于保留 `/home/kv-images.ZGzmRJla` 的 A5。其他站点用本机 `images.txt` 和相应版本的启动包。该站点日志确认 Docker 构建成功，`IMAGE_READY=1` 只表示准备完成。启动前避开每日任务时段，逐组试跑。此命令先核对启动包，复用本机成品，单卡探测通过后使用共享八卡、独立的 Mooncake Master 和固定的 rc4 插件。
+
+```bash
+systemd-run --collect --unit=kvclient-a5-trial --expand-environment=no -p EnvironmentFile=/etc/ucm-daily/daily.env -p UMask=0077 /bin/bash -eu -c '
+cd /home/kv-images.ZGzmRJla
+cat images.txt
+case $(systemctl show -p ActiveState --value kvclient-daily.service) in inactive|failed) ;; *) echo "每日看护忙，暂不试跑"; exit 2;; esac
+echo "bec6b9253805d913b0904dbc39895b164ea675c14c2b19d2f4baecafc3df3a95  run-tc04.pyz" | sha256sum -c -
+exec /usr/bin/python3 -I -B -u run-tc04.pyz --image sha256:f06603e5ec8374920db1cea768fdd8499e229152ad781f2055857dec6763cd4b --model /home/models/DeepSeek-V4.1-Flash/deepseek-ai/DeepSeek-V4___1-Flash
+'
+journalctl -u kvclient-a5-trial.service --since '2 minutes ago' -f -o cat
+```
+
+查看日志时按 Ctrl+C 不会终止服务。请核对本次 `TRIAL_WORK`、`DEVICE_PROBE=ready`、`RUN_ID`、最终状态以及写入和回读两份报告。构建目录保留在本机，报告位于新的试跑目录。独立验证不会把 TC-04 加入正式任务。
 
 ## A5 后台验证
 
