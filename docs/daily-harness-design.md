@@ -14,6 +14,8 @@ Linux 离线回归通过 528 项 Python 和 17 项 Node 测试，Script 回环�
 
 [独立试跑版 20261226.1](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc03-05-a5-20261226.1) 固定框架 [`55749169a252`](https://github.com/xiaotangyuan528/inference-regression/commit/55749169a252e8f4c453989e3ce690c4148c80c2)。从公开地址重新下载并核对了 4 份启动包和 SHA-256 清单。Linux 隔离环境完成 40 个启动包场景，覆盖新建和复用镜像。批量准备在任一组下载失败时仍能完成另一组。A5 现场的 `kvclient-sg-base-1224.service` 已校验并导入 22 层 ARM64 镜像 `9991f8099c5b`。当时另有任务运行，单卡编译检查被跳过。下一步使用[独立试跑命令](a5-trials.md#a5-上从单卡检查到完整试跑)，从基础镜像开始检查。
 
+**与组装分支的离线兼容性**　在隔离的 Linux 临时副本里，以 [组装分支 `75df695`](https://github.com/xiaotangyuan528/inference-regression/commit/75df6956592c6bfbd58351659a27a41cd18a056c) 为底，预演 [`56ec0a1` 到 `071c088` 的代码、配置和测试差异](https://github.com/xiaotangyuan528/inference-regression/compare/56ec0a151aae2b58be84b5d3a17059193b12de71...071c088fc8c7b3242ca22f2349ebc32e0cc0a5c7)。`scripts/daily/manual_trial.py` 的导入处需同时保留 `workspace`、`ENGINES` 和 `device_requirements`。预览仍为 Script，顺序 TC-02 → TC-01 → TC-03，TC-04 和 TC-05 均未启用。`scripts/check-daily-offline.sh --dsh` 通过 627 项 Python 和 17 项 Node 测试，Script 回环和两组 DSH 回环均通过。此次预演没有合并分支或更新站点。
+
 ### 2026-12-25　SGLang 昇腾 MoE 通信与单卡预检
 
 A5 独立 Script 批次 `batch.any1vi7x` 的运行 `09c13eac-3fcb-4da9-817b-31978451ed27` 在首次启动中断。已进入语言模型的 MoE 初始化，首个异常是 `ModuleNotFoundError: No module named 'deep_ep'`。镜像 `056056fd6858` 和 Mooncake 插件保持不变。详见[批次证据和后端选择](a5-trials.md#moe-通信后端与镜像依赖)。
