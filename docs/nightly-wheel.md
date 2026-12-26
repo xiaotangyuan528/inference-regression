@@ -6,7 +6,7 @@
 
 ## 最短操作路径
 
-从[看护框架下载页](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261226.1)取得 [install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261226.1/install.py) ，新装与升级共用同一入口。按可信摘要校验后使用。
+从[看护框架下载页](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261226.2)取得 [install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261226.2/install.py) ，新装与升级共用同一入口。按可信摘要校验后使用。
 
 ### 先验证取包
 
@@ -97,7 +97,7 @@ bash /opt/inference-regression/deploy/daily/tc02.sh nightly-window 18000 600
 
 命令打印 `WINDOW_BACKUP` 后只更新本站 `nightly.json` 的 `build_wait_seconds` 和 `build_poll_seconds`，重复执行相同设置不会重复备份。恢复原值可用原来的设置重新运行，或在服务空闲时恢复备份。调整等待窗口不会改变现有排期。手动执行和预检不等待发包。
 
-定时选择只认本批开始时的北京时间日期和指定机型。包未发布、发布任务尚在运行、临时网络故障或有明确恢复时间的限流都在同一窗口内重试。认证失败、权限不足、证书或摘要不符直接停止。若窗口结束仍未拿到合格包，依赖这份 Wheel 的用例记为 `incomplete`，不回退旧包。取到当天最高序号并验证后，同批 Wheel 用例共用这一份制品。混合批次的 Mooncake 用例仍可独立执行，详见 [A5 正式三用例](a5-ucm-daily.md#正式三用例站点)。
+定时选择只认本批开始时的北京时间日期和指定机型。包未发布、发布任务尚在运行、临时网络故障或有明确恢复时间的限流都在同一窗口内重试。认证失败、权限不足、证书或摘要不符直接停止。若窗口结束仍未拿到合格包，依赖这份 Wheel 的用例记为 `incomplete`，不回退旧包。取到当天最高序号并验证后，同批 Wheel 用例共用这一份制品。混合批次的 Mooncake 用例仍可独立执行，详见 [A5 正式四用例](a5-ucm-daily.md#正式四用例站点)。
 
 出包方仍可独立使用 `dispatch_nightly.py --run`。A5 无需另设定时器。手动 Nightly 留空 `daily_date` 会允许另发一版，仅用于明确要求重建的情况。A5 只读账号不需要出包权限。
 

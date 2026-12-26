@@ -1,14 +1,17 @@
 # A5 每日看护
 
-## 正式三用例站点
+## 正式四用例站点
 
-已部署的 A5 使用[正式清单](../config/sites/a5-daily.json)。共享八卡按以下顺序串行使用，每组都有独立容器、模型、FAKE 目录、日志与断言。通用套件和原双用例配置保持兼容。
+本版 A5 使用[正式清单](../config/sites/a5-daily.json)。共享八卡按以下顺序串行使用，每组独立创建容器，只读挂载模型，分别保存 FAKE 文件、日志与断言。通用套件和原双用例配置保持兼容。
 
 | 顺序 | 模型 | 依赖 | 缓存方式 |
 |---|---|---|---|
 | TC-01 | DeepSeek-V4.1-Flash | 当日 A5 Nightly Wheel | 整 Block |
 | TC-02 | MiniMax-M2.7 W8A8 | 同批同摘要的 Wheel | 逐层 |
 | TC-03 | GLM-5.3-Flash W8A8_MXFP8 | Mooncake 插件 0.1.0rc4 和受管 Master | 逐层 |
+| TC-04 | DeepSeek-V4.1-Flash FP8 | 同批同摘要的 Mooncake 插件和独立 Master | SGLang 整 Block 写入与重启预取 |
+
+TC-04 使用独立验证通过的成品镜像 `540e82f841f3`。模型目录与 TC-01 共用，只读挂载。每个用例独立安装并记录结果。四组的容器时限加等包窗口共 56,400 秒，低于现有 72,000 秒服务上限。
 
 在现有补偿调度已启用、看护和联调空闲的 A5 上，用 root 下载并核对[当前升级包](tc02-download.md#更新已有站点)。在其下载目录内执行以下命令。只升级双用例站点时沿用下节步骤。
 
@@ -17,7 +20,9 @@
 /usr/bin/python3 -I -B -u /opt/inference-regression/deploy/daily/beijing_schedule.py apply-a5
 ```
 
-第一步核对原绑定、模型和镜像，按清单补齐 TC-03 并设置顺序。已有用例不会被静默移除，站点凭据、代理、证书和资源设置保留。第二步切换[已安装的补偿调度](beijing-schedule.md)，本轮先核对北京时间 2026-12-26 13:00。两步分别输出 `UPGRADE_BACKUP` 与 `CLOCK_BACKUP`，请留在本机。调度应用失败时检查原服务和目标时间，代码及站点升级与调度切换是两次独立操作。需要整体退回时，在服务空闲时按配套备份恢复原提交、`nightly.json`、`daily.env` 和调度器及单元文件，再重载并核对原排期。
+已在三组版排好同一时段的站点，只执行第一行的升级命令（去掉末尾 `&&`），再用 `python3 /opt/inference-regression/deploy/daily/beijing_schedule.py status` 确认时间。无需重启正在等待的调度服务。
+
+第一步核对原绑定、模型和镜像，按清单补齐缺少的用例并设置顺序。已有用例不会被静默移除，站点凭据、代理、证书和资源设置保留。第二步切换[已安装的补偿调度](beijing-schedule.md)，本轮先核对北京时间 2026-12-26 13:00。两步分别输出 `UPGRADE_BACKUP` 与 `CLOCK_BACKUP`，请留在本机。调度应用失败时检查原服务和目标时间，代码及站点升级与调度切换是两次独立操作。需要整体退回时，在服务空闲时按配套备份恢复原提交、`nightly.json`、`daily.env` 和调度器及单元文件，再重载并核对原排期。
 
 正式服务用 Script，不访问 DSH 模型网关。只在明确启用补包时，正式定时批次可以为缺失的当日 Wheel 补触发一次。等待期间按清单顺序执行，超时后继续独立的 Mooncake 组。对显存回收有延迟的共享卡，在交接时按需等待并重新预检。任一组失败均保留该组证据。详见[组装和隔离规则](daily-assembly-review.md)。
 
@@ -27,7 +32,7 @@ journalctl -u kvclient-beijing-clock.service -u kvclient-daily.service --no-page
 python3 /opt/inference-regression/daily.py report --verify --service
 ```
 
-按 `BATCH_REPORT` 核对本次业务日期及批次。默认目录为 `/home/kvclient-daily/YYYY-MM-DD/daily-HHMMSS-随机串/`，历史平铺报告仍可查询。需要指定已有批次时加 `--batch batch.批次后缀`。核对 `trial=false`、实际顺序、三组功能证据与资源释放、`caseStatus=passed` 和 `serviceExitCode=0`。仅看到 `verified` 不能判定业务通过。
+按 `BATCH_REPORT` 核对本次业务日期及批次。默认目录为 `/home/kvclient-daily/YYYY-MM-DD/daily-HHMMSS-随机串/`，历史平铺报告仍可查询。需要指定已有批次时加 `--batch batch.批次后缀`。核对 `trial=false`、实际顺序、四组功能证据与资源释放、`caseStatus=passed` 和 `serviceExitCode=0`。仅看到 `verified` 不能判定业务通过。
 
 ## 双用例兼容配置
 

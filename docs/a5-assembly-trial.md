@@ -1,6 +1,6 @@
 # A5 混合制品与用例隔离验收
 
-本页复现独立联调的 TC-02 → TC-01 → TC-03。另见[正式站点](a5-ucm-daily.md#正式三用例站点)，正式顺序为 TC-01 → TC-02 → TC-03。
+本页复现独立联调的 TC-02 → TC-01 → TC-03。另见[正式站点](a5-ucm-daily.md#正式四用例站点)，正式顺序为 TC-01 → TC-02 → TC-03 → TC-04。
 
 使用[独立试跑包](https://github.com/xiaotangyuan528/inference-regression/releases/tag/a5-assembly-20261226.1)和[包内指派](../config/trials/a5-assembly.json)。代码提交为 `e9e34b66a1231c5748b68c5edbe4a1ab7998274e`。现有正式站点仍在北京时间 03:00 执行 TC-02 → TC-01。独立试跑不会升级 `/opt/inference-regression`、修改 `/etc/ucm-daily`、调整主机时钟或改变正式排期。
 
