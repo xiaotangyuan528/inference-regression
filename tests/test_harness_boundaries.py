@@ -41,8 +41,31 @@ class SuiteCopy(unittest.TestCase):
             status = nightly.preview(self.path, options=run_options.Selection(**selection))
         return status, json.loads(output.getvalue())
 
+    def test_new_case_reuses_sglang_mooncake_without_a_new_binding_or_workflow(self):
+        shutil.copytree(self.suite / "TC-04", self.suite / "TC-90")
+        self.change("TC-90/case.yaml", id="TC-90")
+        site = plans.read(plans.ROOT / "config/sites/a5-daily.json")
+        site.update(test_root=str(self.root), enabled_cases=["TC-90"])
+        for mode in ("script", "dsh"):
+            cfg = plans.site_config(dict(site, mode=mode))
+            self.assertEqual(cfg["errors"], {})
+            self.assertEqual(cfg["enabled_cases"], ["TC-90"])
+            row = cfg["cases"]["TC-90"]
+            original = cfg["cases"]["TC-04"]
+            for field in ("image", "model", "launch_env", "devices"):
+                self.assertEqual(row[field], original[field])
+            for field in ("workflow", "engine_options", "acceptance", "transfer_mode", "checkpoint"):
+                self.assertEqual(row["profile"][field], original["profile"][field])
+            self.assertEqual(row["profile"]["id"], "TC-90")
+            self.assertEqual(row["profile"]["transfer_mode"], "direct_prefetch")
+            self.assertEqual(row["image"], "sglang-mooncake")
+        legacy = plans.site_config(dict(self.cfg, environment="a2"))["cases"]["TC-04"]
+        self.assertEqual(legacy["profile"]["max_model_len"], 4096)
+        self.assertNotIn("weight_format", legacy["profile"])
+        self.assertNotIn("DEEPEP_HCCL_BUFFSIZE", legacy.get("launch_env", {}))
+
     def test_new_case_inherits_engine_without_model_or_connector_binding(self):
-        # Inject a synthetic engine default. Production A5 pins only accepted profiles.
+        # Inject an engine default to check that the base is not copied into case definitions.
         read = plans.read
 
         def engine_default(path, *args, **kwargs):

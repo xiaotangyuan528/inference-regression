@@ -333,7 +333,8 @@ class Nightly(unittest.TestCase):
         if not shape and existing.is_file() and json.loads(existing.read_bytes()).get("model_type") == model["model_type"]:
             # A second engine sharing a model must not erase the original, more specific fixture.
             return
-        if variant == "fp8" or case.get("quantization") == "deepseek_v4_fp8":
+        if (variant == "fp8" or case.get("quantization") == "deepseek_v4_fp8"
+                or case.get("weight_format") == "deepseek_fp8"):
             model.update(quantization_config=dict(quant_method="fp8"))
         if case.get("weight_format") == "w8a8_mxfp8":
             method = "W8A8_MXFP8"
@@ -394,6 +395,8 @@ class Nightly(unittest.TestCase):
                 (output / (task + "-engine.log")).write_bytes(raw.encode())
                 evidence.update(callbacks=cache_evidence.range_events(raw), engine_log_span=[0, len(raw.encode())])
                 observed.update(metrics={cache_evidence.EXTERNAL: 3})
+            if case.get("transfer_mode") == "direct_prefetch":
+                evidence.update(callbacks=["prefetch-save" if task == "write" else "prefetch-load"])
             nightly.save(folder / "io.json", evidence)
             nightly.save(folder / "observations.json", observed)
         self.write_model(case, Path(env["UCM_MODEL"]), env["UCM_DAILY_MODEL_VARIANT"])
@@ -407,6 +410,9 @@ class Nightly(unittest.TestCase):
             if profile.get("transfer_mode") == "layerwise_ranges":
                 import connector_adapters
                 argv += connector_adapters.vllm_transfer(profile, output, {}, {})
+            if profile.get("transfer_mode") == "direct_prefetch":
+                import engine_adapters
+                argv = engine_adapters.sglang(profile, output, [], {}, {})
             if "kv_ns_ids" in profile:
                 import fake_store
                 import launch_case

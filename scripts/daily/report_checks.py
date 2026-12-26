@@ -19,7 +19,7 @@ def verify_sample(output, profile, node, question, directory, report):
             or actual["observations"].get("checks") != report["checks"]):
         raise ValueError("Invalid question, answer or cache observations")
     if node.action in ("write", "readback"):
-        if profile.get("weight_format"):
+        if profile.get("weight_format") or profile.get("transfer_mode") == "direct_prefetch":
             events = actual["io"].get("callbacks")
             if cache_evidence.callback_error(profile, node.action, events):
                 raise ValueError("Archived transfer callbacks do not prove completion")

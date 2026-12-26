@@ -8,6 +8,7 @@ from matrix import plans
 import npu_policy
 import checkpoints
 from engine_adapters import required_flags
+from connector_adapters import direct_linker
 from scenarios import engine_logs
 import releases
 from report_checks import verify_assertions
@@ -28,7 +29,14 @@ def verify_transfer(args, profile, phase):
             raise ValueError(f"{phase} missing or ambiguous {flag}")
         return args[args.index(flag) + 1]
 
-    if profile.get("transfer_mode") == "layerwise_ranges":
+    if profile.get("transfer_mode") == "direct_prefetch":
+        keys = [arg.split("=", 1)[0] for arg in args]
+        if (keys.count("--enable-unified-cache-external-linker") != 1
+                or "--enable-unified-cache-external-linker" not in args or "--enable-hierarchical-cache" in keys
+                or value("--unified-cache-external-linker-backend") != "dynamic"
+                or json.loads(value("--unified-cache-external-linker-config")) != direct_linker(profile, {})):
+            raise ValueError(f"{phase} SGLang Mooncake prefetch mismatch")
+    elif profile.get("transfer_mode") == "layerwise_ranges":
         config = json.loads(value("--kv-transfer-config"))
         if config != {"kv_connector": "AscendStoreConnector",
                       "kv_role": "kv_both", "kv_connector_extra_config": {
@@ -43,7 +51,7 @@ def verify_engine_args(run, profile):
     if memory:
         checks.append((memory, "显存"))
     checks.extend(required_flags(profile))
-    if not checks and profile.get("transfer_mode") != "layerwise_ranges":
+    if not checks and profile.get("transfer_mode") not in ("layerwise_ranges", "direct_prefetch"):
         return
     for phase in engine_logs(profile):
         args = json.loads((run / "output" / (phase + "-argv.json")).read_text())

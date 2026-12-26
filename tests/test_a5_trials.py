@@ -1,5 +1,9 @@
 """A5 single-case contracts. All fixtures are synthetic. No device, engine or network needed."""
+from concurrent.futures import Future
 from contextlib import redirect_stdout
+import os
+import runpy
+from types import SimpleNamespace
 import io
 import json
 from pathlib import Path
@@ -11,6 +15,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/daily"))
 import manual_trial
+import matrix
 import mooncake_fixture
 import cache_evidence as evidence
 import case_config
@@ -79,6 +84,155 @@ class A5Trial(unittest.TestCase):
         a2 = site(environment="a2")
         for name in NAMES:
             self.assertNotIn("weight_format", a2["cases"][name]["profile"])
+
+    def test_sglang_prefetch_is_audited_on_both_starts(self):
+        output = self.root / "output"
+        output.mkdir()
+        profile = dict(self.row("TC-04")["profile"], model_path="/models/daily")
+        args = engine_adapters.sglang(profile, output, [], {}, {})
+        flag = "--unified-cache-external-linker-config"
+        linker = json.loads(args[args.index(flag) + 1])
+        self.assertEqual(linker["linker_extra_config"], {"load_mode": "prefetch"})
+        self.assertEqual(linker["prefetch_policy"], "wait_complete")
+        for stage in ("write", "readback"):
+            (output / f"{stage}-engine-argv.json").write_text(json.dumps(args))
+        case_evidence.verify_engine_args(self.root, profile)
+        for stage in ("write", "readback"):
+            path = output / f"{stage}-engine-argv.json"
+            changed = args.copy()
+            changed[args.index(flag) + 1] = json.dumps(dict(linker, load_mode="layer_wise"))
+            for bad in (changed, args + [flag, "{}"], args + ["--enable-hierarchical-cache"],
+                        [a for a in args if a != "--language-model-only"]):
+                path.write_text(json.dumps(bad))
+                with self.assertRaisesRegex(ValueError, stage):
+                    case_evidence.verify_engine_args(self.root, profile)
+            path.write_text(json.dumps(args))
+
+    def test_moe_buffer_is_separate_from_default_and_scoped_to_the_profile(self):
+        key = "DEEPEP_HCCL_BUFFSIZE"
+        inputs = {key: "3000", "HCCL_BUFFSIZE": "512",
+                  "UCM_DAILY_WHEEL_BASE": "https://example.org/wheel",
+                  "UCM_DAILY_MOONCAKE_BASE": "https://example.org/plugin",
+                  "UCM_DAILY_MC_SHA": "c" * 40, "UCM_DAILY_SDK_SHA": "d" * 40}
+        for mode in ("script", "dsh"):
+            cfg = site(mode)
+            for name, row in cfg["cases"].items():
+                effective = {**cfg["defaults"], **row, "mooncake": "/tmp/mooncake.json"}
+                env = matrix.case_environment(name, effective, inputs)
+                if name == "TC-04":
+                    self.assertEqual((env["HCCL_BUFFSIZE"], env[key]), ("256", "1800"))
+                    self.assertEqual(row["launch_env_source"][key], "profile")
+                else:
+                    self.assertNotIn(key, env)
+        self.assertEqual(inputs[key], "3000")
+        row = dict(self.row("TC-04"), mooncake="/tmp/mooncake.json")
+        for bad in ("0", "-1", "1800m", "20\n", "9; exit", True):
+            with self.subTest(value=bad), self.assertRaisesRegex(ValueError, "launch_env"):
+                matrix.case_environment("TC-04", dict(row, launch_env={key: bad}), inputs)
+
+    def test_sglang_text_loading_is_an_explicit_profile_choice(self):
+        for mode in ("script", "dsh"):
+            cases = site(mode)["cases"]
+            for name, row in cases.items():
+                tokens = engine_adapters.engine_options(row["profile"])
+                self.assertEqual(tokens.count("--language-model-only"), int(name == "TC-04"))
+            other = cases["TC-05"]["profile"]
+            # No dependency on case ID, model or connector in the option renderer.
+            for key in ("language_model_only", "disable_multimodal"):
+                profile = dict(other, engine_options={key: True})
+                self.assertEqual(engine_adapters.engine_options(profile), ["--" + key.replace("_", "-")])
+            for invalid in ("true", 1, None):
+                with self.assertRaisesRegex(ValueError, "language_model_only"):
+                    engine_adapters.engine_options(dict(other, engine_options={"language_model_only": invalid}))
+
+    def test_moe_backend_follows_the_engine_profile_in_both_modes(self):
+        for mode in ("script", "dsh"):
+            cases = site(mode)["cases"]
+            profile = cases["TC-04"]["profile"]
+            tokens = engine_adapters.engine_options(profile)
+            self.assertEqual(tokens[tokens.index("--moe-a2a-backend") + 1], "ascend_ops")
+            self.assertEqual(json.loads(tokens[tokens.index("--moe-ascend-ops-config") + 1]),
+                             {"prefill": "allgather", "decode": "low_latency"})
+            self.assertEqual(tokens[tokens.index("--speculative-algorithm") + 1], "DSPARK")
+            self.assertEqual(tokens[tokens.index("--ep-size") + 1], "8")
+            other = cases["TC-05"]["profile"]
+            self.assertNotIn("--moe-a2a-backend", engine_adapters.engine_options(other))
+            backend = {"moe_a2a_backend": "deepep"}
+            self.assertEqual(engine_adapters.engine_options(dict(other, engine_options=backend)),
+                             ["--moe-a2a-backend", "deepep"])
+            with self.assertRaisesRegex(ValueError, "tensor_parallel_size"):
+                engine_adapters.engine_options(dict(other, engine_options=profile["engine_options"]))
+            self.assertEqual(engine_adapters.engine_options(dict(other, tensor_parallel_size=8,
+                             engine_options=profile["engine_options"])), tokens)
+
+    def test_mooncake_only_completed_full_transfers_are_counted(self):
+        class Direct:
+            load_mode = "prefetch"
+
+            def __init__(self):
+                self.storage = SimpleNamespace(batch_set_v2=self.write)
+
+            def write(self, transfers, extra_info):
+                if isinstance(self.results, Exception):
+                    raise self.results
+                return self.results
+
+            def prefetch(self, transfers):
+                return self.task
+
+            def pop_completed_offload(self):
+                return self.saved
+
+        log = self.root / "events"
+        path = ROOT / "tasks/daily/daily_mooncake_linker.py"
+        module = "sglang.srt.mem_cache.storage.mooncake_store.mooncake_direct_linker"
+        with patch.dict(sys.modules, {module: SimpleNamespace(MooncakeDirectLinker=Direct)}), \
+                patch.dict(os.environ, DAILY_IO_EVENTS=str(log)):
+            obj = runpy.run_path(str(path))["DailyMooncakeLinker"]()
+            obj.stats = {"offload": 0}
+            obj.saved = False
+            self.assertFalse(obj.pop_completed_offload())
+            for finish in (lambda task: task.cancel(), lambda task: task.set_result(False),
+                           lambda task: task.set_exception(RuntimeError())):
+                obj.task = Future()
+                self.assertIs(obj.prefetch([1]), obj.task)
+                finish(obj.task)
+            failed = log.read_text().splitlines()
+            self.assertEqual(failed, ["prefetch-save-error"] + ["prefetch-load-error"] * 3)
+            log.unlink()
+            obj.task = None
+            self.assertIsNone(obj.prefetch([1]))
+            obj.saved = True
+            self.assertTrue(obj.pop_completed_offload())
+            self.assertFalse(log.exists(), "A non-owner can acknowledge a no-op offload")
+            obj.stats["offload"] = 1
+            self.assertTrue(obj.pop_completed_offload())
+            self.assertTrue(obj.pop_completed_offload())
+            self.assertFalse(log.exists(), "SGLang can count an empty offload as successful")
+            batch = [SimpleNamespace(name="kv", keys=["a", "b"]), SimpleNamespace(name="index", keys=["i"])]
+            for obj.results in ({}, {"kv": [True, True]}, {"kv": [True], "index": [True]},
+                                {"kv": [True, True], "index": [False]}, {"kv": [], "index": [True]}):
+                self.assertIs(obj.storage.batch_set_v2(batch, None), obj.results)
+                self.assertEqual(log.read_text().splitlines(), ["prefetch-save-error"])
+                log.unlink()
+            obj.results = RuntimeError("injected write failure")
+            with self.assertRaisesRegex(RuntimeError, "injected write failure"):
+                obj.storage.batch_set_v2(batch, None)
+            self.assertEqual(log.read_text().splitlines(), ["prefetch-save-error"])
+            log.unlink()
+            obj.results = {"kv": [True, True], "index": [True]}
+            self.assertIs(obj.storage.batch_set_v2(batch, extra_info=None), obj.results)
+            obj.task = Future()
+            obj.prefetch([1])
+            self.assertEqual(log.read_text().splitlines(), ["prefetch-save"])
+            obj.task.set_result(True)
+            self.assertEqual(log.read_text().splitlines(), ["prefetch-save", "prefetch-load"])
+            case = self.row("TC-04")["profile"]
+            for stage, event in (("write", "prefetch-save"), ("readback", "prefetch-load")):
+                callbacks = [event, event + "-error"]
+                self.assertTrue(evidence.callback_error(case, stage, callbacks))
+                checks, _ = evidence.assess(case, stage, {}, "", callbacks, ["x.bin"], self.root)
+                self.assertFalse(checks["no_cache_errors"])
 
     def test_model_identity_and_missing_quant_descriptor(self):
         for name in NAMES:
@@ -182,7 +336,7 @@ class A5Trial(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "real inotify requires Linux")
     def test_answer_and_io_replay_with_real_files(self):
-        for name in NAMES:
+        for name in (*NAMES, "TC-04"):
             case = self.row(name)["profile"]
             output = self.root / name
             cache = output / "cache"
@@ -205,8 +359,12 @@ class A5Trial(unittest.TestCase):
                         key.write_bytes(b"data")
                     else:
                         key.read_bytes()
-                    with (output / (phase + "-engine.log")).open("a") as stream:
-                        stream.write(mooncake_fixture.ranges(first))
+                    if case["transfer_mode"] == "direct_prefetch":
+                        with (output / "callbacks.log").open("a") as stream:
+                            stream.write("prefetch-save\n" if first else "prefetch-load\n")
+                    else:
+                        with (output / (phase + "-engine.log")).open("a") as stream:
+                            stream.write(mooncake_fixture.ranges(first))
                     return io.BytesIO(b'{"choices":[{"message":{"content":"Shanghai"}}]}')
 
                 with patch.object(case_probe, "build_opener") as opener, redirect_stdout(io.StringIO()):

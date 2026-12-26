@@ -37,7 +37,8 @@ def validate(case, name_pattern):
             raise ValueError(f"Invalid checkpoint.{key}")
     weight_format = case.get("weight_format")
     if weight_format is not None:
-        required = {"w8a8_mxfp8": ("vllm_ascend", "ascend")}
+        required = {"w8a8_mxfp8": ("vllm_ascend", "ascend"),
+                    "deepseek_fp8": ("sglang", None)}
         if (variant != "default" or not isinstance(weight_format, str)
                 or required.get(weight_format) != (case["engine"], case["quantization"]) or not layers):
             raise ValueError("Inconsistent checkpoint weight_format, engine or quantization")
@@ -112,7 +113,7 @@ def validate_metadata(model, case, config, variant):
             result["quantization_description_sha256"] = ascend_checkpoint.modelslim(
                 model, weight_format, method, nested.get("quant_method"))
             result["checkpoint_quantization"] = method or nested.get("quant_method") or weight_format
-        if case.get("quantization") == "deepseek_v4_fp8":
+        if case.get("quantization") == "deepseek_v4_fp8" or weight_format == "deepseek_fp8":
             nested = text.get("quantization_config") or {}
             if not isinstance(nested, dict) or not (method or nested.get("quant_method")) or any(
                     value not in (None, "fp8", "deepseek_v4_fp8")
@@ -131,7 +132,10 @@ def verify(expected, actual):
     weight_format = expected.get("weight_format")
     if weight_format:
         if (weight_format != actual.get("weight_format") or actual.get("quantization") != expected.get("quantization")
-                or not re.fullmatch("[0-9a-f]{64}", actual.get("quantization_description_sha256") or "")):
+                or (weight_format == "deepseek_fp8" and actual.get("checkpoint_quantization") not in
+                    ("fp8", "deepseek_v4_fp8"))
+                or (weight_format != "deepseek_fp8" and not re.fullmatch(
+                    "[0-9a-f]{64}", actual.get("quantization_description_sha256") or ""))):
             raise ValueError("Checkpoint weight_format mismatch")
     if actual.get("model_variant", "default") != variant:
         raise ValueError("Checkpoint variant mismatch")

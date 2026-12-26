@@ -190,6 +190,12 @@ def compile_case(root, suite, name, defaults=None, *, environment=None, bindings
                         "reasoning_parser", "kv_ns_ids", "weight_format", "transfer_mode"):
                 if key in settings:
                     case[key] = settings.pop(key)
+            # A hardware profile can narrow a generic model definition without changing other sites.
+            for key in ("checkpoint", "max_model_len"):
+                if key in settings:
+                    if key in spec:
+                        raise ValueError(f"Profile cannot replace explicit case {key}")
+                    case[key] = settings.pop(key)
             if "checkpoint_directory" in settings:
                 case["checkpoint"] = {**case.get("checkpoint", {}), "directory": settings.pop("checkpoint_directory")}
             if "image_recipe" in case and (case["engine"] != "vllm_ascend"

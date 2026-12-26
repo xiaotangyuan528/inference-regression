@@ -22,8 +22,68 @@ class Engine:
     device_imports: tuple = ()
 
 
+# Only imports selected by a reviewed backend may be requested from a trial image.
+# Some dispatchers defer optional import errors until the first MoE layer.
+SGLANG_MOE_IMPORTS = {
+    "deepep": ("deep_ep:Buffer", "deep_ep:Config"),
+    "ascend_ops": (
+        "sglang.srt.layers.moe.token_dispatcher.ascend_ops:AscendOpsDispatcher",
+        "torch_npu:npu_moe_distribute_dispatch_v2",
+        "torch_npu:npu_moe_distribute_combine_v2",
+    ),
+}
+
+
 def device_requirements(case):
-    return ENGINES[case["engine"]].device_imports
+    imports = ENGINES[case["engine"]].device_imports
+    if case["engine"] == "sglang":
+        backend = case.get("engine_options", {}).get("moe_a2a_backend")
+        if backend is not None:
+            if not isinstance(backend, str) or backend not in SGLANG_MOE_IMPORTS:
+                raise ValueError("Invalid SGLang engine_options.moe_a2a_backend")
+            imports += SGLANG_MOE_IMPORTS[backend]
+    return imports
+
+
+def sglang_options(case, options):
+    """Allow only reviewed SGLang flags. No profile can replace the model, linker, or device."""
+    choices = {
+        "attention_backend": ("dsv4", "ascend"), "moe_a2a_backend": tuple(SGLANG_MOE_IMPORTS),
+        "kv_cache_dtype": ("fp8_e4m3",), "dtype": ("bfloat16",),
+        "speculative_algorithm": ("DSPARK",), "speculative_draft_attention_backend": ("ascend",),
+    }
+    flags = {"enable_dp_lm_head", "disable_multimodal", "language_model_only",
+             "disable_shared_experts_fusion"}
+    positive = {"page_size", "max_running_requests", "watchdog_timeout", "max_prefill_tokens",
+                "chunked_prefill_size", "speculative_num_draft_tokens", "speculative_dspark_block_size",
+                "attn_dp_size", "ep_size"}
+    if not isinstance(options, dict) or not options:
+        raise ValueError("Invalid SGLang engine_options")
+    if "attn_dp_size" in options or "ep_size" in options:
+        tp = case.get("tensor_parallel_size")
+        if type(tp) is not int or tp < 1:
+            raise ValueError("SGLang parallel settings require a positive tensor_parallel_size")
+    if (options.get("moe_a2a_backend") == "ascend_ops" and "ep_size" in options
+            and options["ep_size"] != case["tensor_parallel_size"]):
+        raise ValueError("SGLang ascend_ops requires ep_size to match tensor_parallel_size")
+    for key, value in options.items():
+        if key in flags and value is True:
+            yield ["--" + key.replace("_", "-")]
+            continue
+        if key in positive and type(value) is int and value > 0:
+            if key in ("attn_dp_size", "ep_size") and case["tensor_parallel_size"] % value:
+                raise ValueError(f"SGLang {key} must divide tensor_parallel_size")
+        elif (key == "moe_ascend_ops_config" and options.get("moe_a2a_backend") == "ascend_ops"
+              and isinstance(value, dict) and set(value) == {"prefill", "decode"}
+              and value["prefill"] in ("allgather", "alltoallv") and value["decode"] == "low_latency"):
+            value = json.dumps(value, sort_keys=True, separators=(",", ":"))
+        elif key not in choices or value not in choices[key]:
+            raise ValueError(f"Invalid SGLang engine_options.{key}")
+        yield ["--" + key.replace("_", "-"), str(value)]
+    if any(key.startswith("speculative_") for key in options):
+        if (options.get("speculative_algorithm") != "DSPARK"
+                or options.get("speculative_num_draft_tokens") != options.get("speculative_dspark_block_size", -1) + 1):
+            raise ValueError("Invalid DSPARK draft/block sizes")
 
 
 def option_groups(case):
@@ -31,6 +91,9 @@ def option_groups(case):
     if "engine_options" not in case:
         return
     options = case["engine_options"]
+    if case["engine"] == "sglang":
+        yield from sglang_options(case, options)
+        return
     if case["engine"] != "vllm_ascend" or not isinstance(options, dict) or not options:
         raise ValueError("Invalid vLLM-Ascend engine_options")
     for key, value in options.items():
@@ -135,8 +198,7 @@ def sglang(case, session, address, transfer, env):
         sys.executable, "-m", "sglang.launch_server", "--model-path", case["model_path"],
         *address, "--served-model-name", case["model"], "--device", "npu",
         "--tp-size", str(case["tensor_parallel_size"]), "--context-length", str(case["max_model_len"]),
-        "--enable-metrics",
-        *npu_policy.arguments(case),
+        "--enable-metrics", *engine_options(case), *npu_policy.arguments(case),
     ]
     return args + connectors.sglang_transfer(case, session, transfer, env)
 

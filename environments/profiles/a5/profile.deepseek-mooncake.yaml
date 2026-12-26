@@ -1,0 +1,41 @@
+# Attention DP and EP share the eight TP ranks.
+image: sglang-mooncake
+checkpoint:
+  text_model_type: deepseek_v41_text
+  num_hidden_layers: 40
+  hidden_size: 5120
+max_model_len: 32768
+npu_count: 8
+tensor_parallel_size: 8
+shm_size: 512g
+weight_format: deepseek_fp8
+transfer_mode: direct_prefetch
+mem_fraction_static: 0.80
+engine_options:
+  attention_backend: dsv4
+  attn_dp_size: 8
+  ep_size: 8
+  # Use the pinned NPU stack's dispatcher. AllGather requires TP = EP.
+  moe_a2a_backend: ascend_ops
+  moe_ascend_ops_config: {prefill: allgather, decode: low_latency}
+  enable_dp_lm_head: true
+  # This text workload needs no vision tower.
+  language_model_only: true
+  kv_cache_dtype: fp8_e4m3
+  page_size: 128
+  chunked_prefill_size: 8192
+  max_prefill_tokens: 8192
+  max_running_requests: 4
+  speculative_algorithm: DSPARK
+  speculative_draft_attention_backend: ascend
+  speculative_dspark_block_size: 5
+  speculative_num_draft_tokens: 6
+  watchdog_timeout: 1800
+launch_env:
+  SGLANG_RAGGED_VERIFY_MODE: static
+  SGLANG_HICACHE_MOONCAKE_REUSE_TE: "0"
+  ASCEND_USE_FIA: "1"
+  HCCL_BUFFSIZE: "256"
+  # SGLang gives NPU MoE groups their own HCCL buffer, including for ascend_ops.
+  DEEPEP_HCCL_BUFFSIZE: "1800"
+  PYTORCH_NPU_ALLOC_CONF: "expandable_segments:True"

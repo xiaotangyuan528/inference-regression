@@ -1,10 +1,19 @@
-# Optional 950-family trial. No automatic image selection or change to the daily suite.
+# Ascend 950 defaults. Each site selects its cases and pins the final images.
 model_root: /home/models
 models: {}
+# Shared SGLang 950 P250, 20261224. Torch 2.13 + torch-npu 2.13.0.post1 + Triton Ascend 3.6.0.post3.
+engines:
+  sglang:
+    base_image:
+      id: sha256:9991f8099c5ba8a52c6f87f162e734f4c0c57ebf91cd4f4c3b111d84f0fe8315
+      source: swr.cn-southwest-2.myhuaweicloud.com/base_image/dockerhub/lmsysorg/sglang@sha256:5e773cc08df40d154ad91a36d428826f189ffa4754d05c1ee0f480a8aa081d60
+    launch_env:
+      UCM_ASCEND_INIT: image
 profiles:
   deepseek-v41-dp8: profile.deepseek-v41-dp8.yaml
   minimax-w8a8-tp8: profile.minimax-w8a8-tp8.yaml
   glm-flash-mooncake: profile.glm-flash-mooncake.yaml
+  deepseek-mooncake: profile.deepseek-mooncake.yaml
 mooncake: /etc/ucm-daily/mooncake.json
 resources:
   exclusive: true

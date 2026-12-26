@@ -25,7 +25,9 @@ LAYERWISE_CONNECTOR = re.compile(
 
 
 METRICS = (EXTERNAL, PREFETCH)
-MC_ERROR = re.compile(r"KVClient (?:load|store|entry).*fail|failed to register buffer", re.I)
+MC_ERROR = re.compile(r"KVClient (?:load|store|entry).*fail|failed to register buffer|"
+                      r"Mooncake (?:prefetch load batch|offload) failed", re.I)
+PREFETCH_ERRORS = ("prefetch-save-error", "prefetch-load-error")
 
 
 class FileReads:
@@ -171,8 +173,11 @@ def callback_error(case, phase, events):
         if ("range-error" in events or "range-unreadable" in events or len(layers) < 2
                 or (write and "range-commit" not in events)):
             return "Incomplete Mooncake per-layer transfers or commit"
-    elif collector in ("layer", "block"):
-        event = collector + ("-save" if write else "-load")
+    elif collector in ("layer", "block", "direct_prefetch"):
+        if collector == "direct_prefetch" and any(x in events for x in PREFETCH_ERRORS):
+            return "Mooncake transfer did not complete successfully"
+        prefix = "prefetch" if collector == "direct_prefetch" else collector
+        event = prefix + ("-save" if write else "-load")
         if event not in events:
             return event
     elif collector == "direct":
@@ -204,12 +209,17 @@ def assess(case, phase, deltas, logs, events, objects, cache):
     elif not fake_configured(logs, cache):
         missing.append("ASU Store FAKE path")
     required = proof.metrics(phase)
-    if proof.collector in ("layer", "block", "direct", "ranges"):
+    if proof.collector in ("layer", "block", "direct", "direct_prefetch", "ranges"):
         problem = callback_error(case, phase, events)
         if problem:
             missing.append(problem)
         if proof.collector == "ranges" and isinstance(events, list) and "range-error" in events:
             checks["no_cache_errors"] = False
+        if proof.collector == "direct_prefetch":
+            if isinstance(events, list) and any(x in events for x in PREFETCH_ERRORS):
+                checks["no_cache_errors"] = False
+            if not write:
+                checks["external_prefetch_observed"] = not problem
     elif proof.collector == "hicache":
         if not re.search(r"hicache_mem_layout\s*[=:]\s*['\"]?page_first\b", logs):
             missing.append("HiCache page_first runtime layout")

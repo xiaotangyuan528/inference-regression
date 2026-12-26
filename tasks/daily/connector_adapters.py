@@ -55,6 +55,7 @@ CONNECTORS = {
             read_signals=("external_hit",)),
         ("vllm_ascend", True, "layerwise_ranges"): Evidence("ranges", read_metrics=(EXTERNAL,), backend="plugin",
             read_signals=("external_hit",)),
+        ("sglang", False, "direct_prefetch"): Evidence("direct_prefetch", backend="plugin"),
         ("sglang", False, None): Evidence("hicache", read_metrics=(PREFETCH,), backend="plugin",
             read_signals=("external_prefetch_observed",)),
     }, master="mooncake"),
@@ -108,6 +109,8 @@ def evidence_floor(profile):
     # A suite may add assertions but cannot remove the evidence required by its adapter.
     proof = contract(profile)
     result = {phase: set(proof.metrics(phase)) for phase in ("write", "readback")}
+    if proof.collector == "direct_prefetch":
+        result["readback"].add("external_prefetch_observed")
     if proof.collector != "native_layers":
         result["write"].update(("connector_evidence", "new_fake_objects"))
         result["readback"].add("connector_evidence")
@@ -182,17 +185,27 @@ def vllm_transfer(case, session, transfer, env):
     return ["--kv-transfer-config", json.dumps(transfer)]
 
 
+def direct_linker(case, extra):
+    if contract(case).collector == "direct_prefetch":
+        # The dynamic factory sets load_mode after construction. The Mooncake constructor
+        # also needs the mode while building the worker that actually receives prefetches.
+        return {"linker": "DailyMooncakeLinker", "linker_module_path": "daily_mooncake_linker",
+                "load_mode": "prefetch", "prefetch_policy": "wait_complete",
+                "linker_extra_config": {"load_mode": "prefetch"}}
+    return {"linker": "DailyDirectLinker", "linker_module_path": "daily_direct_linker",
+            "linker_extra_config": extra}
+
+
 def sglang_transfer(case, session, transfer, env):
     args = []
     moon = case["connector"] == "mooncake"
-    if not moon:
-        if case.get("transfer_mode") != "direct_batch_write_layer_load":
+    if not moon or case.get("transfer_mode") == "direct_prefetch":
+        if not moon and case.get("transfer_mode") != "direct_batch_write_layer_load":
             raise ValueError("Missing SGLang UCM Direct Linker profile")
-        env["ENABLE_UCM_PATCH"] = "1"
+        env["ENABLE_UCM_PATCH"] = "0" if moon else "1"
         env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(Path(__file__).resolve().parent), env.get("PYTHONPATH")]))
         env["DAILY_IO_EVENTS"] = str(session / "callbacks.log")
-        linker = {"linker": "DailyDirectLinker", "linker_module_path": "daily_direct_linker",
-                  "linker_extra_config": transfer["kv_connector_extra_config"]}
+        linker = direct_linker(case, {} if moon else transfer["kv_connector_extra_config"])
         return args + ["--enable-unified-cache-external-linker",
                        "--unified-cache-external-linker-backend", "dynamic",
                        "--unified-cache-external-linker-config", json.dumps(linker)]
