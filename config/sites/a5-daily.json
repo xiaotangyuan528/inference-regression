@@ -7,7 +7,8 @@
   "images": {
     "minimax": "sha256:c9f8dfcf1125ee958e45da9356365459c408f30eaa0b9c9458b57f07bc87e51c",
     "deepseek-v41": "sha256:c1fde765b9d7a9e8fd80caa0e3e48cb2344edd8120e14d233f85224e3158133e",
-    "vllm": "sha256:8ff03a60b2dd8fc2b9c9aaef7420989be504313ff563d626a02df830537c2991"
+    "vllm": "sha256:8ff03a60b2dd8fc2b9c9aaef7420989be504313ff563d626a02df830537c2991",
+    "sglang-mooncake": "sha256:540e82f841f3124cd5a7aa42c2dc859ef54e82ce9a7edef8b862e201f44ee106"
   },
   "models": {
     "MiniMax-M2.7": "/home/models/MiniMax-M2.7-w8a8-QuaRot",
@@ -21,7 +22,8 @@
   "enabled_cases": [
     "TC-01",
     "TC-02",
-    "TC-03"
+    "TC-03",
+    "TC-04"
   ],
   "artifacts": {
     "wheel": {

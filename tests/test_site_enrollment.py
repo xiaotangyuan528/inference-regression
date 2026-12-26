@@ -59,10 +59,11 @@ class Enrollment(unittest.TestCase):
         env = b"UCM_DAILY_WHEEL_CHANNEL='nightly'\nUCM_DAILY_NIGHTLY_DISPATCH='1'\n"
         daily.write_bytes(env)
         daily.chmod(0o600)
-        order = ["TC-01", "TC-02", "TC-03"]
+        order = ["TC-01", "TC-02", "TC-03", "TC-04"]
         with patch.object(site.images, "probe_master") as master:
             site.site_plan(self.current, self.proposed, "a5-daily")
-            master.assert_called_once_with(plan["images"]["vllm"])
+            self.assertEqual([call.args[0] for call in master.call_args_list],
+                             [plan["images"][k] for k in ("vllm", "sglang-mooncake")])
             self.assertEqual(self.current.read_bytes(), original)
             self.assertEqual(daily.read_bytes(), env)
             self.assertEqual([c.args[1] for c in self.inspect.call_args_list], order)
@@ -78,11 +79,30 @@ class Enrollment(unittest.TestCase):
                 site.plans.site_config(dict(expected, execution_order="typo"))
             self.assertFalse(proposed["trial"])
             self.assertEqual([proposed["cases"][k]["artifact"] for k in order],
-                             ["wheel", "wheel", "mooncake"])
+                             ["wheel", "wheel", "mooncake", "mooncake"])
+            self.assertEqual(proposed["cases"]["TC-04"]["model"], proposed["cases"]["TC-01"]["model"])
+            self.assertEqual(proposed["cases"]["TC-04"]["transferMode"], "direct_prefetch")
             self.current.write_bytes(self.proposed.read_bytes())
             self.proposed.unlink()
             site.site_plan(self.current, self.proposed, "a5-daily")
             self.assertEqual(self.proposed.read_bytes(), self.current.read_bytes())
+
+    def test_upgrade_from_three_preserves_site_if_sglang_master_is_missing(self):
+        plan = site.plans.read(ROOT / "config/sites/a5-daily.json")
+        before = json.loads(json.dumps(plan))
+        before["enabled_cases"].remove("TC-04")
+        del before["images"]["sglang-mooncake"]
+        original = json.dumps(before).encode()
+        self.current.write_bytes(original)
+        with patch.dict(os.environ, {"UCM_DAILY_WHEEL_CHANNEL": "nightly"}, clear=True):
+            with patch.object(site.images, "probe_master", side_effect=[None, ValueError("Master unavailable")]):
+                with self.assertRaisesRegex(ValueError, "TC-04.*Master unavailable"):
+                    site.site_plan(self.current, self.proposed, "a5-daily")
+            self.assertFalse(self.proposed.exists())
+            self.assertEqual(self.current.read_bytes(), original)
+            with patch.object(site.images, "probe_master"):
+                site.site_plan(self.current, self.proposed, "a5-daily")
+            self.assertEqual(json.loads(self.proposed.read_bytes()), plan)
 
     def test_site_plan_fails_closed_before_switch(self):
         for key in ("../a5-daily", "a5-daily.json", "/tmp/config", "", "unknown"):

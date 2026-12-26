@@ -399,8 +399,9 @@ class Mixed(unittest.TestCase):
         plugin_ready = Event()
         template = plans.read(ROOT / "config/sites/a5-daily.json")
         names = template["enabled_cases"]
-        self.assertEqual(names, ["TC-01", "TC-02", "TC-03"])
-        self.a5_site(names=names)
+        self.assertEqual(names, ["TC-01", "TC-02", "TC-03", "TC-04"])
+        self.a5_site(names=names, free=[123000] * 10)
+        self.site["images"] = template["images"]
         self.site["execution_order"] = template["execution_order"]
         self.env.update(INVOCATION_ID="f"*32, TRIGGER_UNIT="kvclient-daily.timer",
                         TRIGGER_TIMER_REALTIME_USEC=str(int(time.time() * 1e6)))
@@ -423,7 +424,10 @@ class Mixed(unittest.TestCase):
                          ("verified", names, "assigned"))
         self.assertEqual(review["functionalEvidence"], names)
         self.assertEqual(review["resourcesReleased"], names)
-        self.assertEqual(report["budget"]["configuredSeconds"], 46800)
+        self.assertEqual(report["budget"]["configuredSeconds"], 56400)
+        self.assertEqual([report["cases"][name]["master"]["removed"] for name in names[2:]], [True, True])
+        self.assertEqual(sum(u.endswith(".tar.gz") for u in self.downloads), 1)
+        self.assertEqual(sum(u.endswith(".whl") for u in self.downloads), 1)
         self.assertEqual(report["triggerKind"], "daily")
         self.assertFalse(report["trial"])
 
