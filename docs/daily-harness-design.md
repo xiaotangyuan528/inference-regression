@@ -12,6 +12,8 @@ A5 独立 Script 批次 `batch.4ej0kyim` 使用框架 `7359fe09dba3` 和成品 `
 
 Linux 离线回归通过 528 项 Python 和 17 项 Node 测试，Script 回环执行 11 步，DSH 两组本地回环分别完成 7 和 12 次决策。单卡检查不覆盖八卡通信、图捕获和缓存读写。两组仍待 A5 实机端到端验证。
 
+[独立试跑版 20261226.1](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc03-05-a5-20261226.1) 固定框架 [`55749169a252`](https://github.com/xiaotangyuan528/inference-regression/commit/55749169a252e8f4c453989e3ce690c4148c80c2)。从公开地址重新下载并核对了 4 份启动包和 SHA-256 清单。Linux 隔离环境完成 40 个启动包场景，覆盖新建和复用镜像。批量准备在任一组下载失败时仍能完成另一组。A5 现场的 `kvclient-sg-base-1224.service` 已校验并导入 22 层 ARM64 镜像 `9991f8099c5b`。当时另有任务运行，单卡编译检查被跳过。下一步使用[独立试跑命令](a5-trials.md#a5-上从单卡检查到完整试跑)，从基础镜像开始检查。
+
 ### 2026-12-25　SGLang 昇腾 MoE 通信与单卡预检
 
 A5 独立 Script 批次 `batch.any1vi7x` 的运行 `09c13eac-3fcb-4da9-817b-31978451ed27` 在首次启动中断。已进入语言模型的 MoE 初始化，首个异常是 `ModuleNotFoundError: No module named 'deep_ep'`。镜像 `056056fd6858` 和 Mooncake 插件保持不变。详见[批次证据和后端选择](a5-trials.md#moe-通信后端与镜像依赖)。
