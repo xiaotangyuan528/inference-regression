@@ -10,6 +10,8 @@
 
 [固定版本的 SGLang](https://github.com/sgl-project/sglang/blob/85f2e2f5552ac1785e808153ae9009f10fe47f7c/python/sglang/srt/distributed/parallel_state.py#L133-L160)优先从 `DEEPEP_HCCL_BUFFSIZE` 取得 MoE 组的缓冲区设置，NPU 上[单独建 EP 组](https://github.com/sgl-project/sglang/blob/85f2e2f5552ac1785e808153ae9009f10fe47f7c/python/sglang/srt/distributed/parallel_state.py#L3273-L3301)。原配置仅设置 `HCCL_BUFFSIZE=256`。参照[官方 A5 V4.1 示例](https://github.com/sgl-project/sglang/blob/85f2e2f5552ac1785e808153ae9009f10fe47f7c/docs/docs/hardware-platforms/ascend-npus/model-deployment/tutorials/deepseek_v4.1_flash.mdx#L297-L335)单独设置 MoE 组为 1800 MB。保留全局缓冲区、TP8、EP8、`ascend_ops` 与相同镜像。该值来自不同通信后端的上游示例，实际效果待八卡验证。通过模型配置和通用启动环境传入，未改上游库和正式站点。
 
+[独立试跑启动包](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc04-a5-20261226.1/run-tc04.pyz)固定提交 [`aab0e2c3a207`](https://github.com/xiaotangyuan528/inference-regression/commit/aab0e2c3a20773eff693bdf9a4e1ca214f0f4a47)。启动包与清单均已从公开地址下载并核对，详见[命令与摘要](a5-trials.md)。Linux 离线通过 529 项 Python、17 项 Node 测试，以及 Script 和 DSH 本地回环。另在隔离环境用启动包和 rc4 插件、模拟 Docker 与推理核对两次启动和 `daily.py report --verify`，检查到通信配置按模型传入。真实八卡结果单独记录。
+
 ### 2026-12-26　SGLang 镜像与 Triton 运行时预检
 
 A5 独立 Script 批次 `batch.4ej0kyim` 使用框架 `7359fe09dba3` 和成品 `056056fd6858`。运行 `202c045d-49fa-4e8f-9741-3a9733a3a933` 的单卡探测、Ascend Ops 导入、下载和安装成功。图捕获时 Triton Ascend 3.6.0.post3 用 C++17 编译运行时扩展，PyTorch 2.15 的 ATen 头文件要求 C++20。首次启动 274.38 秒后退出，未执行缓存写入。详见[现场证据与新候选](a5-trials.md#triton-运行时编译)。
