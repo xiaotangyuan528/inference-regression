@@ -46,6 +46,44 @@ class A5Trial(unittest.TestCase):
     def row(self, name):
         return {**self.cfg["defaults"], **self.cfg["cases"][name]}
 
+    def test_isolated_direct_suite_does_not_change_regular_case(self):
+        cfg = plans.site_config(dict(version=2, mode="script", environment="a5",
+                                     suites=["sglang-direct"], resources={"exclusive": False}))
+        self.assertEqual(cfg["errors"], {})
+        self.assertEqual(cfg["enabled_cases"], ["TC-05"])
+        row = cfg["cases"]["TC-05"]
+        case = row["profile"]
+        self.assertEqual(self.row("TC-05")["profile"]["model"], "GLM-5.3")
+        self.assertEqual(case["model"], "DeepSeek-V4.1-Flash")
+        self.assertEqual(case["connector"], "ucm")
+        self.assertEqual(row["image"], "sglang-ucm")
+        self.assertEqual(case["transfer_mode"], "direct_batch_write_layer_load")
+        self.assertEqual(case["engine_options"]["attn_dp_size"], 8)
+        self.assertEqual(case["checkpoint"]["num_hidden_layers"], 40)
+        self.assertNotIn("SGLANG_HICACHE_MOONCAKE_REUSE_TE", row["launch_env"])
+        self.assertEqual(row["launch_env"]["DEEPEP_HCCL_BUFFSIZE"], "1800")
+        self.assertEqual(case["engine_options"], self.row("TC-04")["profile"]["engine_options"])
+        self.assertEqual(case["acceptance"], self.row("TC-05")["profile"]["acceptance"])
+        full = [f"direct-load:0:40:{i}:dp5:tp1" for i in range(40)]
+        self.assertIsNone(evidence.callback_error(case, "readback", full))
+        for bad in ([], full[:-1], full[1:] + [full[-1]], full + ["direct-io-error"],
+                    [s.split(":dp")[0] for s in full],
+                    [s.replace("dp5", "dp8") for s in full],
+                    [s.replace("tp1", "tp8") for s in full],
+                    [s.replace(":40:", ":78:") for s in full],
+                    full[:20] + [s.replace("dp5", "dp6") for s in full[20:]]):
+            self.assertIsNotNone(evidence.callback_error(case, "readback", bad))
+
+    def test_direct_load_needs_all_local_ranks_per_replica(self):
+        events = [f"direct-load:{r}:2:{layer}:dp{d}:tp2"
+                  for d in (1, 3) for r in (0, 1) for layer in (0, 1)]
+        self.assertTrue(evidence.complete_direct_load(events, 8, 2, 4))
+        self.assertTrue(evidence.complete_direct_load(events[:4], 8, 2, 4))
+        for bad in (events[:2] + events[-2:], events[:-1], events + ["direct-load:bad"]):
+            self.assertFalse(evidence.complete_direct_load(bad, 8, 2, 4))
+        for dp in (0, 3, 9, True):
+            self.assertFalse(evidence.complete_direct_load(events, 8, 2, dp))
+
     def model(self, name, folder=None):
         row = self.row(name)
         path = folder or self.root / name

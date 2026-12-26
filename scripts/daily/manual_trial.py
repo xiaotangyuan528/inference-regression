@@ -130,7 +130,7 @@ def prepare_base(cache, image, source):
         raise ValueError(f"{exc}。可复用原命令并追加 --image-cache {cache} 续传") from exc
 
 
-def prepare_image(args, row, work, config, devices, store_sha=None):
+def prepare_image(args, row, work, config, devices, store_sha=None, *, trial_site=None):
     profile = row["profile"]
     imports = device_requirements(profile)
     probe_triton = ENGINES[profile["engine"]].probe_triton
@@ -148,7 +148,7 @@ def prepare_image(args, row, work, config, devices, store_sha=None):
         prepare_base(args.image_cache, base, source)
         os.environ["ENGINE_IMAGE"] = base
     if not (args.probe_device or args.prepare_image or store_sha):
-        site.inputs(config, "--shared")
+        site.inputs(config, "--shared", trial_site=trial_site)
     if not args.prepare_image:
         # Fail before building tool/Store layers or starting a temporary Master.
         trial_device.probe(work, pinned if args.image else base, devices,
@@ -189,6 +189,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("case")
     parser.add_argument("environment")
+    parser.add_argument("--suite")
     parser.add_argument("--model", type=Path)
     parser.add_argument("--tools-archive", type=Path)
     parser.add_argument("--image")
@@ -213,6 +214,8 @@ def main():
     defaults = plans.read(ROOT / "config/install-defaults.json")[args.environment]
     os.environ["UCM_SHARED_HBM_RESERVE_GIB"] = str(defaults["shared_hbm_reserve_gib"])
     spec = site.site_template("--shared")
+    if args.suite is not None:
+        spec["suites"] = [args.suite]
     name, cfg, row = site.bootstrap_case(spec)
     profile = row["profile"]
     plugin = plans.ARTIFACT[profile["connector"]] == "mooncake"
@@ -257,7 +260,7 @@ def main():
             archive.mkdir(mode=0o700, parents=True, exist_ok=True)
             preflight.hardware(trial_budget.allocate(resources, os.environ), archive)
     devices = row.get("devices", cfg["defaults"]["devices"])
-    image = prepare_image(args, row, work, config, devices, store_sha)
+    image = prepare_image(args, row, work, config, devices, store_sha, trial_site=spec)
     if args.probe_device:
         return 0
     if args.prepare_image:

@@ -86,18 +86,29 @@ class FileReads:
             self.fd = None
 
 
-def complete_direct_load(events, tp_size=1, expected_layers=None):
+def complete_direct_load(events, tp_size=1, expected_layers=None, attn_dp_size=1):
+    """Require a full load on every local TP rank of each participating replica."""
+    if (type(tp_size) is not int or tp_size < 1 or type(attn_dp_size) is not int
+            or attn_dp_size < 1 or tp_size % attn_dp_size):
+        return False
+    local_tp = tp_size // attn_dp_size
     workers = {}
     for event in events:
-        match = re.fullmatch(r"direct-load:(\d+):(\d+):(\d+)", event)
-        if match:
-            rank, count, layer = map(int, match.groups())
-            if (count < 2 or layer >= count or rank >= tp_size
-                    or (expected_layers is not None and count != expected_layers)):
-                return False
-            workers.setdefault((rank, count), set()).add(layer)
-    return (len(workers) == tp_size and len({count for _, count in workers}) == 1
-            and all(len(layers) == count for (_, count), layers in workers.items()))
+        if not event.startswith("direct-load"):
+            continue
+        match = re.fullmatch(r"direct-load:(\d+):(\d+):(\d+)(?::dp(\d+):tp(\d+))?", event)
+        if not match or (attn_dp_size > 1 and match[4] is None):
+            return False
+        rank, count, layer = map(int, match.groups()[:3])
+        replica = int(match[4] or 0)
+        if (replica >= attn_dp_size or (match[5] is not None and int(match[5]) != local_tp)
+                or count < 2 or layer >= count or rank >= local_tp
+                or (expected_layers is not None and count != expected_layers)):
+            return False
+        workers.setdefault((replica, rank, count), set()).add(layer)
+    replicas = {dp for dp, _, _ in workers}
+    return (len(workers) == local_tp * len(replicas) and len({n for _, _, n in workers}) == 1
+            and all(len(layers) == n for (_, _, n), layers in workers.items()))
 
 
 def clean(deltas, logs):
@@ -187,7 +198,8 @@ def callback_error(case, phase, events):
         if write and "direct-save" not in events:
             return "SGLang Direct Linker offload completion"
         layers = case.get("checkpoint", {}).get("num_hidden_layers") if case.get("weight_format") else None
-        if not write and not complete_direct_load(events, case["tensor_parallel_size"], layers):
+        replicas = case.get("engine_options", {}).get("attn_dp_size", 1)
+        if not write and not complete_direct_load(events, case["tensor_parallel_size"], layers, replicas):
             return "SGLang per-layer load evidence unavailable"
     return None
 

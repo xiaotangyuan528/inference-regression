@@ -1,0 +1,22 @@
+id: TC-05
+engine: sglang
+connector: ucm
+model: DeepSeek-V4.1-Flash
+model_type: deepseek_v41
+checkpoint:
+  text_model_type: deepseek_v41_text
+  num_hidden_layers: 40
+  hidden_size: 5120
+max_model_len: 32768
+resource_profiles:
+  a5: profile.deepseek-ucm.yaml
+layerwise: true
+transfer_mode: direct_batch_write_layer_load
+
+# 两阶段的附加证据。公共要求和执行步骤继承 suite.yaml 指定的场景。
+acceptance:
+  write:
+    - connector_evidence
+    - new_fake_objects
+  readback:
+    - connector_evidence

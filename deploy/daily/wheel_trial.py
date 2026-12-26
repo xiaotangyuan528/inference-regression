@@ -79,6 +79,8 @@ def main():
         app = unpack(package, work, settings)
     params = [sys.executable, "-B", "-u", "scripts/daily/manual_trial.py",
               settings["case"], settings["environment"]]
+    if "suite" in settings:
+        params.extend(["--suite", settings["suite"]])
     for flag, path in (("--model", args.model), ("--tools-archive", args.tools_archive),
                        ("--image-cache", args.image_cache)):
         if path:

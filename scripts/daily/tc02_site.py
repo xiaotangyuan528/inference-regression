@@ -180,10 +180,10 @@ def site_inputs(path):
     print(f"已核对 {len(selected)} 组用例，编排模式 {cfg['mode']}。", file=sys.stderr)
 
 
-def inputs(path, trial=None, fraction=None, minimum=None):
+def inputs(path, trial=None, fraction=None, minimum=None, *, trial_site=None):
     """Check a fresh site's host inputs in a temporary checkout before installing any files."""
     settings = first_network_settings()
-    site = site_template(trial, fraction, minimum)
+    site = trial_site if trial_site is not None else site_template(trial, fraction, minimum)
     name, cfg, case = bootstrap_case(site)
     verify_install_pins(settings, cfg)
     model = os.getenv("UCM_MODEL") or str(default_model(Path(case["model"])))

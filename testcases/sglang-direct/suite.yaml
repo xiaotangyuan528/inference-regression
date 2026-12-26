@@ -1,0 +1,10 @@
+# Isolated trial suite. The daily site selects kvclient.
+enabled_cases: [TC-05]
+defaults:
+  scenario: cache_restart_readback
+  dataset: workshop
+  backend: FAKE
+  max_model_len: 4096
+  max_answer_tokens: 768
+  expert_parallel: false
+  quantization: null

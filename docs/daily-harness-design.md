@@ -4,6 +4,23 @@
 
 ## 01 目标与当前进展
 
+### 2026-12-26　TC-05 在 A5 用 DeepSeek 做独立对照
+
+GLM-5.3 的试跑 `batch.z8pyqz1a`（运行 `50f9159b-c24f-4052-8411-b92fdd556ba0`）在首次启动时停止。
+SGLang 的单池组装逻辑拒绝了 `NPUMLATokenToKVPool`，尚未执行 KVClient 写入。
+保留 `kvclient/TC-05` 的原定义。独立套件 [sglang-direct](../testcases/sglang-direct/TC-05/case.yaml)
+复用已有的 DeepSeek-V4.1-Flash 权重、TC-05 的 SGLang 成品镜像和当天的 A5 Nightly Wheel。
+参考 [UCM 的多池验证](https://github.com/ModelEngine-Group/unified-cache-management/pull/1979)，本轮使用站点已验证的 SGLang 基础版本，具体版本和硬件以本次试跑为准。
+
+打包用 `scripts/daily/package_trial.py --case TC-05 --suite sglang-direct --environment a5 --pyyaml .daily-deps/pyyaml.zip --output run-tc05.pyz`。
+独立包在新目录内生成站点配置。`manual_trial.py` 通过 `nightly.py --case TC-05 --shared --trial-github-clock`
+进入 Docker 宿主机入口，再由容器内的 Script 执行下载、安装、启动、写入、重启和回读。原套件和正式定时服务不变。
+用试跑目录的 `python3 -IB app/daily.py report --verify --archive "$PWD/reports/ucm-daily"` 复核归档。
+
+保留 UCM Direct Linker 集中写入、重启后逐层回读、FAKE 对象、外部命中和答案检查。
+启用 Attention DP 时，按实际参与本次请求的每个副本检查其全部本地 TP rank 的 40 层回读完成事件，禁止跨副本拼接。
+离线回归已通过。A5 实机结果待核对。该对照不能用于验收 GLM-5.3、实际外存传输或 DSH。
+
 ### 2026-12-26　TC-04 在 A5 首次独立通过
 
 独立分支 [`aab0e2c3a207`](https://github.com/xiaotangyuan528/inference-regression/commit/aab0e2c3a20773eff693bdf9a4e1ca214f0f4a47) 的 [`batch.db2x4gsb`](a5-trials.md#tc-04-的-a5-首轮通过记录) 已复核。运行 `c62ff361-899e-46a3-a734-f6ffc17674f4` 复用成品 `540e82f841f3` 和 Mooncake FAKE 插件 `0.1.0rc4`。SGLang 八卡启动、写入 4/4、重启回读 5/5 及资源释放均通过。六步合计 700.160 秒。

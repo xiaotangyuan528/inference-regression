@@ -35,7 +35,12 @@ class DailyDirectLinker(UcmDirectLinker):
 
         def load_layer(prepared, logical_layer, *args, **kwargs):
             tasks = observe(load, prepared, logical_layer, *args, **kwargs)
-            return ObservedTasks(tasks, f"direct-load:{self._tp_rank}:{self.num_layers}:{logical_layer}")
+            event = f"direct-load:{self._tp_rank}:{self.num_layers}:{logical_layer}"
+            # UCM's TP rank is local to an attention replica. Different replicas
+            # must never be combined into evidence for a single layer sequence.
+            if hasattr(self, "_attn_dp_rank") and hasattr(self, "_tp_size"):
+                event += f":dp{self._attn_dp_rank}:tp{self._tp_size}"
+            return ObservedTasks(tasks, event)
 
         def complete(tasks):
             event = getattr(tasks, "event", None) if tasks else None
