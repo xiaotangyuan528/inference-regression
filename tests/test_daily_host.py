@@ -64,7 +64,7 @@ exit 125
         for mode in ("script", "dsh"):
             for init in ("image", "0", "1"):
                 with self.subTest(mode=mode, init=init):
-                    self.env.update(UCM_BATCH_MODE=mode, UCM_ASCEND_INIT=init)
+                    self.env.update(UCM_BATCH_MODE=mode, UCM_ASCEND_INIT=init, DEEPEP_HCCL_BUFFSIZE="1800")
                     self.invoke(125, mode)
                     self.index.unlink()
                     args = (self.root / "args").read_text()
@@ -76,6 +76,7 @@ exit 125
                         self.assertIn(f"\n--entrypoint\n/bin/bash\n{image}\n-c\n", args)
                     self.assertTrue(args.endswith(f"\ndaily\n{mode}\n"))
                     self.assertEqual("\nUCM_DSH_API_KEY\n" in args, mode == "dsh")
+                    self.assertEqual(args.count("\n-e\nDEEPEP_HCCL_BUFFSIZE\n"), 1)
 
     def test_unknown_init_does_not_run_a_container(self):
         self.env["UCM_ASCEND_INIT"] = "bad"

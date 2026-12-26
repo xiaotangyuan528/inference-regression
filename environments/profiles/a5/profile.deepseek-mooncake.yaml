@@ -31,4 +31,6 @@ launch_env:
   SGLANG_HICACHE_MOONCAKE_REUSE_TE: "0"
   ASCEND_USE_FIA: "1"
   HCCL_BUFFSIZE: "256"
+  # SGLang gives NPU MoE groups their own HCCL buffer, including for ascend_ops.
+  DEEPEP_HCCL_BUFFSIZE: "1800"
   PYTORCH_NPU_ALLOC_CONF: "expandable_segments:True"

@@ -4,6 +4,12 @@
 
 ## 01 目标与当前进展
 
+### 2026-12-26　A5 MoE 通信窗口复核
+
+独立试跑 `batch.fpj9x77p` 的成品镜像为 `sha256:540e82f841f3124cd5a7aa42c2dc859ef54e82ce9a7edef8b862e201f44ee106`。单卡读取显存、SGLang 算子和 Triton NPU 初始化已通过。运行 `99816055-8acd-4aba-97af-367e61725e2b` 在图捕获时经 `AscendOpsDispatcher._dispatch_mc2` 调用 `npu_moe_distribute_dispatch_v2`，在 `write-engine.log` 第 674 至 676 行报告 `561002 / EZ1008 / Get WinSize failed`。尚未进入缓存读写。
+
+[固定版本的 SGLang](https://github.com/sgl-project/sglang/blob/85f2e2f5552ac1785e808153ae9009f10fe47f7c/python/sglang/srt/distributed/parallel_state.py#L133-L160)优先从 `DEEPEP_HCCL_BUFFSIZE` 取得 MoE 组的缓冲区设置，NPU 上[单独建 EP 组](https://github.com/sgl-project/sglang/blob/85f2e2f5552ac1785e808153ae9009f10fe47f7c/python/sglang/srt/distributed/parallel_state.py#L3273-L3301)。原配置仅设置 `HCCL_BUFFSIZE=256`。参照[官方 A5 V4.1 示例](https://github.com/sgl-project/sglang/blob/85f2e2f5552ac1785e808153ae9009f10fe47f7c/docs/docs/hardware-platforms/ascend-npus/model-deployment/tutorials/deepseek_v4.1_flash.mdx#L297-L335)单独设置 MoE 组为 1800 MB。保留全局缓冲区、TP8、EP8、`ascend_ops` 与相同镜像。该值来自不同通信后端的上游示例，实际效果待八卡验证。通过模型配置和通用启动环境传入，未改上游库和正式站点。
+
 ### 2026-12-26　SGLang 镜像与 Triton 运行时预检
 
 A5 独立 Script 批次 `batch.4ej0kyim` 使用框架 `7359fe09dba3` 和成品 `056056fd6858`。运行 `202c045d-49fa-4e8f-9741-3a9733a3a933` 的单卡探测、Ascend Ops 导入、下载和安装成功。图捕获时 Triton Ascend 3.6.0.post3 用 C++17 编译运行时扩展，PyTorch 2.15 的 ATen 头文件要求 C++20。首次启动 274.38 秒后退出，未执行缓存写入。详见[现场证据与新候选](a5-trials.md#triton-运行时编译)。

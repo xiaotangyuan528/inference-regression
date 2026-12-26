@@ -115,6 +115,28 @@ class A5Trial(unittest.TestCase):
             with self.subTest(value=bad), self.assertRaisesRegex(ValueError, "launch_env"):
                 matrix.case_environment("TC-04", dict(row, launch_env={"UCM_ASCEND_INIT": bad}), inputs)
 
+    def test_moe_buffer_is_separate_from_default_and_scoped_to_the_profile(self):
+        key = "DEEPEP_HCCL_BUFFSIZE"
+        inputs = {key: "3000", "HCCL_BUFFSIZE": "512",
+                  "UCM_DAILY_WHEEL_BASE": "https://example.org/wheel",
+                  "UCM_DAILY_MOONCAKE_BASE": "https://example.org/plugin",
+                  "UCM_DAILY_MC_SHA": "c" * 40, "UCM_DAILY_SDK_SHA": "d" * 40}
+        for mode in ("script", "dsh"):
+            cfg = site(mode)
+            for name, row in cfg["cases"].items():
+                effective = {**cfg["defaults"], **row, "mooncake": "/tmp/mooncake.json"}
+                env = matrix.case_environment(name, effective, inputs)
+                if name == "TC-04":
+                    self.assertEqual((env["HCCL_BUFFSIZE"], env[key]), ("256", "1800"))
+                    self.assertEqual(row["launch_env_source"][key], "profile")
+                else:
+                    self.assertNotIn(key, env)
+        self.assertEqual(inputs[key], "3000")
+        row = dict(self.row("TC-04"), mooncake="/tmp/mooncake.json")
+        for bad in ("0", "-1", "1800m", "20\n", "9; exit", True):
+            with self.subTest(value=bad), self.assertRaisesRegex(ValueError, "launch_env"):
+                matrix.case_environment("TC-04", dict(row, launch_env={key: bad}), inputs)
+
     def test_imported_sglang_base_needs_no_tag_or_registry_download(self):
         for name in ("TC-04", "TC-05"):
             base = self.row(name)["profile"]["base_image"]
