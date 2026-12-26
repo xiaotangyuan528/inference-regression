@@ -8,7 +8,7 @@
 |---|---|
 | **目标** | 1. 每日使用最新源码对应的候选包验证 KV Client 核心功能，失败时可定位到版本、请求和步骤。<br>2. 在已有执行能力内，新增、停用或删除用例只改测试目录。不同环境复用同一套调度、执行、验收和归档机制。 |
 | **进展** | A5 [正式定时服务](#四用例正式定时结果)已跑通 **4/5 组**。12 月 26 日 13:00 的 Script 批次 `batch.b08b6jzm` 按 TC-01 → TC-02 → TC-03 → TC-04 串行执行。Wheel 和 Mooncake 均命中缓存，四组功能与资源释放复核通过。当天 03:00 的双用例批次 [`batch.cz2vrkrz`](a5-ucm-daily.md#2026-年-12-月-26-日自动补包与去重)还验证了缺包自动补触发与去重。通用套件仍默认仅跑 TC-02。 |
-| **下一步计划** | [恢复 A5 每天北京时间 03:00](beijing-schedule.md)，保留四组及顺序。升级后核对调度服务的下次目标。TC-05 尚未启用。 |
+| **排期** | A5 已[恢复每天北京时间 03:00](#恢复每天北京时间-0300)，保留四组及顺序。现场已确认下次目标为 12 月 27 日 03:00。TC-05 尚未启用。 |
 | **待决策** | [A2 与 A5 能否共用一个 Wheel](#a2-与-a5-能否共用一个-wheel)。建议先验证同包兼容性与性能，再决定是否统一。 |
 | **待实际验证** | [资源锁遗漏问题](daily-assembly-review.md#资源锁遗漏问题)共三项，涉及异常退出后的残留资源、锁冲突等待与重试、持锁状态查询。待 A5 现场验证后再决定是否处理。 |
 
@@ -54,6 +54,14 @@
 两类制品都命中本机缓存，并通过校验。GitHub 账号认证成功。TC-01、TC-02 的 Wheel 为 `0.1.0.dev20261226001+develop.a5`，源码 `c9875b04e8d1577b44735e5eeb0f39d7b0b76a0b`，构建 `51833112704`，SHA-256 为 `753c8b855c0b3913a414a1be8deb82e470b8c404b3f512bc58908df6a4210764`。TC-03、TC-04 的插件为 `0.1.0rc4`，源码 `9ab97778d52d349bc8d257a4ab346fe7ebd91959`，SHA-256 为 `2312f8b693b417cab8f6e2dcd793a5265e9ab74401d994a078df6357d9c5f892`。
 
 现场归档为 `/home/kvclient-daily/2026-12-26/daily-130000-b08b6jzm/summary.json`。用 `python3 /opt/inference-regression/daily.py report --batch batch.b08b6jzm --verify --service` 复核，`trial=false`，`executionPolicy=assigned`，四组均在 `functionalEvidence` 和 `resourcesReleased` 中。定时器与服务日志均匹配，`caseStatus=passed`，服务退出码 0。通知关闭，未发布 RC。`localRecovery=unconfirmed`，本批没有验证本地故障恢复。
+
+#### 恢复每天北京时间 03:00
+
+[部署包 tc02-a2-20261226.3](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261226.3)固定到 [52c8c5b](https://github.com/xiaotangyuan528/inference-regression/commit/52c8c5bd13847ac239013a6ccfa674c51e6e973a)。相对 13:00 验收版本，只调整 A5 目标时刻及升级所需的版本登记、下载入口和文档。四组清单和任务执行逻辑保持不变。8 个发布附件均已从公开地址下载校验，`update-tc02.pyz` 的 SHA-256 为 `7dc8b77c206c0177c04686029d4382b88ddae61c97e5d6d519c3407991806019`。
+
+离线回归通过 624 项 Python 测试、17 项 Node 测试、Script 本地 11 步、DSH 模拟网关 7 和 12 次决策。隔离 Linux 中分别通过 `update-tc02.pyz` 和 `install.py --upgrade` 从 `4d912e1` 升级，模拟系统服务与设备，核对旧时段登记保留、次日 03:00 排期、四组同批执行和版本回滚。
+
+A5 现场于北京时间 2026 年 12 月 26 日 14:19 通过 `--site-plan a5-daily` 升级到 `52c8c5b`，四组成品镜像与模型均通过核对。Script 顺序仍为 TC-01 → TC-02 → TC-03 → TC-04，通知关闭。`apply-a5` 完成调度备份并返回 `BEIJING_TIMER=waiting Beijing 03:00 target 2026-12-27T03:00:00+08:00`。主机当时快 28,794 秒，预计显示 10:59:54。该输出确认排期生效。12 月 27 日的运行结果须在执行后通过[正式批次报告](a5-ucm-daily.md#正式四用例站点)核对。
 
 #### 四用例版部署记录
 
