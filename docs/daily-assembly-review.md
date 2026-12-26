@@ -108,4 +108,8 @@ A5 五组每组 9,600 秒含清理，串行 48,000 秒。共享等包窗口 18,0
 
 ## 14. 共享卡显存复查验证
 
+[新版独立试跑包](https://github.com/xiaotangyuan528/inference-regression/releases/tag/a5-assembly-20261226.1)固定提交 [e9e34b6](https://github.com/xiaotangyuan528/inference-regression/commit/e9e34b66a1231c5748b68c5edbe4a1ab7998274e)，公开下载的启动包和校验清单与本地文件逐字节一致。启动包 SHA-256 为 `af41799c498e8e041060d21f5491300ba9e13b6eeaba95d983a431c835696f3c`。从[验收命令](a5-assembly-trial.md)进入。
+
+Linux 隔离环境实际运行了试跑包、宿主机脚本、Workflow 和报告复核。使用归档的 12 月 25 日 A5 Wheel 与 rc4 插件，模拟 GitHub、systemd、Docker、设备和推理。批次 `batch.4b9z1v2x` 注入 TC-02 容器故障，后两组通过。第二批 `batch.ugfi_b3x` 复用两种制品，进入 TC-01 和 TC-03 分别复查 1 次和 3 次，三组通过。模拟恢复时间不代表 A5 实际耗时。服务忙、下载损坏时均未启动推理。
+
 使用现场八卡显存数值和模拟进程表在 Linux 离线复现。旧控制器在第一个低显存样本结束后返回 `preflight/incomplete`，后续恢复样本未被读取。加入显存交接检查后，模拟六卡立即恢复、八卡分批恢复、单卡落后时均能继续。持续不足只阻止当前用例。另用 TC-04 → TC-05、SGLang、DSH 的反向制品顺序复核。主机驱动异常和已有进程不触发循环重试。测试见[混合批次](../tests/test_daily_assembly.py)和[共享设备](../tests/test_shared_tc02.py)。本轮 624 项 Python、17 项 Node 通过，Script 11 步和 DSH 本地 7、12 次决策回环通过。A5 仍需使用[独立试跑包](a5-assembly-trial.md)复验。

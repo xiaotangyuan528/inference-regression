@@ -1,6 +1,6 @@
 # A5 混合制品与用例隔离验收
 
-使用[独立试跑包](https://github.com/xiaotangyuan528/inference-regression/releases/tag/a5-assembly-20261225.1)和[包内指派](../config/trials/a5-assembly.json)。代码提交为 `34c1d0d9123425e0b02104e9da7a368722d2c2d1`。现有正式站点仍在北京时间 03:00 执行 TC-02 → TC-01。独立试跑不会升级 `/opt/inference-regression`、修改 `/etc/ucm-daily`、调整主机时钟或改变正式排期。
+使用[独立试跑包](https://github.com/xiaotangyuan528/inference-regression/releases/tag/a5-assembly-20261226.1)和[包内指派](../config/trials/a5-assembly.json)。代码提交为 `e9e34b66a1231c5748b68c5edbe4a1ab7998274e`。现有正式站点仍在北京时间 03:00 执行 TC-02 → TC-01。独立试跑不会升级 `/opt/inference-regression`、修改 `/etc/ucm-daily`、调整主机时钟或改变正式排期。
 
 | 顺序 | 模型 | 引擎与连接器 | 取包要求 | 写入和回读检查 |
 |---|---|---|---|---|
@@ -21,8 +21,8 @@ root=${UCM_DOCKER_WORK_ROOT:-/home/kvclient-daily}
 [[ "$root" == /* && "$root" != / && "$(realpath -m -- "$root/packages")" == "$root/packages" ]]
 mkdir -p -- "$root/packages"
 cd "$(mktemp -d "$root/packages/accept.XXXXXXXX")"
-curl -q -fLsS --cacert "$UCM_CA_BUNDLE" --proto "=https" --proto-redir "=https" --retry 3 -o run-a5-assembly.pyz https://github.com/xiaotangyuan528/inference-regression/releases/download/a5-assembly-20261225.1/run-a5-assembly.pyz
-echo "8f91e0f63379abdc1144e733f4a6df58c893839dd44c03f714e934677ffb3a0b  run-a5-assembly.pyz" | sha256sum -c -
+curl -q -fLsS --cacert "$UCM_CA_BUNDLE" --proto "=https" --proto-redir "=https" --retry 3 -o run-a5-assembly.pyz https://github.com/xiaotangyuan528/inference-regression/releases/download/a5-assembly-20261226.1/run-a5-assembly.pyz
+echo "af41799c498e8e041060d21f5491300ba9e13b6eeaba95d983a431c835696f3c  run-a5-assembly.pyz" | sha256sum -c -
 echo "KIT=$PWD/run-a5-assembly.pyz"
 exec /usr/bin/python3 -I -B -u run-a5-assembly.pyz --run
 '
@@ -43,7 +43,7 @@ journalctl -u kvclient-a5-assembly.service -n 50 -f -o cat
 ```bash
 journalctl -u kvclient-a5-assembly.service --no-pager -o cat | awk '
 /^Started / {s=""}
-/^(KIT=|TRIAL_FRAMEWORK=|TRIAL_CASES=|BATCH_REPORT=|TRIAL_NIGHTLY_DATE=|DAILY_MODE=|NIGHTLY_API=|NIGHTLY=|Verified |Running TC-|RUN_ID=|\[TC-0[123]\] 各步骤耗时|批次未完成|DAILY_STATUS=|TRIAL_REVIEW=|正式看护忙|kvclient-a5-assembly.service:|run-a5-assembly.pyz:)/ {s=s $0 ORS}
+/^(KIT=|TRIAL_FRAMEWORK=|TRIAL_CASES=|BATCH_REPORT=|TRIAL_NIGHTLY_DATE=|DAILY_MODE=|NIGHTLY_API=|NIGHTLY=|Verified |Running TC-|HBM_HANDOFF=|  - TC-|RUN_ID=|\[TC-0[123]\] 各步骤耗时|批次未完成|DAILY_STATUS=|TRIAL_REVIEW=|正式看护忙|kvclient-a5-assembly.service:|run-a5-assembly.pyz:)/ {s=s $0 ORS}
 END {printf "%s",s}'
 ```
 
@@ -51,6 +51,19 @@ END {printf "%s",s}'
 2. 必须同时看到 `DAILY_STATUS=passed`、`SERVICE_EXIT=0`、`TRIAL_REVIEW.status=verified` 和 `caseStatus=passed`。单独的 `verified` 只说明证据匹配，失败批次也可以存有完整证据。
 3. 在 `TRIAL_REVIEW.runs` 中，TC-02 和 TC-01 的 `artifact` 为 `wheel`，版本、源码及文件摘要一致。TC-03 为 `mooncake`，版本 `0.1.0rc4`，文件摘要 `2312f8b693b417cab8f6e2dcd793a5265e9ab74401d994a078df6357d9c5f892`，Store 提交 `80cfb69d8e04fc5a1c0c3ddcda628b95fbc1fb1c`。不同制品的源码可以不同。
 4. `functionalEvidence` 和 `resourcesReleased` 均包含全部三组，`trial=true`、`resourcePolicy=shared`、`notification=disabled`、`rc=not-applicable`。这是共享联调，正式定时接入和 RC 放行需另行确认。
+
+### 连续复用同一组卡时看什么
+
+旧版 `34c1d0d` 曾在 TC-01 容器退出、显存尚未恢复时中断 TC-03。复验应保留三组原顺序。新版会比较上组退出时各卡的可用显存和下组的需求。已满足要求时直接继续，无需等待日志。需要复查时查看 `HBM_HANDOFF`。
+
+| 日志 | 含义 |
+|---|---|
+| `waiting` | 列出本次复查的空闲卡和最低可用显存，立即采样，此后最多每两秒检查一次。 |
+| `ready` | 需要复查的卡已达到计划目标。继续计算实际显存预算，并执行完整预检。 |
+| `busy` | 尚未恢复的卡上出现进程，结束等待，按共享规则检查可用资源。 |
+| `timeout` | 60 秒复查窗口用尽。按最新预算和预检结果判断是否允许执行。若仍不足，对应组为 `preflight/incomplete`。 |
+
+原始退出快照保存在上一组的 `release`。本组的 `hbmHandoff` 提供复查次数、实际用时和末次读数。若没有 `runId`，先看这一组的 `phase` 和 `error`。仅预检时的 `resources` 可能早于上一组运行。三组都通过后再决定是否接入正式看护。
 
 报告保存在 `BATCH_REPORT` 指向的 `summary.json`。例如 `/home/kvclient-daily/2026-12-26/trial-140000-abcdefgh/` 中有三个用例目录。各组的 `report.json` 记录自己的阶段和制品，`work/daily.*/<runId>/output` 存放原始证据。使用独立归档盘时，以日志中的实际路径为准。试跑启动包支持在动作后增加 `--work-root /data/kvclient-daily` 指定完整工作目录。正式站点的配置方法见[工作目录](daily-harness-design.md#制品组装与用例隔离方案)。
 
