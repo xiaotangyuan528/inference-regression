@@ -147,7 +147,27 @@ A5 使用[正式调度脚本 9f20b42](https://github.com/xiaotangyuan528/inferen
 
 本次按[北京时间补偿方案](beijing-schedule.md)设置排期，未调整主机时钟。主机快 28,796 秒，偏差不变时预计显示 12 月 26 日 10:59:56。原定时器处于 `inactive disabled`，残留的两分钟设置未在倒计时。到点后由补偿服务启动原定时器，无需手动启用第二次。
 
-本次回执确认排期生效。12 月 26 日的取包、双用例结果和资源释放须按[实际批次报告](#查看当前进度)另行核实。
+#### 2026 年 12 月 26 日自动补包与去重
+
+北京时间 03:00 档的正式批次 `batch.cz2vrkrz` 通过。A5 在当天缺包时发起构建，两个用例都使用该次构建发布的 Wheel。晚到的 GitHub 定时任务跳过了构建和发布。
+
+| 北京时间 | 可核对的证据 |
+| --- | --- |
+| 03:00 档 | `DISPATCHED=20261226 TIMER=kvclient-daily.timer`。服务查询当天 A5 包，`NIGHTLY_API=authenticated LIMIT=5000 REMAINING=4999` 确认账号认证成功。 |
+| 03:00:26 | [站点补触发的工作流](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51833112704)启动。站点补包回执中的 `RUN=51833112704` 与后续选包记录中的 `BUILD_RUN=51833112704` 一致。 |
+| 03:06:14 | [A5 Nightly 发布](https://github.com/xiaotangyuan528/unified-cache-management/releases/tag/kvclient-nightly/a5-develop-20261226)，Release ID 为 `497634618`。从补触发到发布用时 5 分 48 秒。 |
+| 06:20:38 | [原定 02:00 的工作流](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51856634168)启动。[计划检查](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51856634168/job/160321752969)发现同日同芯片的标签已发布，`build` 和 `publish` 均为 `skipped`。 |
+
+两组使用 `0.1.0.dev20261226001+develop.a5`，源码提交为 `c9875b04e8d1577b44735e5eeb0f39d7b0b76a0b`。站点记录的 Wheel SHA-256 与 GitHub 发布附件一致，为 `753c8b855c0b3913a414a1be8deb82e470b8c404b3f512bc58908df6a4210764`。
+
+| 顺序 | 用例 | 运行 ID | 六步耗时合计 | 业务核验 | 资源释放 |
+| --- | --- | --- | --- | --- | --- |
+| 1 | TC-02 | `fdf078f3-4983-4fac-b6f1-c845206bc3a8` | 566.287 秒 | 通过 | 已确认 |
+| 2 | TC-01 | `c2755ff6-6ce8-4bda-9013-15e067f57d2d` | 1068.281 秒 | 通过 | 已确认 |
+
+现场报告和派发回执保存在 `/home/kvclient-daily/reports/ucm-daily/batch.cz2vrkrz/` 下的 `summary.json` 与 `nightly-dispatch.json`。按批次运行 `python3 /opt/inference-regression/daily.py report --batch batch.cz2vrkrz --verify --service` 可复核。现场核验得到 `status=verified`、`service.result=passed`、`serviceExitCode=0`，定时器与服务日志匹配，归档已写入。六步耗时不含等包、编排和清理。
+
+本批按 Script 串行执行，`trial=false`，共享八卡，通知关闭，不参与 RC 放行。前一批 `batch._5tpbdfr` 也已通过，缺少配对的本地故障注入演练，故 `localRecovery=unconfirmed`。本次验证覆盖缺包后补触发和发布后去重，未覆盖两个构建同时抢占的情况。含 TC-03 的[混合制品验收](a5-assembly-trial.md)单独进行。
 
 ### 隔离环境回归
 
