@@ -7,8 +7,8 @@
 | 项目 | 汇报内容 |
 |---|---|
 | **目标** | 1. 每日使用最新源码对应的候选包验证 KV Client 核心功能，失败时可定位到版本、请求和步骤。<br>2. 在已有执行能力内，新增、停用或删除用例只改测试目录。不同环境复用同一套调度、执行、验收和归档机制。 |
-| **进展** | 1. A5 [正式定时服务](a5-ucm-daily.md#北京时间调度现场记录)已跑通 **2/5 组**。12 月 26 日 03:00 档 Script 批次 [`batch.cz2vrkrz`](a5-ucm-daily.md#2026-年-12-月-26-日自动补包与去重)验证了账号认证、缺包自动补触发、同包回归与发布后去重。<br>2. [A5 双用例配置](../config/a5-ucm-site.json)每天北京时间 03:00 按 TC-02 → TC-01 串行执行。通用套件仍默认仅跑 TC-02。 |
-| **下一步计划** | 1. 在 A5 [复验 TC-02 → TC-01 → TC-03](a5-assembly-trial.md)，确认连续用例间的显存恢复、插件执行及三份独立报告。首轮第三组在显存预检时中断。正式指派不变。<br>2. 继续独立验证 [TC-04 和 TC-05](#p0-五组用例接入每日看护)，先复用 DeepSeek 权重验证 TC-04。 |
+| **进展** | 1. A5 [正式定时服务](a5-ucm-daily.md#北京时间调度现场记录)已跑通 **2/5 组**。12 月 26 日 03:00 档 Script 批次 [`batch.cz2vrkrz`](a5-ucm-daily.md#2026-年-12-月-26-日自动补包与去重)验证了账号认证、缺包自动补触发、同包回归与发布后去重。<br>2. [A5 双用例配置](../config/a5-ucm-site.json)每天北京时间 03:00 按 TC-02 → TC-01 串行执行。通用套件仍默认仅跑 TC-02。<br>3. A5 [独立联调](a5-assembly-trial.md#2026-12-26-三组同批通过)已跑通 **3/5 组**，同批的 TC-02、TC-01、TC-03 均通过功能及资源释放复核。 |
+| **下一步计划** | 1. 决定三组联调版本是否合入及是否升级 A5 正式站点。<br>2. 先用已导入的 [SGLang 新基础镜像](https://github.com/xiaotangyuan528/inference-regression/blob/81a741bf9ba57ff977beac911ca7c07b7abc3958/docs/a5-trials.md#a5-上从单卡检查到完整试跑)独立验证 TC-04，随后验证 TC-05。两组都需要用各自的成品镜像复跑。 |
 | **待决策** | [A2 与 A5 能否共用一个 Wheel](#a2-与-a5-能否共用一个-wheel)。建议先验证同包兼容性与性能，再决定是否统一。 |
 | **待实际验证** | [资源锁遗漏问题](daily-assembly-review.md#资源锁遗漏问题)共三项，涉及异常退出后的残留资源、锁冲突等待与重试、持锁状态查询。待 A5 现场验证后再决定是否处理。 |
 
@@ -34,11 +34,11 @@
 
 独立试跑包 `34c1d0d` 的共享 Script 批次 `2026-12-26/trial-093259-wz9lcu0a/summary.json` 中，TC-02（`369561e6-f234-4390-a05a-40213d11818d`）和 TC-01（`d7bfc798-1419-4238-81c8-79707e080cf9`）使用同一份 A5 Nightly `20261226001`，两组功能证据通过。固定 Mooncake 插件 `0.1.0rc4` 校验成功。TC-03 在重新分配显存预算时返回 `preflight/incomplete`，没有启动本组 Master 和推理容器。整批退出码 2。
 
-TC-01 容器退出后八张卡的进程数均为零，0 号卡空闲显存从 11,665 MB 增至 TC-03 预检时的 13,221 MB，仍低于 50,000 MB。稍后复查为 125,756 MB。现场未记录恢复所需秒数。共享容器退出与显存恢复有时间差，[通用交接检查](daily-assembly-review.md#共享卡显存交接)在下一组正式分配前按需复查。保留原资源锁、显存门槛、预算和最终预检。三组同批是否通过待 A5 复验，正式 03:00 双用例保持原样。
+TC-01 容器退出后八张卡的进程数均为零，0 号卡空闲显存从 11,665 MB 增至 TC-03 预检时的 13,221 MB，仍低于 50,000 MB。稍后复查为 125,756 MB。现场未记录恢复所需秒数。共享容器退出与显存恢复有时间差，[通用交接检查](daily-assembly-review.md#共享卡显存交接)在下一组正式分配前按需复查。保留原资源锁、显存门槛、预算和最终预检。随后 [`trial-102734-1jx4wzzv`](a5-assembly-trial.md#2026-12-26-三组同批通过) 复验通过。进入 TC-01 前复查 1 次，耗时 1.414 秒。进入 TC-03 前复查 5 次，耗时 16.63 秒，八张卡中最低空闲显存从 11,662 MB 回升至 125,609 MB。TC-03 重启和回读完成，三组功能证据和资源释放均通过复核。正式 03:00 双用例保持原样。
 
 ### 2026-12-26　A5 正式定时自动补包和去重通过
 
-正式站点 `88d2193` 的 [03:00 档批次](a5-ucm-daily.md#2026-年-12-月-26-日自动补包与去重)在缺包时主动触发[构建 51833112704](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51833112704)。TC-02、TC-01 按 Script 顺序使用该构建发布的 A5 Wheel，业务检查、资源释放、定时来源和归档均已核实。06:20 才启动的 [GitHub 定时任务](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51856634168)检测到当天已有包，跳过构建和发布。本轮仅覆盖正式站点已启用的两组，三组混合制品仍待独立验收。
+正式站点 `88d2193` 的 [03:00 档批次](a5-ucm-daily.md#2026-年-12-月-26-日自动补包与去重)在缺包时主动触发[构建 51833112704](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51833112704)。TC-02、TC-01 按 Script 顺序使用该构建发布的 A5 Wheel，业务检查、资源释放、定时来源和归档均已核实。06:20 才启动的 [GitHub 定时任务](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51856634168)检测到当天已有包，跳过构建和发布。本轮仅覆盖正式站点已启用的两组。其后的[三组混合制品联调](a5-assembly-trial.md#2026-12-26-三组同批通过)独立记录。
 
 ### 2026-12-25　A5 正式定时双用例通过
 
@@ -540,29 +540,29 @@ python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 
 ### P0 五组用例接入每日看护
 
-**最高优先级 · 2026-12-24**　[五组用例](../testcases/README.md)已有定义，默认[每日清单](../testcases/kvclient/suite.yaml)只启用 TC-02。[A5 站点](a5-ucm-daily.md)可显式启用两个已验证的 UCM 用例。其余三组按下表跟踪。
+**最高优先级 · 2026-12-26**　[五组用例](../testcases/README.md)已有定义，默认[每日清单](../testcases/kvclient/suite.yaml)只启用 TC-02。[A5 站点](a5-ucm-daily.md)可显式启用两个已验证的 UCM 用例。其余三组按下表跟踪。
 
 | 用例 | 引擎与 Connector | 模型 | 独立验证进度 | 固定镜像与每日接入 |
 |---|---|---|---|---|
 | TC-01 | vLLM-Ascend ＋ UCM | DeepSeek-V4.1-Flash | [A5 Nightly 独立试跑](tc01-a5-trial.md)整 Block 写入 5/5、重启回读 6/6 | 已固定镜像，A5 已启用，[双用例同批通过](a5-ucm-daily.md#两分钟倒计时双用例同批通过) |
 | TC-02 | vLLM-Ascend ＋ UCM | MiniMax-M2.7 W8A8 | [A5 脚本模式 rc13](tc02-a5-trial.md)逐层写入 4/4、重启回读 6/6。另有 [A5 Nightly 服务运行通过记录](tc02-a5-nightly.md#现场验证记录) | 已固定镜像，A5 已启用，双用例同批通过 |
-| TC-03 | vLLM-Ascend ＋ Mooncake | GLM-5.3-Flash | [A5 独立 Script 首轮](https://github.com/xiaotangyuan528/inference-regression/blob/8636a0ac6680fc882bbb76191f69e18745d9aed5/docs/a5-trials.md)使用 rc4 插件，写入 4/4、重启回读 5/5 | 待同镜像复验、待启用 |
-| TC-04 | SGLang ＋ Mooncake | DeepSeek-V4.1-Flash | [A5 P250 基础镜像单卡初始化通过，成品已构建](https://github.com/xiaotangyuan528/inference-regression/blob/8636a0ac6680fc882bbb76191f69e18745d9aed5/docs/a5-trials.md)，待核对整 Block 写入与重启预取 | 待固定、待启用 |
+| TC-03 | vLLM-Ascend ＋ Mooncake | GLM-5.3-Flash | [A5 独立 Script 首轮](https://github.com/xiaotangyuan528/inference-regression/blob/8636a0ac6680fc882bbb76191f69e18745d9aed5/docs/a5-trials.md)使用 rc4 插件，写入 4/4、重启回读 5/5 | [同镜像复跑和三组联调通过](a5-assembly-trial.md#2026-12-26-三组同批通过)，正式站点未启用 |
+| TC-04 | SGLang ＋ Mooncake | DeepSeek-V4.1-Flash | 旧成品在图捕获阶段编译失败。[新 P250 基础镜像](https://github.com/xiaotangyuan528/inference-regression/blob/81a741bf9ba57ff977beac911ca7c07b7abc3958/docs/a5-trials.md#triton-运行时编译)已导入，待独立验证写入与重启预取 | 待固定、待启用 |
 | TC-05 | SGLang ＋ UCM | GLM-5.3 | 待实测集中写入、重启后逐层加载 | 待固定、待启用 |
 
 - [ ] **逐组跑通。** 五组均须实际经过 KV Client 和 FAKE，核对两次回答、缓存写入、重启后外部命中和加载证据。每组保留运行 ID、制品版本、配置及报告。预检通过不计入功能通过。
 - [ ] **固定镜像。** 记录各组验证通过的 Docker 成品镜像完整 ID、引擎和运行依赖版本，复用同一镜像复跑。兼容且已验证的组合可共用镜像。模型权重由宿主机挂载，候选包独立更新。
 - [ ] **接入每日看护。** 通过套件或站点配置接入其余三组，核对定时执行、逐组报告和批次汇总。五组都有通过记录后，才能报告五组看护全部通过。
 
-**出包与看护并行。** 出包侧负责构建和发布，看护侧按版本取包、核对清单和摘要、安装并执行验证。TC-01、TC-02、TC-05 使用 UCM ＋ KV Client Wheel。TC-03、TC-04 需要 Mooncake 插件及匹配的 Store 和 Master。[Nightly 取包入口](../scripts/daily/candidate_inputs.py)只提供 Wheel，接入 TC-03、TC-04 前须验证插件取包路径。下载位置、版本规则、清单或运行依赖变更时，双方共同验证兼容性。
+**出包与看护并行。** 出包侧负责构建和发布，看护侧按版本取包、核对清单和摘要、安装并执行验证。TC-01、TC-02、TC-05 使用 UCM ＋ KV Client Wheel。TC-03、TC-04 需要 Mooncake 插件及匹配的 Store 和 Master。[组装分支的取包策略](../scripts/daily/input_policy.py)按制品类型独立选择来源。本站点试跑使用当天 A5 Nightly Wheel 和固定版本 Mooncake 插件。下载位置、版本规则、清单或运行依赖变更时，双方共同验证兼容性。
 
 ### 制品组装与用例隔离方案
 
-**2026-12-25 · 独立分支已实现，等待 A5 验收。** 已对主线 `0f31e2d` 完成[五轮评审和基线验证](daily-assembly-review.md)。保持 A5 北京时间 03:00、Script、共享八卡、关闭通知、TC-02 → TC-01 的正式指派。保留现有 Workflow、Script 和 DSH 两条执行路径，不改出包仓。
+**2026-12-26 · A5 三组混合制品独立试跑通过。** 已对主线 `0f31e2d` 完成[五轮评审和基线验证](daily-assembly-review.md)。保持 A5 北京时间 03:00、Script、共享八卡、关闭通知、TC-02 → TC-01 的正式指派。保留现有 Workflow、Script 和 DSH 两条执行路径，不改出包仓。
 
-**第一步。** 从独立试跑分支迁入已验证的 A5 权重约束、引擎适配和连接器证据。TC-03 的单次实机结果为写入 4/4、回读 5/5。TC-04 和 TC-05 仅准备适配能力。合并规格后离线通过 585 项 Python、17 项 Node、Script 11 步以及 DSH 两轮回环。站点启用清单不变。
+**第一步。** 从独立试跑分支迁入已验证的 A5 权重约束、引擎适配和连接器证据。TC-03 的首轮实机结果为写入 4/4、回读 5/5。TC-04 和 TC-05 仅准备适配能力。合并规格后离线通过 585 项 Python、17 项 Node、Script 11 步以及 DSH 两轮回环。站点启用清单不变。
 
-**联调交付。** [A5 三用例命令与核对清单](a5-assembly-trial.md)使用独立试跑包。首版 `34c1d0d` 在 A5 跑过前两组，第三组停在显存预检。后续按[共享卡显存交接](daily-assembly-review.md#共享卡显存交接)复验。未发布安装器，未升级正式站点。脚本试跑和安装副本的离线证据见[交付复核](daily-assembly-review.md#13-交付复核)。
+**联调交付。** [A5 三用例命令与核对清单](a5-assembly-trial.md)使用独立试跑包。首版 `34c1d0d` 在 A5 跑过前两组，第三组停在显存预检。加入[共享卡显存交接](daily-assembly-review.md#共享卡显存交接)后，复验三组全部返回 0。未发布安装器，未升级正式站点。脚本试跑和安装副本的离线证据见[交付复核](daily-assembly-review.md#13-交付复核)。
 
 #### 组装与复用规则
 
@@ -656,7 +656,8 @@ workspace:
 - [x] **P1 环境与报告。** 迁入 TC-03 实跑所用的 A5 配置和证据采集。按用例管理独立 Master 的启动、就绪、重启期间存续和释放，兼容已配置的外部 Master。运行前重采共享显存并冻结实际预算，验收按同一份记录复核。归档、通知、服务核验按用例关联制品，保留历史报告可读性，混合来源或共享批次不放行 RC。
 - [x] **P1 升级与兼容。** 联调新旧目录的报告查询、归属校验、通知、清理和回滚。核对 A5 驻留的 `/var/lib/kvclient-beijing-clock/beijing_schedule.py` 与框架版本。兼容旧入口或随升级备份并更新，演练回滚、下次 03:00 排期和同日防重。保持主机时间不变。
 - [x] **P2 离线回归。** 已覆盖下表故障，通过 624 项 Python、17 项 Node 测试。Script 11 步无模型网关调用，DSH 在本地网关回环完成 7 和 12 次决策。五组模拟指派的串行与等包预算合计 66,000 秒，服务模板余量 6,000 秒包含显存复查等额外开销。启用前检查实际站点的服务时限。
-- [ ] **P2 真机验收与接入。** 先在独立分支验证 TC-02 → TC-01 → TC-03。核对 A5 实机报告后再决定是否合入、升级及追加指派。TC-04 和 TC-05 各自实测通过后再逐组接入。
+- [x] **P2 三组联调。** [A5 独立试跑](a5-assembly-trial.md#2026-12-26-三组同批通过)按 TC-02 → TC-01 → TC-03 顺序执行，三组均通过。
+- [ ] **P2 正式接入。** 三组功能和资源证据已核对。合入、升级及追加指派另行决定。TC-04 和 TC-05 各自实测通过并固定成品镜像后再逐组接入。
 
 | 必测场景 | 预期结果 |
 |---|---|
@@ -689,7 +690,7 @@ workspace:
 | 如何验证统一 | 优先评估 UCM 开启 PIN、KV Client 关闭 PIN 的组合。先在 A5 跑 TC-02，保留 Wheel、SHA-256、运行环境和报告。A2 恢复可用后，在独立试验中用同一文件复测，与 A2 原配置做同机对照。当前 Nightly 按芯片校验，跨机型试验单独安排，保留日常错包保护。 |
 | 如何决策 | 确认目标机型、性能指标和允许回退幅度。核对推理答案、实际写入、重启回读、进程清理，再比较缓存读写耗时、吞吐和内存占用。达标后再统一版本、清单和选包规则。出现兼容或性能问题时继续分包。A3 若纳入范围，另补同包实测。 |
 
-**本轮范围**　A2 暂无可用机器。A5 已通过 TC-01 和 TC-02 的 Nightly 双用例回归。当前优先核对 [TC-04 独立试跑](https://github.com/xiaotangyuan528/inference-regression/blob/8636a0ac6680fc882bbb76191f69e18745d9aed5/docs/a5-trials.md)，复用已核对的 DeepSeek 权重和 P250 成品镜像。机型统一与[FAKE 和真实 ASU 共包](kvclient-wheel-backends.md)分开评审。
+**本轮范围**　A2 暂无可用机器。A5 已通过 TC-01 和 TC-02 的 Nightly 双用例回归。当前优先核对 [TC-04 独立试跑](https://github.com/xiaotangyuan528/inference-regression/blob/81a741bf9ba57ff977beac911ca7c07b7abc3958/docs/a5-trials.md#a5-上从单卡检查到完整试跑)，复用已核对的 DeepSeek 权重，按新 P250 基础镜像重新准备成品。机型统一与[FAKE 和真实 ASU 共包](kvclient-wheel-backends.md)分开评审。
 
 ### 分阶段实施计划
 

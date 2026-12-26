@@ -10,6 +10,25 @@
 
 三组都使用 FAKE。每组单独创建容器，挂载固定镜像对应的权重与本组制品。按同一组的写入数据做重启回读。运行 `scripts/daily/manual_batch.py` 和 `nightly.py`，经 `scripts/run-a2-docker-daily.sh` 执行相同的 Workflow。Script 顺序执行，不需要 DSH 网关。DSH 的回环证据见[评审记录](daily-assembly-review.md)，本包仅验收 Script。
 
+## 2026-12-26 三组同批通过
+
+A5 上的 `kvclient-a5-assembly.service` 使用 [`e9e34b6`](https://github.com/xiaotangyuan528/inference-regression/commit/e9e34b66a1231c5748b68c5edbe4a1ab7998274e) 运行 Script。批次报告为 `/home/kvclient-daily/2026-12-26/trial-102734-1jx4wzzv/summary.json`。三组均返回 0，`DAILY_STATUS=passed`、`SERVICE_EXIT=0`。`TRIAL_REVIEW` 返回 `status=verified` 和 `caseStatus=passed`，`functionalEvidence` 与 `resourcesReleased` 均包含三组。此次为共享试跑，通知关闭、未补包，未参与 RC。正式 03:00 排期仍为 TC-02 → TC-01。
+
+| 用例 | 运行 ID | 本批制品 | 上一组退出后需复查的卡 | 复查范围内的最低空闲显存变化 | 复查次数和耗时 |
+|---|---|---|---|---|---|
+| TC-02 | `f0ddee8a-e0f0-4d0e-9803-6a3255556eb1` | A5 Nightly Wheel | 首组 | 不适用 | 不适用 |
+| TC-01 | `a617ad7a-f6b6-472d-91a1-e3a0b5b1e1de` | 同一份 Wheel | 0–6 | 17,831 → 125,530 MB | 1 次，1.414 秒 |
+| TC-03 | `da97830f-bf33-47aa-86ed-d1b02a83f6fd` | Mooncake 插件 | 0–7 | 11,662 → 125,609 MB | 5 次，16.630 秒 |
+
+两次交接均由 `HBM_HANDOFF=waiting` 转为 `ready`。表中为框架实际复查耗时，包含采样和间隔。两次均在 60 秒上限内完成。本批验证了按需等待，未验证锁冲突或进程异常退出。
+
+| 制品 | 版本 | 源码提交 | SHA-256 |
+|---|---|---|---|
+| Wheel | `0.1.0.dev20261226001+develop.a5` | `c9875b04e8d1577b44735e5eeb0f39d7b0b76a0b` | `753c8b855c0b3913a414a1be8deb82e470b8c404b3f512bc58908df6a4210764` |
+| Mooncake | `0.1.0rc4` | `9ab97778d52d349bc8d257a4ab346fe7ebd91959` | `2312f8b693b417cab8f6e2dcd793a5265e9ab74401d994a078df6357d9c5f892` |
+
+TC-03 复用了[试跑指派](../config/trials/a5-assembly.json)中的首轮成品镜像 `sha256:8ff03a60b2dd8fc2b9c9aaef7420989be504313ff563d626a02df830537c2991`。重启时加载 79/79 个分片，报告可用 KV 缓存 65.18 GiB。首次启动 340.398 秒，写入 60.470 秒，重启 199.389 秒，回读 12.406 秒。回读日志在 `/home/kvclient-daily/2026-12-26/trial-102734-1jx4wzzv/TC-03/work/daily.17nmnQCh/da97830f-bf33-47aa-86ed-d1b02a83f6fd/output/readback-engine.log`。
+
 ## 在 A5 上启动
 
 以 root 在已安装的 A5 宿主机执行。请在共享八卡可用、远离正式批次的时间段运行。正式服务正在执行时命令会退出。此包复用本地三份成品镜像、模型、站点代理、证书与只读取包凭据。不会构建镜像或补触发 Nightly。临时服务名固定，正在运行时重复提交会被 systemd 拒绝。
