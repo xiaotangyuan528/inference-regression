@@ -25,6 +25,7 @@ SOURCE = "example.invalid/sglang@" + "sha256:" + "c" * 64
 HBM = "HBM_OK free=131586052096 total=132338679808\n"
 SG_MODULES = ("sglang.launch_server", "sglang.srt.model_loader", "sgl_kernel_npu")
 IMPORTED = "".join(f"DEVICE_IMPORT=ready {module}\n" for module in SG_MODULES)
+TRITON = "DEVICE_TRITON=ready npu\n"
 SYMBOL = ("OSError: /usr/local/lib/sgl_kernel_npu/lib/libsgl_kernel_npu.so: undefined symbol: "
           "_ZN8pybind116detail11type_casterIN2at6TensorEvE4loadENS_6handleEb\n")
 ERROR = ("RuntimeError: aclrtGetMemInfo(ACL_HBM_MEM, &device_free, &device_total), error code is 107002\n"
@@ -62,6 +63,8 @@ class DeviceTrial(unittest.TestCase):
         self.assertIn(IMAGE, cmd)
         self.assertTrue(all(arg.endswith(":ro") for i, arg in enumerate(cmd) if cmd[i - 1] == "-v"))
         self.assertNotIn("--env-file", cmd)
+        self.assertNotIn("TRITON_CACHE_DIR", str(cmd))
+        self.assertFalse(manual_trial.ENGINES["vllm_ascend"].probe_triton)
         self.assertNotIn("/home/models", str(cmd))
         self.assertIn("DEVICE_PROBE=ready host=6", self.stdout.getvalue())
         self.assertNotIn("DAILY_STATUS=passed", self.stdout.getvalue())
@@ -101,6 +104,53 @@ class DeviceTrial(unittest.TestCase):
             self.assertEqual(loader.call_args_list, [call(module) for module in SG_MODULES])
             self.assertIn(IMPORTED, output.getvalue())
             self.assertIn("DEVICE_PACKAGE=sgl_kernel_npu 1.0", output.getvalue())
+
+    def test_triton_resolves_the_npu_target_in_a_private_cache(self):
+        caches = set()
+        for base in (True, False):
+            cmd = self.simulate(HBM + IMPORTED + TRITON, imports=SG_MODULES, native=True, base=base, triton=True)
+            self.assertNotIn("--entrypoint", cmd)
+            cache, = [arg for arg in cmd[:cmd.index(IMAGE)] if arg.startswith("TRITON_CACHE_DIR=")]
+            self.assertRegex(cache, r"^TRITON_CACHE_DIR=/tmp/kvclient-probe-[0-9a-f]{32}$")
+            caches.add(cache)
+            program = cmd[cmd.index("-c", cmd.index("-B")) + 1]
+            self.assertIn(trial_device.TRITON_PROBE, program)
+            active = Mock()
+            runtime = SimpleNamespace(driver=SimpleNamespace(active=active))
+            with patch.dict(sys.modules, {"triton.runtime": runtime}), \
+                    patch.object(metadata, "version", return_value="3.6.0.post3"):
+                active.get_current_target.return_value = SimpleNamespace(backend="cpu")
+                out = io.StringIO()
+                with redirect_stdout(out), self.assertRaisesRegex(RuntimeError, "NPU backend"):
+                    exec(trial_device.TRITON_PROBE, {})
+                self.assertNotIn(TRITON, out.getvalue())
+                active.get_current_target.return_value = SimpleNamespace(backend="npu")
+                with redirect_stdout(out):
+                    exec(trial_device.TRITON_PROBE, {})
+                self.assertEqual(out.getvalue().count(TRITON), 1)
+                self.assertEqual(active.get_current_target.call_count, 2)
+        self.assertEqual(len(caches), 2)
+
+    def test_successful_import_is_insufficient_for_a_triton_engine(self):
+        for evidence, status in (("", 0), (TRITON * 2, 0), ("DEVICE_TRITON=ready cpu\n", 0), (TRITON, 1)):
+            with self.subTest(evidence=evidence, status=status), self.assertRaisesRegex(ValueError, "incomplete"):
+                self.simulate(HBM + IMPORTED + evidence, status, imports=SG_MODULES, triton=True)
+            (self.work / "device-probe.log").unlink()
+        self.assertNotIn("DEVICE_PROBE=ready", self.stdout.getvalue())
+
+    def test_triton_aten_conflict_requires_both_markers_and_does_not_leak_build_output(self):
+        compile_error = "RuntimeError: Failed to compile /tmp/private/npu_utils.cpp, error: In file included from\n"
+        cpp = "torch/include/ATen/ATen.h:9:2: error: #error C++20 or later compatible compiler is required to use ATen.\n"
+        with self.assertRaisesRegex(ValueError, "Triton.*C\\+\\+20") as error:
+            self.simulate(HBM + IMPORTED + compile_error + cpp, 1, imports=SG_MODULES, triton=True)
+        self.assertNotIn("private", str(error.exception) + self.stdout.getvalue())
+        log = self.work / "device-probe.log"
+        self.assertIsNone(engine_health.failure_code(compile_error + cpp))
+        for fragment in (compile_error, cpp, compile_error.replace("npu_utils", "other") + cpp):
+            log.write_text(fragment)
+            self.assertEqual(engine_health.diagnose(log, "engine-exited"), "engine-exited")
+        log.write_text(compile_error + ("x" * engine_health.BLOCK) + cpp + "\nEOFError\n")
+        self.assertEqual(engine_health.diagnose(log, "engine-exited"), "triton-aten-standard")
 
     def test_probe_uses_only_the_selected_moe_dispatcher_and_checks_its_callables(self):
         with self.assertRaisesRegex(ValueError, "moe_a2a_backend"):
@@ -248,7 +298,7 @@ class DeviceTrial(unittest.TestCase):
                 patch.object(manual_trial.images.Catalog, "prepare") as prepare:
             for store in (None, "c" * 40):
                 self.assertIsNone(manual_trial.prepare_image(args, row, self.work, config, "4,5", store))
-                probe.assert_called_with(self.work, BASE, "4,5", imports=SG_MODULES, native=True, base=True)
+                probe.assert_called_with(self.work, BASE, "4,5", imports=SG_MODULES, native=True, base=True, triton=True)
             inputs.assert_not_called()
             prepare.assert_not_called()
             args.probe_device = False
@@ -269,7 +319,7 @@ class DeviceTrial(unittest.TestCase):
             args.prepare_image = False
             probe.side_effect = None
             self.assertEqual(manual_trial.prepare_image(args, row, self.work, config, "0"), IMAGE)
-            probe.assert_called_once_with(self.work, IMAGE, "0", imports=SG_MODULES, native=True, base=False)
+            probe.assert_called_once_with(self.work, IMAGE, "0", imports=SG_MODULES, native=True, base=False, triton=True)
 
     def test_fresh_image_checks_both_environments_and_build_only_uses_no_device(self):
         row = {"profile": {"engine": "sglang", "base_image": {"id": BASE, "source": SOURCE}},
@@ -290,5 +340,5 @@ class DeviceTrial(unittest.TestCase):
                     image = manual_trial.prepare_image(args, row, self.work, self.work / "config", "3,5", store)
                     self.assertEqual(image, IMAGE)
                     self.assertEqual(probe.call_args_list, [] if build_only else [
-                        call(self.work, BASE, "3,5", imports=SG_MODULES, native=True, base=True),
-                        call(self.work, IMAGE, "3,5", imports=SG_MODULES, native=True)])
+                        call(self.work, BASE, "3,5", imports=SG_MODULES, native=True, base=True, triton=True),
+                        call(self.work, IMAGE, "3,5", imports=SG_MODULES, native=True, triton=True)])

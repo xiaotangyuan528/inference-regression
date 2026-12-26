@@ -10,6 +10,7 @@ import time
 
 
 MESSAGES = {
+    "triton-aten-standard": "Triton 编译 npu_utils.cpp 失败，ATen 要求 C++20，请核对镜像内 Triton Ascend 和 PyTorch 的配套版本",
     "deepep-missing": "当前 Python 环境缺少 deep_ep，请核对 MoE 通信后端与镜像依赖",
     "vision-moe-backend": "视觉编码器与 MoE 通信后端不兼容，请核对引擎的纯文本加载选项或视觉并行配置",
     "sglang-kernel-symbol": "SGLang 的 libsgl_kernel_npu.so 存在未解析符号，请核对镜像内 torch、torch-npu 和 sgl-kernel-npu 的配套版本",
@@ -61,6 +62,8 @@ CONTEXT_FAILURE = re.compile(r"\baclrtGetMemInfo\b[^\r\n]{0,180}\berror code is 
 KERNEL_SYMBOL = re.compile(r"\b(?:OS|Import)Error:[^\r\n]{0,320}\blibsgl_kernel_npu\.so:\s*undefined symbol:")
 VISION_MOE = re.compile(r"\bValueError:[^\r\n]{0,100}\bvision\b[^\r\n]{0,180}\bMoE A2A requires\b", re.I)
 DEEPEP_MISSING = re.compile(r"""\bModuleNotFoundError: No module named ['"]deep_ep['"]""")
+TRITON_BUILD = re.compile(r"\bFailed to compile [^\r\n]{0,320}\bnpu_utils\.cpp\b")
+ATEN_STANDARD = re.compile(r"#error\s+C\+\+20 or later compatible compiler is required to use ATen\b")
 ACL_INIT_UNSUPPORTED = re.compile(r"\baclInit,\s*error code is 507008\b")
 SOC_FAILURE = re.compile(r"Failed to obtain the SOC version\b|init SoC version failed\b", re.I)
 
@@ -87,6 +90,7 @@ def diagnose(path, fallback=None):
     flags = set()
     context_failure = False
     acl_unsupported = soc_failure = False
+    triton_build = False
     markers = {"ValueError: Expected dtype ['fp16', 'fp32'] but got bf16",
                "swiglu_quant.py", "tl.sigmoid(x1)", "triton.compiler.errors.CompilationError"}
     try:
@@ -112,6 +116,9 @@ def diagnose(path, fallback=None):
                     return "vision-moe-backend"
                 if DEEPEP_MISSING.search(text):
                     return "deepep-missing"
+                triton_build |= bool(TRITON_BUILD.search(text))
+                if triton_build and ATEN_STANDARD.search(text):
+                    return "triton-aten-standard"
                 acl_unsupported |= bool(ACL_INIT_UNSUPPORTED.search(text))
                 soc_failure |= bool(SOC_FAILURE.search(text))
                 if acl_unsupported and soc_failure:

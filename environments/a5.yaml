@@ -1,12 +1,12 @@
 # Optional 950-family trial. No automatic image selection or change to the daily suite.
 model_root: /home/models
 models: {}
-# Shared SGLang 950 P250 runtime. The image entrypoint initializes CANN and ATB.
+# Shared SGLang 950 P250, 20261224. Torch 2.13 + torch-npu 2.13.0.post1 + Triton Ascend 3.6.0.post3.
 engines:
   sglang:
     base_image:
-      id: sha256:0b962524e50f0fb7df7dab530d76dd553192de3ee73bdccb1e12b425a64c540d
-      source: swr.cn-southwest-2.myhuaweicloud.com/base_image/dockerhub/lmsysorg/sglang@sha256:82c02b6314f4d769b8a95cf521fc0f115f0877b4d70667ee78f666237ee000ad
+      id: sha256:9991f8099c5ba8a52c6f87f162e734f4c0c57ebf91cd4f4c3b111d84f0fe8315
+      source: swr.cn-southwest-2.myhuaweicloud.com/base_image/dockerhub/lmsysorg/sglang@sha256:5e773cc08df40d154ad91a36d428826f189ffa4754d05c1ee0f480a8aa081d60
     launch_env:
       UCM_ASCEND_INIT: image
 profiles:

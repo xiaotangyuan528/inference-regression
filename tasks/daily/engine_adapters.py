@@ -20,6 +20,7 @@ class Engine:
     quant_flag: str = ""
     # Imported on an assigned device, never during the device-free Docker build.
     device_imports: tuple = ()
+    probe_triton: bool = False
 
 
 # Only imports selected by a reviewed backend may be requested from a trial image.
@@ -209,5 +210,6 @@ ENGINES = {
         parser_flag="--reasoning-parser", quant_flag="--quantization"),
     "sglang": Engine(("sglang",), ("mem_fraction_static", "--mem-fraction-static"), sglang, "--tp-size",
                      quantizations=(None, "modelslim"), quant_flag="--quantization",
-                     device_imports=("sglang.launch_server", "sglang.srt.model_loader", "sgl_kernel_npu")),
+                     device_imports=("sglang.launch_server", "sglang.srt.model_loader", "sgl_kernel_npu"),
+                     probe_triton=True),
 }

@@ -17,8 +17,8 @@
 | 启动包 | 组合与缓存验证 | 默认权重目录 | 试跑制品 |
 |---|---|---|---|
 | [TC-03](../testcases/kvclient/TC-03/README.md) · `run-tc03.pyz` | vLLM-Ascend 0.30.0-a5、Mooncake、GLM-5.3-Flash，逐层写入和重启加载 | `/home/models/GLM-5.3-Flash-w8a8-mxfp8` | Mooncake 插件 0.1.0rc4 |
-| [TC-04](../testcases/kvclient/TC-04/README.md) · `run-tc04.pyz` | SGLang 950 P250（12 月 22 日，Torch 2.15）、Mooncake、DeepSeek-V4.1-Flash，整 Block 卸载和重启预取 | `/home/models/DeepSeek-V4.1-Flash`，FP8 | Mooncake 插件 0.1.0rc4 |
-| [TC-05](../testcases/kvclient/TC-05/README.md) · `run-tc05.pyz` | SGLang 950 P250（12 月 22 日，Torch 2.15）、UCM、GLM-5.3，集中写入和重启后逐层加载 | `/home/models/GLM-5.3-w8a8`，ModelSlim | 当天公开的 A5 Nightly Wheel |
+| [TC-04](../testcases/kvclient/TC-04/README.md) · `run-tc04.pyz` | SGLang 950 P250（12 月 24 日，Torch 2.13）、Mooncake、DeepSeek-V4.1-Flash，整 Block 卸载和重启预取 | `/home/models/DeepSeek-V4.1-Flash`，FP8 | Mooncake 插件 0.1.0rc4 |
+| [TC-05](../testcases/kvclient/TC-05/README.md) · `run-tc05.pyz` | SGLang 950 P250（12 月 24 日，Torch 2.13）、UCM、GLM-5.3，集中写入和重启后逐层加载 | `/home/models/GLM-5.3-w8a8`，ModelSlim | 当天公开的 A5 Nightly Wheel |
 
 TC-03 已完成一次 A5 实机试跑。TC-04 与 TC-01 共用 DeepSeek 权重，本站点路径为 `/home/models/DeepSeek-V4.1-Flash/deepseek-ai/DeepSeek-V4___1-Flash`。TC-05 选择完整版 GLM-5.3 的 ModelSlim W8A8 导出，保留整个模型目录。两组 Mooncake 使用[同一插件清单](../config/trial-candidates.json)，匹配 [Mooncake Store 源码](https://github.com/nrj868/Mooncake/tree/80cfb69d8e04fc5a1c0c3ddcda628b95fbc1fb1c)并启动本机临时 Master。它们的结论只覆盖该插件。TC-05 在线试跑在选包前通过可信 HTTPS 读取 GitHub 时间，以北京时间选择当天已发布的最高序号 A5 Nightly。报告的 `selectionClock` 记录样本时间，`selection.businessDate` 为取包日，`started` 保留主机时间。校时请求失败、当天缺包或来源校验失败，本轮记为未完成。此流程不调整宿主机时间，也不会补发构建。
 
@@ -74,8 +74,9 @@ TC-04 和 TC-05 共用 [SGLang 昇腾镜像](https://ascend.github.io/sglang/) �
 | `cann9.2.0-950-B091` | 1.5.0.dev20261217 | `06ea849906c4` | 未实测 |
 | `cann9.3.0-950-20261216` | 1.3.1 | `58002122a796` | HYBM 与 TC-01 的样本一致，本站点未导入 |
 | `cann9.3.0.P250-950-20261222.post1` | 1.5.0.dev20261220 | `7ab14e119ee4` | 单卡能读显存，基础镜像和成品均无法加载 NPU 算子 |
-| **`cann9.3.0.P250-950-20261222`** | 1.5.0.dev20261220 | `7ab14e119ee4` | 原始入口下基础镜像和 TC-04 成品的单卡显存及算子导入通过。TC-05 成品待验 |
+| `cann9.3.0.P250-950-20261222` | 1.5.0.dev20261220 | `7ab14e119ee4` | 单卡显存及算子导入通过。TC-04 图捕获时编译失败 |
 | `cann9.3.0.P250-950-20261223` | 1.5.0.dev20261220 | `7ab14e119ee4` | 未实测 |
+| **`cann9.3.0.P250-950-20261224`** | 1.5.0.dev20261220 | `7ab14e119ee4` | 见 [Triton 运行时编译](#triton-运行时编译) |
 
 ### 先验证 SGLang 运行环境
 
@@ -88,11 +89,11 @@ TC-04 的旧成品 `f06603e5ec83` 在运行 `81fb019e-168f-4b0d-8538-0fc0e9f85ec
 
 两个版本的 Python 包元数据都显示 `sgl-kernel-npu 2026.11.0.post4`，实际二进制不同。按[镜像依赖清单](https://ascend.github.io/sglang/)与 ARM64 清单核对完整镜像。候选的算子文件与[上游 2026.12.0.post9](https://github.com/sgl-project/sgl-kernel-npu/releases/tag/2026.12.0.post9) 中 Torch 2.15、CANN 9.3.0、950、aarch64 对应文件相同。两版 SGLang 的 21 个已核对文件一致，覆盖参数定义、Direct Linker 配置、动态加载和 Mooncake 读写。其他代码和运行时仍有差异。静态检查只能用于选型。
 
-- 候选全名为 `swr.cn-southwest-2.myhuaweicloud.com/base_image/dockerhub/lmsysorg/sglang:cann9.3.0.P250-950-20261222`，SGLang 为 [1.0.2.dev595+gbed7194cd](https://github.com/sgl-project/sglang/tree/bed7194cd1e4b8c4be9f5e6b9bb005459f645af1)。
-- ARM64 清单为 `sha256:82c02b6314f4d769b8a95cf521fc0f115f0877b4d70667ee78f666237ee000ad`，镜像 ID 为 `sha256:0b962524e50f0fb7df7dab530d76dd553192de3ee73bdccb1e12b425a64c540d`。如保留了上版所有镜像层，可复用约 5.83 GiB，还需约 5.62 GiB。只复用匹配摘要的层，旧成品不能直接复用。
+- 历史候选全名为 `swr.cn-southwest-2.myhuaweicloud.com/base_image/dockerhub/lmsysorg/sglang:cann9.3.0.P250-950-20261222`，SGLang 为 [1.0.2.dev595+gbed7194cd](https://github.com/sgl-project/sglang/tree/bed7194cd1e4b8c4be9f5e6b9bb005459f645af1)。
+- 该历史版本的 ARM64 清单为 `sha256:82c02b6314f4d769b8a95cf521fc0f115f0877b4d70667ee78f666237ee000ad`，镜像 ID 为 `sha256:0b962524e50f0fb7df7dab530d76dd553192de3ee73bdccb1e12b425a64c540d`。如保留了上版所有镜像层，可复用约 5.83 GiB，还需约 5.62 GiB。只复用匹配摘要的层，旧成品不能直接复用。
 - 先用 `--probe-device` 验证基础镜像。用原始入口初始化分配的第一张卡，读取显存后实际导入 `sglang.launch_server`、`sglang.srt.model_loader` 和 `sgl_kernel_npu`。日志在 `TRIAL_WORK/base-device-probe.log`。未启动 HTTP 服务，未加载权重。
 - 成品验证用 `--image` 加完整 ID 和 `--probe-device`。通过基础镜像标签和工具、连接器检查后，在成品 Python 环境复查同样的导入。日志在 `TRIAL_WORK/device-probe.log`。两组的成品分开核对。不要通过 `TORCH_USE_RTLD_GLOBAL`、预加载其他镜像的动态库或改动测试断言来使镜像通过。
-- 通过时每个模块都有一行 `DEVICE_IMPORT=ready`，最后出现 `DEVICE_PROBE=ready`。缺少任何一项、显存值异常或进程非零退出时停止。本检查不证明模型推理或缓存读写通过。
+- 通过时每个模块都有一行 `DEVICE_IMPORT=ready`，新版 SGLang 还需出现 `DEVICE_TRITON=ready npu`，最后出现 `DEVICE_PROBE=ready`。缺少任何一项、显存值异常或进程非零退出时停止。本检查不证明模型推理或缓存读写通过。
 
 ### 成品镜像初始化
 
@@ -100,7 +101,27 @@ TC-04 的旧成品 `f06603e5ec83` 在运行 `81fb019e-168f-4b0d-8538-0fc0e9f85ec
 
 按 [SGLang 对应版本的说明](https://github.com/sgl-project/sglang/blob/bed7194cd1e4b8c4be9f5e6b9bb005459f645af1/docs/cookbook/autoregressive/DeepSeek/DeepSeek-V4_1.mdx#L124-L129)，该镜像的入口负责初始化 CANN 和 ATB。[A5 环境配置](../environments/a5.yaml)在 `engines.sglang` 统一指定 `base_image` 和 `launch_env.UCM_ASCEND_INIT: image`。同一引擎的新用例会自动继承。基础、成品单卡检查和业务运行都由镜像入口执行传入命令。预览中 `launchEnvSource.UCM_ASCEND_INIT` 为 `engine`，检查日志会出现 `entry=image`，用例容器启动时会出现 `ASCEND_INIT=image`。使用该模式的镜像入口需能转交传入的命令。其他环境仍可使用 `"0"` 直接运行或 `"1"` 手工加载原有工具链。
 
-TC-04 可用新版启动包加 `--image` 和上述完整 ID 复用成品。TC-05 需独立准备 UCM 成品。两组均需实测写入和重启回读。
+上述成品只保留作历史对照。切换基础镜像后，Mooncake 和 UCM 均需用新基础镜像各自准备成品。
+
+### Triton 运行时编译
+
+在 A5 独立 Script 批次 `batch.4ej0kyim` 中，运行 `202c045d-49fa-4e8f-9741-3a9733a3a933` 已使用 TP8、EP8、`ascend_ops`、`--language-model-only` 和外部缓存连接器。启动日志位于 `/home/kvclient-daily/trials/run.jkok76Ba/tc04-a5.2zlkg25y/reports/ucm-daily/daily.iUXd1WEl/202c045d-49fa-4e8f-9741-3a9733a3a933/output/write-engine.log`。第 653–655 行先报 `npu_utils.cpp` 编译失败和 ATen 要求 C++20，第 1602 行报告图捕获失败。后续 `EOFError` 出现在子进程退出时。
+
+现场有 GCC 13.4。[Triton Ascend 3.6.0.post3 编译命令](https://github.com/triton-lang/triton-ascend/blob/v3.6.0.post3/third_party/ascend/backend/utils.py#L742-L777)在参数末尾指定 C++17。镜像内的 `utils.py:776` 与上游一致。[上游兼容性讨论](https://github.com/triton-lang/triton-ascend/issues/2637)说明了 PyTorch 2.13 和 2.14 以上版本对语言标准的不同要求。
+
+[A5 引擎配置](../environments/a5.yaml)固定[昇腾依赖清单](https://ascend.github.io/sglang/)中 950 规格的 `cann9.3.0.P250-950-20261224`，SGLang 提交 [85f2e2f5552a](https://github.com/sgl-project/sglang/tree/85f2e2f5552ac1785e808153ae9009f10fe47f7c)。从 SWR 的 ARM64 清单和对应镜像层核对了以下内容。
+
+| 核对项 | 结果 |
+|---|---|
+| ARM64 清单 | `sha256:5e773cc08df40d154ad91a36d428826f189ffa4754d05c1ee0f480a8aa081d60` |
+| 基础镜像 ID | `sha256:9991f8099c5ba8a52c6f87f162e734f4c0c57ebf91cd4f4c3b111d84f0fe8315` |
+| C++ 扩展 | PyTorch 2.13 的 ATen 头文件接受 C++17。Triton Ascend 仍为 3.6.0.post3 |
+| 算子依赖 | TorchNPU `2.13.0.post1` 的 `libtorch_npu.so` 显式依赖 `libtorch_python.so`，后者导出了旧镜像缺失的 Tensor 转换符号。此前出错的是 `2.13.0.post1+dev20261216` |
+| 设备包 | HYBM 的 SHA-256 仍为 `7ab14e119ee4831e72849bbfd6a7342d1c2d3d39627db956c8cc75cf7f273838` |
+
+[单卡预检](../scripts/daily/trial_device.py)根据[引擎声明](../tasks/daily/engine_adapters.py)在临时容器内使用独立缓存，调用 `driver.active.get_current_target()`。[固定版驱动](https://github.com/triton-lang/triton-ascend/blob/v3.6.0.post3/third_party/ascend/backend/driver.py#L294-L330)会构建并加载 NPU 扩展。日志需要同时出现 `DEVICE_TRITON=ready npu`、预期的模块导入记录和有效的显存值，且容器应正常退出。新建镜像先检查基础镜像，再检查成品。使用 `--image` 时核对基础镜像标签并检查成品。TC-03 的 vLLM 入口不依赖这项探测。
+
+保留图捕获、八卡并行配置和原有验收条件。该探测只验证运行时扩展，完整推理仍需单独验收。
 
 ### 纯文本模型加载
 
@@ -130,28 +151,7 @@ A5 的 Script 试跑 `batch.any1vi7x` 使用框架 `cec7ace1b795` 和成品 `056
 
 ## 复用已构建的 TC-04 成品
 
-这台 A5 已有上节验证的成品和 DeepSeek 权重。下面的命令只下载新版启动包，跳过镜像构建，按引擎配置保留原始入口。框架仍会核对插件，先检查一张卡，再用八卡执行完整试跑。其他机器请使用各自已验证的成品 ID 和权重路径。若已有试跑正在执行，请直接查看日志。
-
-本命令通过已有的 `--work-root` 将启动包和试跑工作目录放在 `/home/kvclient-daily/trials/run.XXXXXXXX/` 下。以日志里的 `TRIAL_WORK` 为准。正式站点的归档路径和排期保持原样。
-
-```bash
-systemd-run --collect --unit=kvclient-a5-trial --expand-environment=no -p EnvironmentFile=/etc/ucm-daily/daily.env -p UMask=0077 /bin/bash -euo pipefail -c '
-case $(systemctl show -p ActiveState --value kvclient-daily.service) in inactive|failed) ;; *) echo "每日看护忙"; exit 2;; esac
-mkdir -p /home/kvclient-daily/trials
-cd "$(mktemp -d /home/kvclient-daily/trials/run.XXXXXXXX)"
-m=/home/models/DeepSeek-V4.1-Flash/deepseek-ai/DeepSeek-V4___1-Flash
-/usr/bin/python3 -I -B -c "import json,sys; d=json.load(open(sys.argv[1])); print(sys.argv[2], *(d.get(k) for k in sys.argv[3:]))" "$m/config.json" MODEL model_type architectures
-curl -q -fLsS --cacert "$UCM_CA_BUNDLE" --proto "=https" --proto-redir "=https" --retry 3 -o run-tc04.pyz https://github.com/xiaotangyuan528/inference-regression/releases/download/tc03-05-a5-20261225.6/run-tc04.pyz
-echo "f8fb4bd79fa23cef500ad59e0f45c850487a20a3467a59916a6e3e2e8a5b65a1  run-tc04.pyz" | sha256sum -c -
-exec /usr/bin/python3 -I -B -u run-tc04.pyz --work-root "$PWD" --image sha256:056056fd6858763e1a9877f4c0681de574565e7f867a7c33365f94a41d5cd723 --model "$m"
-'
-```
-
-```bash
-journalctl -u kvclient-a5-trial.service -n 35 -o cat -f
-```
-
-检查日志里的 `entry=image` 和 `DEVICE_PROBE=ready`。业务容器应打印 `ASCEND_INIT=image`。完整试跑要核对 `DAILY_STATUS=passed` 和写入、回读两份报告。该命令保持站点的每日任务不变。
+首次切换基础镜像时先按下一节重新构建。旧成品 `056056fd6858` 只用于历史对照。得到新成品后可在完整试跑命令的末行追加 `--image` 和本机记录的完整 `TRIAL_IMAGE` 值，跳过构建。框架核对成品标签后仍会做一次单卡检查。TC-05 需要单独的 UCM 成品。
 
 ## A5 上从单卡检查到完整试跑
 
@@ -159,13 +159,14 @@ journalctl -u kvclient-a5-trial.service -n 35 -o cat -f
 
 ```bash
 systemd-run --wait --pipe --quiet --expand-environment=no -p EnvironmentFile=/etc/ucm-daily/daily.env -p UMask=0077 /bin/bash -eu -c '
-if systemctl is-active --quiet sglang-a5-base-215.service; then echo "镜像仍在下载，稍后再执行"; exit 2; fi
+if systemctl is-active --quiet kvclient-sg-base-1224.service kvclient-a5-assembly.service kvclient-a5-images.service; then echo "镜像或组装任务忙，稍后再执行"; exit 2; fi
 case $(systemctl show -p ActiveState --value kvclient-daily.service) in inactive|failed) ;; *) echo "每日看护忙"; exit 2;; esac
-cd "$(mktemp -d /home/kv-trial.XXXXXXXX)"
+mkdir -p /home/kvclient-daily/trials
+cd "$(mktemp -d /home/kvclient-daily/trials/run.XXXXXXXX)"
 echo "KIT=$PWD/run-tc04.pyz"
 curl -q -fLsS --cacert "$UCM_CA_BUNDLE" --proto "=https" --proto-redir "=https" --retry 3 -o run-tc04.pyz https://github.com/xiaotangyuan528/inference-regression/releases/download/tc03-05-a5-20261225.6/run-tc04.pyz
 echo "f8fb4bd79fa23cef500ad59e0f45c850487a20a3467a59916a6e3e2e8a5b65a1  run-tc04.pyz" | sha256sum -c -
-exec /usr/bin/python3 -I -B -u run-tc04.pyz --probe-device --image-cache /home/kvclient-image-cache
+exec /usr/bin/python3 -I -B -u run-tc04.pyz --work-root "$PWD" --probe-device --image-cache /home/kvclient-image-cache
 '
 ```
 
@@ -174,9 +175,10 @@ exec /usr/bin/python3 -I -B -u run-tc04.pyz --probe-device --image-cache /home/k
 ```bash
 systemd-run --collect --unit=kvclient-a5-trial --expand-environment=no -p EnvironmentFile=/etc/ucm-daily/daily.env -p UMask=0077 /bin/bash -euo pipefail -c '
 case $(systemctl show -p ActiveState --value kvclient-daily.service) in inactive|failed) ;; *) echo "每日看护忙"; exit 2;; esac
-if systemctl is-active --quiet sglang-a5-base-215.service; then echo "镜像仍在下载"; exit 2; fi
+if systemctl is-active --quiet kvclient-sg-base-1224.service kvclient-a5-assembly.service kvclient-a5-images.service; then echo "镜像或组装任务忙"; exit 2; fi
 case "$1" in tc03|tc04|tc05) ;; *) exit 2;; esac
-cd "$(mktemp -d /home/kv-trial.XXXXXXXX)"
+mkdir -p /home/kvclient-daily/trials
+cd "$(mktemp -d /home/kvclient-daily/trials/run.XXXXXXXX)"
 export http_proxy="${http_proxy:-${https_proxy:-}}"
 base=https://github.com/xiaotangyuan528/inference-regression/releases/download/tc03-05-a5-20261225.6
 kit=run-$1.pyz
@@ -184,7 +186,7 @@ shift
 for f in SHA256SUMS "$kit"; do curl -q -fLsS --cacert "$UCM_CA_BUNDLE" --proto "=https" --proto-redir "=https" --retry 3 -o "$f" "$base/$f"; done
 echo "74ce83efb6997c7e3ab442c83b27941e1fded76e51a664fd430906886c8e3531  SHA256SUMS" | sha256sum -c -
 grep -F "  $kit" SHA256SUMS | sha256sum -c -
-args=(--image-cache /home/kvclient-image-cache)
+args=(--work-root "$PWD" --image-cache /home/kvclient-image-cache)
 f=/home/tc04-a5.p2yat2m9/tools.tar
 if test -s "$f" && echo "a275d40ded5ff1ab916a68bc73137affa4188c38731e282b2ffed89db080ea01  $f" | sha256sum -c -; then args+=(--tools-archive "$f"); fi
 exec /usr/bin/python3 -I -B -u "$kit" "${args[@]}" "$@"
@@ -212,7 +214,7 @@ python3 -u run-tc04.pyz --prepare-image --image-cache /home/kvclient-image-cache
 
 - `--plan` 仅展开本组计划。核对 `enabledCases`、`selection` 和 `mode`。离线计划使用主机时间。TC-05 在线取包以 `TRIAL_NIGHTLY_DATE` 和批次报告为准。
 - `--inspect-model` 仅检查本地模型。默认目录下会查找两级子目录。缺少默认量化目录时，也会在同名模型目录（`GLM-5.3-Flash` 或 `GLM-5.3`）中核对唯一匹配的权重。显式路径缺失、已有目录不完整或规格不符时不会替换路径。实际目录不同或存在多份有效权重时，用 `--model` 直接指定包含 `config.json` 的目录。后续执行也使用同一参数。
-- `--probe-device` 按需下载并导入基础镜像，或通过 `--image` 核验已有成品。只用首张指定卡。SGLang 还会检查实际模块加载。不读模型，不构建 Store，不启动 Master。日志以 `DEVICE_PROBE=start` 中的路径为准。
+- `--probe-device` 按需下载并导入基础镜像，或通过 `--image` 核验已有成品。只用首张指定卡。SGLang 还会检查实际模块加载和冷缓存下的 Triton 运行时编译。不读模型，不构建 Store，不启动 Master。日志以 `DEVICE_PROBE=start` 中的路径为准。
 - `--prepare-image` 不读权重、不分配 NPU。缺少基础镜像时按 ARM64 摘要获取，镜像层中断可指向同一个 `--image-cache` 目录续传。缓存目录应由本人独占，避免并发写入。工具层首次构建还需下载工具归档，已有同版归档可传 `--tools-archive`。Mooncake 需要构建机能访问 Ubuntu 软件源和 GitHub，包括 pybind11 子模块。
 - 保存输出中的完整 `TRIAL_IMAGE=sha256:...`。同一套 SGLang 基础镜像下，TC-04 成品含额外的 Mooncake Store，TC-05 使用单独成品。不要将基础镜像 ID 或 TC-02 的专用镜像传给其他用例。
 

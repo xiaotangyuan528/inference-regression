@@ -1,8 +1,16 @@
 # 核心功能每日构建守护 Harness 方案与进展
 
-更新于 2026-12-25 · [用例清单与接入规范](../testcases/README.md) · [A2 部署与验收](nightly.md) · [A5 联调记录](tc02-a5-trial.md) · [其余四组的 A2 权重选择](a2-model-feasibility.md) · [历史验证记录](daily-evidence-history.md) · [框架解耦审查与实施清单](daily-decoupling-review.md)
+更新于 2026-12-26 · [用例清单与接入规范](../testcases/README.md) · [A2 部署与验收](nightly.md) · [A5 联调记录](tc02-a5-trial.md) · [其余四组的 A2 权重选择](a2-model-feasibility.md) · [历史验证记录](daily-evidence-history.md) · [框架解耦审查与实施清单](daily-decoupling-review.md)
 
 ## 01 目标与当前进展
+
+### 2026-12-26　SGLang 镜像与 Triton 运行时预检
+
+A5 独立 Script 批次 `batch.4ej0kyim` 使用框架 `7359fe09dba3` 和成品 `056056fd6858`。运行 `202c045d-49fa-4e8f-9741-3a9733a3a933` 的单卡探测、Ascend Ops 导入、下载和安装成功。图捕获时 Triton Ascend 3.6.0.post3 用 C++17 编译运行时扩展，PyTorch 2.15 的 ATen 头文件要求 C++20。首次启动 274.38 秒后退出，未执行缓存写入。详见[现场证据与新候选](a5-trials.md#triton-运行时编译)。
+
+在 A5 的 SGLang 引擎配置统一选择 950 P250 `20261224`。TC-04 和 TC-05 各自重建成品，保留镜像入口、MoE 策略和业务判据。独立试跑根据引擎声明在单卡冷缓存下查询 Triton 设备目标，实际编译加载 NPU 扩展。未通过时在加载权重前退出。仅构建镜像仍不占卡。A5 正式站点的 TC-02 → TC-01、03:00 定时和出包流程不变。
+
+Linux 离线回归通过 528 项 Python 和 17 项 Node 测试，Script 回环执行 11 步，DSH 两组本地回环分别完成 7 和 12 次决策。单卡检查不覆盖八卡通信、图捕获和缓存读写。两组仍待 A5 实机端到端验证。
 
 ### 2026-12-25　SGLang 昇腾 MoE 通信与单卡预检
 
@@ -10,7 +18,7 @@ A5 独立 Script 批次 `batch.any1vi7x` 的运行 `09c13eac-3fcb-4da9-817b-3197
 
 SGLang 适配器允许在环境配置指定原生 `ascend_ops`。单卡预检按后端加载实际依赖。A5 DeepSeek 配置保留 TP8、EP8、注意力 DP8、纯文本加载、DSpark 和 Mooncake Direct Linker。使用固定基础镜像内的源码和公开模型配置，模拟进程组并核对了 Script 与 DSH 的参数、DSpark 检查、专家分配及后端选择。八卡通信和读写尚待验证。
 
-**当前独立试跑版** [20261225.6](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc03-05-a5-20261225.6) 对应 [`7359fe09dba3`](https://github.com/xiaotangyuan528/inference-regression/commit/7359fe09dba33848266ac219648ded5a0cee3c87)。已从公开下载地址核对全部五份附件。[复用成品的命令](a5-trials.md#复用已构建的-tc-04-成品)和批量准备脚本均指向该版本。
+**历史试跑版** [20261225.6](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc03-05-a5-20261225.6) 对应 [`7359fe09dba3`](https://github.com/xiaotangyuan528/inference-regression/commit/7359fe09dba33848266ac219648ded5a0cee3c87)。已从公开下载地址核对全部五份附件。其 SGLang 镜像在上述 Triton 编译阶段失败。
 
 Linux 离线通过 525 项 Python、17 项 Node 测试。Script 回环覆盖 11 步，DSH 两次回环分别完成 7 次及 12 次决策。启动包模拟 32 种场景，含复用成品和新建镜像缺少 MoE 合并算子的情形。
 
@@ -553,7 +561,7 @@ python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 | TC-01 | vLLM-Ascend ＋ UCM | DeepSeek-V4.1-Flash | A5 整 Block 两轮独立试跑和双用例试跑均通过，写入 5/5、回读 6/6 | A5 已固定镜像并启用 |
 | TC-02 | vLLM-Ascend ＋ UCM | MiniMax-M2.7 W8A8 | [A5 脚本模式 rc13](tc02-a5-trial.md)和 A5 Nightly 双用例试跑均通过，逐层写入 4/4、重启回读 6/6 | A5 已固定镜像并启用 |
 | TC-03 | vLLM-Ascend ＋ Mooncake | GLM-5.3-Flash | [A5 首轮](a5-trials.md)写入 4/4、重启回读 5/5，保留镜像待复跑 | 待固定、待启用 |
-| TC-04 | SGLang ＋ Mooncake | DeepSeek-V4.1-Flash | B051 启动失败，P250 单卡探测通过。[独立入口](a5-trials.md)待验证写入与重启预取 | 待固定、待启用 |
+| TC-04 | SGLang ＋ Mooncake | DeepSeek-V4.1-Flash | 旧 P250 成品在图捕获时编译失败，[新候选](a5-trials.md#triton-运行时编译)待验证启动、写入和重启预取 | 待固定、待启用 |
 | TC-05 | SGLang ＋ UCM | GLM-5.3 | [A5 试跑包](a5-trials.md)已通过离线演练，待核对 W8A8 权重、实测集中写入与逐层加载 | 待固定、待启用 |
 
 - [ ] **逐组跑通。** 五组均须实际经过 KV Client 和 FAKE，核对两次回答、缓存写入、重启后外部命中和加载证据。每组保留运行 ID、制品版本、配置及报告。预检通过不计入功能通过。

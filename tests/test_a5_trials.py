@@ -88,9 +88,9 @@ class A5Trial(unittest.TestCase):
         self.assertEqual(self.row("TC-05")["profile"]["transfer_mode"], "direct_batch_write_layer_load")
         for name in ("TC-04", "TC-05"):
             base = self.row(name)["profile"]["base_image"]
-            self.assertEqual(base["id"], "sha256:0b962524e50f0fb7df7dab530d76dd553192de3ee73bdccb1e12b425a64c540d")
+            self.assertEqual(base["id"], "sha256:9991f8099c5ba8a52c6f87f162e734f4c0c57ebf91cd4f4c3b111d84f0fe8315")
             self.assertTrue(base["source"].endswith(
-                "@sha256:82c02b6314f4d769b8a95cf521fc0f115f0877b4d70667ee78f666237ee000ad"))
+                "@sha256:5e773cc08df40d154ad91a36d428826f189ffa4754d05c1ee0f480a8aa081d60"))
         a2 = site(environment="a2")
         for name in NAMES:
             self.assertNotIn("weight_format", a2["cases"][name]["profile"])

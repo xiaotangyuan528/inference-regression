@@ -20,7 +20,7 @@ import trial_image
 import trial_budget
 import trial_device
 import trial_mooncake
-from engine_adapters import device_requirements
+from engine_adapters import ENGINES, device_requirements
 
 ROOT = plans.ROOT
 # The signed-off ARM64 tools are independent of the older archive's framework and model.
@@ -133,6 +133,7 @@ def prepare_base(cache, image, source):
 def prepare_image(args, row, work, config, devices, store_sha=None):
     profile = row["profile"]
     imports = device_requirements(profile)
+    probe_triton = ENGINES[profile["engine"]].probe_triton
     native = row.get("launch_env", {}).get("UCM_ASCEND_INIT") == "image"
     base, source = images.pinned_spec(profile["base_image"])
     if args.image:
@@ -151,7 +152,8 @@ def prepare_image(args, row, work, config, devices, store_sha=None):
     if not args.prepare_image:
         # Fail before building tool/Store layers or starting a temporary Master.
         trial_device.probe(work, pinned if args.image else base, devices,
-                           imports=imports, native=native, base=bool(imports and not args.image))
+                           imports=imports, native=native, triton=probe_triton,
+                           base=bool((imports or probe_triton) and not args.image))
         if args.probe_device:
             return
     if args.image:
@@ -167,8 +169,8 @@ def prepare_image(args, row, work, config, devices, store_sha=None):
         image = subprocess.check_output(["docker", "image", "inspect", output, "--format", "{{.Id}}"],
                                         text=True, timeout=30).strip()
     pinned = images.Catalog().prepare(images.pinned_spec(image)[0], None, profile, store_sha)
-    if imports and not args.prepare_image:
-        trial_device.probe(work, pinned, devices, imports=imports, native=native)
+    if (imports or probe_triton) and not args.prepare_image:
+        trial_device.probe(work, pinned, devices, imports=imports, native=native, triton=probe_triton)
     return pinned
 
 
