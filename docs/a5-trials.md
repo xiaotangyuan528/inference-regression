@@ -21,7 +21,23 @@ TC-04 使用独立[试跑包 `tc04-a5-20261226.1`](https://github.com/xiaotangyu
 | [TC-04](../testcases/kvclient/TC-04/README.md) · `run-tc04.pyz` | SGLang 950 P250（12 月 24 日，Torch 2.13）、Mooncake、DeepSeek-V4.1-Flash，整 Block 卸载和重启预取 | `/home/models/DeepSeek-V4.1-Flash`，FP8 | Mooncake 插件 0.1.0rc4 |
 | [TC-05](../testcases/kvclient/TC-05/README.md) · `run-tc05.pyz` | SGLang 950 P250（12 月 24 日，Torch 2.13）、UCM、GLM-5.3，集中写入和重启后逐层加载 | `/home/models/GLM-5.3-w8a8`，ModelSlim | 当天公开的 A5 Nightly Wheel |
 
-TC-03 已完成一次 A5 实机试跑。TC-04 与 TC-01 共用 DeepSeek 权重，本站点路径为 `/home/models/DeepSeek-V4.1-Flash/deepseek-ai/DeepSeek-V4___1-Flash`。TC-05 选择完整版 GLM-5.3 的 ModelSlim W8A8 导出，保留整个模型目录。两组 Mooncake 使用[同一插件清单](../config/trial-candidates.json)，匹配 [Mooncake Store 源码](https://github.com/nrj868/Mooncake/tree/80cfb69d8e04fc5a1c0c3ddcda628b95fbc1fb1c)并启动本机临时 Master。它们的结论只覆盖该插件。TC-05 在线试跑在选包前通过可信 HTTPS 读取 GitHub 时间，以北京时间选择当天已发布的最高序号 A5 Nightly。报告的 `selectionClock` 记录样本时间，`selection.businessDate` 为取包日，`started` 保留主机时间。校时请求失败、当天缺包或来源校验失败，本轮记为未完成。此流程不调整宿主机时间，也不会补发构建。
+TC-03、TC-04 均已在 A5 实机跑通。TC-04 与 TC-01 共用 DeepSeek 权重，本站点路径为 `/home/models/DeepSeek-V4.1-Flash/deepseek-ai/DeepSeek-V4___1-Flash`。TC-05 选择完整版 GLM-5.3 的 ModelSlim W8A8 导出，保留整个模型目录。两组 Mooncake 使用[同一插件清单](../config/trial-candidates.json)，匹配 [Mooncake Store 源码](https://github.com/nrj868/Mooncake/tree/80cfb69d8e04fc5a1c0c3ddcda628b95fbc1fb1c)并启动本机临时 Master。它们的结论只覆盖该插件。TC-05 在线试跑在选包前通过可信 HTTPS 读取 GitHub 时间，以北京时间选择当天已发布的最高序号 A5 Nightly。报告的 `selectionClock` 记录样本时间，`selection.businessDate` 为取包日，`started` 保留主机时间。校时请求失败、当天缺包或来源校验失败，本轮记为未完成。此流程不调整宿主机时间，也不会补发构建。
+
+### TC-04 的 A5 首轮通过记录
+
+2026-12-26，`batch.db2x4gsb` 通过。运行 `c62ff361-899e-46a3-a734-f6ffc17674f4` 使用 SGLang、DeepSeek-V4.1-Flash 和 Mooncake Direct Linker，按 Script 在 A5 共享八卡上执行。`daily.py report --verify` 返回 `verified` 和 `caseStatus=passed`，功能证据和资源释放都含 TC-04，退出码 0。独立试跑 `trial=true`，未通知、未发布 RC。
+
+| 现场证据 | 结果 |
+|---|---|
+| 框架与配置 | [`aab0e2c3a207`](https://github.com/xiaotangyuan528/inference-regression/commit/aab0e2c3a20773eff693bdf9a4e1ca214f0f4a47)，`plan.json` 记录 `HCCL_BUFFSIZE=256`、`DEEPEP_HCCL_BUFFSIZE=1800` |
+| `image-id.txt` | `sha256:540e82f841f3124cd5a7aa42c2dc859ef54e82ce9a7edef8b862e201f44ee106`，与上次图捕获失败的 `batch.fpj9x77p` 相同 |
+| `output/mooncake-result.json` | 昇腾 ARM64、FAKE、`0.1.0rc4`，摘要 `2312f8b693b417cab8f6e2dcd793a5265e9ab74401d994a078df6357d9c5f892`，KV Client `9ab97778d52d349bc8d257a4ab346fe7ebd91959`，Mooncake `80cfb69d8e04fc5a1c0c3ddcda628b95fbc1fb1c` |
+| `output/write/test-report.json` | 4/4，答案正确、生成新 FAKE 对象、连接器证据有效、无缓存错误 |
+| `output/readback/test-report.json` | 5/5，重启后读取本轮写入的对象、观测到外部预取、答案正确、连接器证据有效、无缓存错误 |
+
+六步耗时依次为校验候选包 0.188 秒、安装 0.770 秒、首次启动 437.872 秒、写入 36.065 秒、重启 223.386 秒、回读 1.879 秒，合计 700.160 秒，不含编排和清理。归档根为 `/home/kvclient-daily/trials/run.noYzRRbl/tc04-a5.fjmziv06/reports/ucm-daily/`，批次报告为 `batch.db2x4gsb/summary.json`，用例输出位于 `daily.rpSwQcAO/c62ff361-899e-46a3-a734-f6ffc17674f4/output/`。
+
+后续接入正式站点前，复用同一成品再跑一轮，分别保留两次证据。本轮没有改变每日看护清单。
 
 ### TC-03 的 A5 首轮凭据
 
@@ -34,7 +50,7 @@ TC-03 已完成一次 A5 实机试跑。TC-04 与 TC-01 共用 DeepSeek 权重�
 | `output/write/test-report.json` | 4/4，无缓存错误，生成新 FAKE 对象，有连接器证据，回答正确 |
 | `output/readback/test-report.json` | 5/5，无缓存错误，读到本轮对象，外部命中，有连接器证据，回答正确 |
 
-归档位于 `/home/tc03-a5.dzp8kxj1/reports/ucm-daily/daily.8jkuBunL/a34a45f5-8676-4666-b070-c5a8ce14d097`。上表镜像 ID 在该目录的上一级。后续在同机复用成品复跑。此结果仅覆盖该插件和试跑配置，尚未接入定时任务。
+归档位于 `/home/tc03-a5.dzp8kxj1/reports/ucm-daily/daily.8jkuBunL/a34a45f5-8676-4666-b070-c5a8ce14d097`。上表镜像 ID 在该目录的上一级。此次首轮只覆盖该插件与独立试跑配置。后续三组联调已通过，正式定时结果以主分支记录为准。
 
 ## 在 A5 核对全部模型
 
@@ -118,7 +134,7 @@ TC-04 的旧成品 `f06603e5ec83` 在运行 `81fb019e-168f-4b0d-8538-0fc0e9f85ec
 | 基础镜像 ID | `sha256:9991f8099c5ba8a52c6f87f162e734f4c0c57ebf91cd4f4c3b111d84f0fe8315` |
 | C++ 扩展 | PyTorch 2.13 的 ATen 头文件接受 C++17。Triton Ascend 仍为 3.6.0.post3 |
 | 算子依赖 | TorchNPU `2.13.0.post1` 的 `libtorch_npu.so` 显式依赖 `libtorch_python.so`，后者导出了旧镜像缺失的 Tensor 转换符号。此前出错的是 `2.13.0.post1+dev20261216` |
-| Ascend Ops 接口 | 镜像内 `libtorch_npu.so` 与核对用的 2.13.0.post1 Wheel 中的文件逐字节相同。按该版本算子声明静态核对 [SGLang 的两处调用](https://github.com/sgl-project/sglang/blob/85f2e2f5552ac1785e808153ae9009f10fe47f7c/python/sglang/srt/layers/moe/token_dispatcher/ascend_ops.py#L400-L520)，分发和合并的位置参数个数、可选参数名、返回值个数均匹配。跨卡实测待完成。 |
+| Ascend Ops 接口 | 镜像内 `libtorch_npu.so` 与核对用的 2.13.0.post1 Wheel 中的文件逐字节相同。按该版本算子声明静态核对 [SGLang 的两处调用](https://github.com/sgl-project/sglang/blob/85f2e2f5552ac1785e808153ae9009f10fe47f7c/python/sglang/srt/layers/moe/token_dispatcher/ascend_ops.py#L400-L520)，分发和合并的位置参数个数、可选参数名、返回值个数均匹配。跨卡结果见[首轮通过记录](#tc-04-的-a5-首轮通过记录)。 |
 | 设备包 | HYBM 的 SHA-256 仍为 `7ab14e119ee4831e72849bbfd6a7342d1c2d3d39627db956c8cc75cf7f273838` |
 
 [单卡预检](../scripts/daily/trial_device.py)根据[引擎声明](../tasks/daily/engine_adapters.py)在临时容器内使用独立缓存，调用 `driver.active.get_current_target()`。[固定版驱动](https://github.com/triton-lang/triton-ascend/blob/v3.6.0.post3/third_party/ascend/backend/driver.py#L294-L330)会构建并加载 NPU 扩展。日志需要同时出现 `DEVICE_TRITON=ready npu`、预期的模块导入记录和有效的显存值，且容器应正常退出。新建镜像先检查基础镜像，再检查成品。使用 `--image` 时核对基础镜像标签并检查成品。TC-03 的 vLLM 入口不依赖这项探测。
@@ -141,7 +157,7 @@ SGLang [读取 V4.1 配置时](https://github.com/sgl-project/sglang/blob/bed719
 
 A5 的 Script 试跑 `batch.any1vi7x` 使用框架 `cec7ace1b795` 和成品 `056056fd6858`。运行 `09c13eac-3fcb-4da9-817b-31978451ed27` 的 `output/write-engine-argv.json` 已包含纯文本参数、DeepEP 和外部缓存连接器。插件安装通过。首次启动时，`output/write-engine.log` 第 306 行报告缺少 `deep_ep`，第 394 行确认 DeepEP 无法使用。此时尚未执行缓存写入。
 
-[官方 V4.1 部署示例](https://github.com/sgl-project/sglang/blob/bed7194cd1e4b8c4be9f5e6b9bb005459f645af1/docs/docs/hardware-platforms/ascend-npus/model-deployment/tutorials/deepseek_v4.1_flash.mdx#L93-L115)使用 9.2 B061 镜像。此站点的 9.3 P250 环境改用 [SGLang 的 AscendOpsDispatcher](https://github.com/sgl-project/sglang/blob/bed7194cd1e4b8c4be9f5e6b9bb005459f645af1/python/sglang/srt/layers/moe/fused_moe_triton/layer.py#L248-L312)。参考[上游 A5 V4 Flash FP8 测试](https://github.com/sgl-project/sglang/blob/bed7194cd1e4b8c4be9f5e6b9bb005459f645af1/test/registered/npu/accuracy/deepseek_v4_flash/test_npu_deepseek_v4_flash_fp8_4p_gpqa_a5.py#L98-L116)，预填充使用 `allgather`，解码使用 `low_latency`。上游测试是四卡 V4 Flash，本次是八卡 V4.1 Flash，仍需实机验证。[AllGather](https://github.com/sgl-project/sglang/blob/bed7194cd1e4b8c4be9f5e6b9bb005459f645af1/python/sglang/srt/layers/moe/token_dispatcher/ascend_ops.py#L199-L207)要求 TP 与 EP 相等并均分专家。
+[官方 V4.1 部署示例](https://github.com/sgl-project/sglang/blob/bed7194cd1e4b8c4be9f5e6b9bb005459f645af1/docs/docs/hardware-platforms/ascend-npus/model-deployment/tutorials/deepseek_v4.1_flash.mdx#L93-L115)使用 9.2 B061 镜像。此站点的 9.3 P250 环境改用 [SGLang 的 AscendOpsDispatcher](https://github.com/sgl-project/sglang/blob/bed7194cd1e4b8c4be9f5e6b9bb005459f645af1/python/sglang/srt/layers/moe/fused_moe_triton/layer.py#L248-L312)。参考[上游 A5 V4 Flash FP8 测试](https://github.com/sgl-project/sglang/blob/bed7194cd1e4b8c4be9f5e6b9bb005459f645af1/test/registered/npu/accuracy/deepseek_v4_flash/test_npu_deepseek_v4_flash_fp8_4p_gpqa_a5.py#L98-L116)，预填充使用 `allgather`，解码使用 `low_latency`。上游测试使用四卡 V4 Flash，本次通过的是八卡 V4.1 Flash。[AllGather](https://github.com/sgl-project/sglang/blob/bed7194cd1e4b8c4be9f5e6b9bb005459f645af1/python/sglang/srt/layers/moe/token_dispatcher/ascend_ops.py#L199-L207)要求 TP 与 EP 相等并均分专家。
 
 单卡预检按配置检查通信依赖。选择 `ascend_ops` 时加载调度器并核对 `torch_npu` 的 `npu_moe_distribute_dispatch_v2` 和 `npu_moe_distribute_combine_v2`。选择 `deepep` 时检查 `deep_ep.Buffer` 和 `deep_ep.Config`。预检不执行跨卡通信。缺依赖时停止，不自动切换后端或安装软件。
 
@@ -151,7 +167,7 @@ A5 的 Script 试跑 `batch.any1vi7x` 使用框架 `cec7ace1b795` 和成品 `056
 
 A5 独立试跑 `batch.fpj9x77p` 复核了 12 月 24 日镜像。成品 `sha256:540e82f841f3` 已通过单卡显存、算子及 Triton 检查。运行 `99816055-8acd-4aba-97af-367e61725e2b` 在图捕获的 MC2 分发阶段报 `561002 / EZ1008 / Get WinSize failed`。见 `output/write-engine.log` 第 674 至 676 行。
 
-本次复用同一个成品和 `ascend_ops`。[SGLang 在创建 NPU MoE 通信组时](https://github.com/sgl-project/sglang/blob/85f2e2f5552ac1785e808153ae9009f10fe47f7c/python/sglang/srt/distributed/parallel_state.py#L133-L160)优先读取 `DEEPEP_HCCL_BUFFSIZE`，这个参数不会切换 MoE 后端。试跑在[模型配置](../environments/profiles/a5/profile.deepseek-mooncake.yaml)中将它设为 `1800`，其他组继续用 `HCCL_BUFFSIZE=256`。在本轮 `plan.json` 的 `launchEnv` 核对这两个值。单卡检查不能证明八卡通信可用。
+本次复用同一个成品和 `ascend_ops`。[SGLang 在创建 NPU MoE 通信组时](https://github.com/sgl-project/sglang/blob/85f2e2f5552ac1785e808153ae9009f10fe47f7c/python/sglang/srt/distributed/parallel_state.py#L133-L160)优先读取 `DEEPEP_HCCL_BUFFSIZE`，这个参数不会切换 MoE 后端。试跑在[模型配置](../environments/profiles/a5/profile.deepseek-mooncake.yaml)中将它设为 `1800`，其他组继续用 `HCCL_BUFFSIZE=256`。在本轮 `plan.json` 的 `launchEnv` 核对这两个值。[CANN 9.3 分发接口](https://gitcode.com/cann/ops-transformer/blob/9619116a388374acdaad7cf35655470cf2a7ab3c/mc2/moe_distribute_dispatch_v2/op_api/moe_distribute_dispatch_v2_base.cpp#L166-L183)将 EP 组缓冲区大小传给分发算子。[窗口检查](https://gitcode.com/cann/ops-transformer/blob/9619116a388374acdaad7cf35655470cf2a7ab3c/mc2/moe_distribute_dispatch_v2/op_host/op_tiling/moe_distribute_check_win_size.h#L462-L519)会汇总多种失败。相同成品调大 MoE 组缓冲区后通过了八卡启动与重启，1800 MB 是本站点已验证的配置，未测量最小值。
 
 ### 一次准备 TC-05 和 TC-04 的镜像
 
@@ -278,7 +294,7 @@ python3 -u run-tc04.pyz --image "$image"
 
 ## 目前验证到哪一步
 
-在隔离的 Linux x86_64 环境使用公开启动包、Git bundle、[Mooncake 插件 0.1.0rc4](https://github.com/xiaotangyuan528/Mooncake/releases/tag/kvclient-mooncake-0.1.0rc4)和 [A5 Nightly 20261224002](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51493390931)进行离线回归。systemd、Docker、设备、模型推理、时钟响应和 Store 读写均使用替身。旧版 `20261222` 的基础与成品镜像已有 A5 单卡对照。新版 `20261224` 已在 A5 导入，单卡编译、八卡图捕获和缓存读写仍待现场验证。
+在隔离的 Linux x86_64 环境使用公开启动包、Git bundle、[Mooncake 插件 0.1.0rc4](https://github.com/xiaotangyuan528/Mooncake/releases/tag/kvclient-mooncake-0.1.0rc4)和 [A5 Nightly 20261224002](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51493390931)进行离线回归。systemd、Docker、设备、模型推理、时钟响应和 Store 读写均使用替身。旧版 `20261222` 的基础与成品镜像已有 A5 单卡对照。新版 `20261224` 的 TC-04 现场结果见[首轮通过记录](#tc-04-的-a5-首轮通过记录)。
 
 | 范围 | 离线结果 |
 |---|---|
@@ -293,18 +309,18 @@ python3 -u run-tc04.pyz --image "$image"
 | 用例 | 离线核对内容 |
 |---|---|
 | TC-03 | 从原生镜像提取 [vLLM-Ascend 分层读写和日志方法](https://github.com/vllm-project/vllm-ascend/blob/c09d3e20b9c45c80b34ae3781440d90904a44023/vllm_ascend/distributed/kv_transfer/kv_pool/ascend_store/kv_transfer.py)。正常写入及回读两种接受，读写各自的少传字节、负值、缺日志与保存提交失败共七种拒绝。 |
-| TC-04 | 用 [950 镜像中的动态加载器](https://github.com/sgl-project/sglang/blob/edefd0033bdd875ef2fd323084f435936147baee/python/sglang/srt/mem_cache/unified_cache/linker_factory.py)和 [Mooncake Direct Linker](https://github.com/sgl-project/sglang/blob/edefd0033bdd875ef2fd323084f435936147baee/python/sglang/srt/mem_cache/storage/mooncake_store/mooncake_direct_linker.py) 的卸载与预取队列逻辑。无写入任务的进程返回成功未计有效写入。实际期望 176 字节时，176 通过，175 和空结果记录加载错误。 |
-| TC-05 | 用同版动态加载器及 24 日 Wheel 中的 `UcmDirectLinker` 和 `UcmDirectStoreAdapter` 校验配置、提交、等待。模拟 8 个 rank 各 1 次批量卸载、78 层加载，总计 632 条完成事件。等待抛错和空任务均未追加成功记录。8 次等待异常均有失败证据。 |
+| TC-04 | TC-04 的独立试跑包在离线模拟的 SGLang 进程入口两次均收到 `HCCL_BUFFSIZE=256` 和 `DEEPEP_HCCL_BUFFSIZE=1800`。另按 12 月 24 日镜像锁定的 [SGLang `85f2e2f` 加载器](https://github.com/sgl-project/sglang/blob/85f2e2f5552ac1785e808153ae9009f10fe47f7c/python/sglang/srt/mem_cache/unified_cache/linker_factory.py)和 [Mooncake 队列](https://github.com/sgl-project/sglang/blob/85f2e2f5552ac1785e808153ae9009f10fe47f7c/python/sglang/srt/mem_cache/storage/mooncake_store/mooncake_direct_linker.py)模拟存储返回值。空任务没有计入写入，多键写入失败、结果缺失和空结果均记录错误。预期 176 字节时仅完整回读通过，175 字节和空结果均被拒绝。 |
+| TC-05 | 用早期 950 镜像的动态加载器及 24 日 Wheel 中的 `UcmDirectLinker` 和 `UcmDirectStoreAdapter` 校验配置、提交、等待。模拟 8 个 rank 各 1 次批量卸载、78 层加载，总计 632 条完成事件。等待抛错和空任务均未追加成功记录。8 次等待异常均有失败证据。 |
 
 ### TC-03、TC-04 的 Mooncake 构建与插件复核
 
 | 检查项 | 离线结果 |
 |---|---|
 | 镜像打包路径 | 按[构建脚本](../docker/mooncake/build-store.sh)的选项，在固定 Store 提交、pybind11 子模块和 yalantinglibs 源码上生成 Linux ARM64 目标，再运行 `ninja -n mooncake_master store engine`。脚本复制的 8 个二进制文件均有生成目标，另 3 个 Python 文件均存在。使用交叉配置和替代的 CANN、系统依赖，未执行编译和链接。 |
-| 插件接口 | 校验 rc4 归档摘要 `2312f8b693b417cab8f6e2dcd793a5265e9ab74401d994a078df6357d9c5f892`。按[固定头文件](https://github.com/nrj868/Mooncake/blob/80cfb69d8e04fc5a1c0c3ddcda628b95fbc1fb1c/mooncake-store/include/storage/external/external_store_plugin.h)核对 ARM64 插件入口和 11 个回调指针。旧 TC-04 已通过插件符号检查，仍需新环境中的读写验证。 |
-| 与 A5 已通过版本的关系 | rc4 插件和[TC-02 的 rc13 Wheel](tc02-a5-trial.md)均取自 KV Client 提交 `9ab97778`。两个包中 `libkv_client.so`、`libkv_metrics.so`、`libkv_transport.so` 的 `.text` 逐库一致，22 个 ACL 依赖相同，均使用 `aclrtHostRegister`。仅 metrics 库整文件相同。两组 Mooncake 仍需分别验证初始化。 |
-| 镜像依赖 | vLLM-Ascend 的 Mooncake 插件已通过 TC-03 首轮业务检查。旧 SGLang 成品 `056056fd6858` 在保留入口时已导入算子，但在图捕获时失败。新版仍需验证推理进程内的插件加载和缓存读写。 |
+| 插件接口 | 校验 rc4 归档摘要 `2312f8b693b417cab8f6e2dcd793a5265e9ab74401d994a078df6357d9c5f892`。按[固定头文件](https://github.com/nrj868/Mooncake/blob/80cfb69d8e04fc5a1c0c3ddcda628b95fbc1fb1c/mooncake-store/include/storage/external/external_store_plugin.h)核对 ARM64 插件入口和 11 个回调指针。TC-04 已通过插件符号检查和读写验证。 |
+| 与 A5 已通过版本的关系 | rc4 插件和[TC-02 的 rc13 Wheel](tc02-a5-trial.md)均取自 KV Client 提交 `9ab97778`。两个包中 `libkv_client.so`、`libkv_metrics.so`、`libkv_transport.so` 的 `.text` 逐库一致，22 个 ACL 依赖相同，均使用 `aclrtHostRegister`。仅 metrics 库整文件相同。两组 Mooncake 均已分别验证初始化。 |
+| 镜像依赖 | vLLM-Ascend 的 Mooncake 插件已通过 TC-03 首轮业务检查。旧 SGLang 成品 `056056fd6858` 在保留入口时已导入算子，但在图捕获时失败。成品 `540e82f841f3` 已通过插件加载、写入和重启回读。 |
 
-TC-03 已完成 A5 实机读写和三组联调。TC-04 已通过成品单卡检查，待验证八卡启动、写入和回读。TC-05 还需要核对成品和全流程。启动包不改每日清单，DSH 真网关不在本次验收范围内。
+TC-03 已完成 A5 实机读写和三组联调。TC-04 已完成 A5 首轮独立试跑和归档核验，尚未加入每日计划。TC-05 还需要核对成品和全流程。启动包不改每日清单，DSH 真网关不在本次验收范围内。
 
 源码入口为 [打包](../scripts/daily/package_trial.py)、[单组入口](../scripts/daily/manual_trial.py)、[Mooncake 环境](../scripts/daily/trial_mooncake.py)、[引擎适配](../tasks/daily/engine_adapters.py)、[证据复核](../scripts/daily/case_evidence.py)。回归覆盖[用例与证据](../tests/test_a5_trials.py)、[单卡检查](../tests/test_a5_trial_device.py)和[镜像及临时服务](../tests/test_a5_trial_support.py)。

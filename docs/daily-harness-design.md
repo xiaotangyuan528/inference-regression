@@ -4,21 +4,27 @@
 
 ## 01 目标与当前进展
 
+### 2026-12-26　TC-04 在 A5 首次独立通过
+
+独立分支 [`aab0e2c3a207`](https://github.com/xiaotangyuan528/inference-regression/commit/aab0e2c3a20773eff693bdf9a4e1ca214f0f4a47) 的 [`batch.db2x4gsb`](a5-trials.md#tc-04-的-a5-首轮通过记录) 已复核。运行 `c62ff361-899e-46a3-a734-f6ffc17674f4` 复用成品 `540e82f841f3` 和 Mooncake FAKE 插件 `0.1.0rc4`。SGLang 八卡启动、写入 4/4、重启回读 5/5 及资源释放均通过。六步合计 700.160 秒。
+
+`run-tc04.pyz` 经 `manual_trial.py`、`nightly.py` 进入 Docker 和 Script 任务。未调用 DSH 网关，未修改正式站点、定时器或主分支。正式顺序为 TC-01 → TC-02 → TC-03。TC-04 在正式接入前仍需同一镜像独立复跑。
+
 ### 2026-12-26　A5 MoE 通信窗口复核
 
 独立试跑 `batch.fpj9x77p` 的成品镜像为 `sha256:540e82f841f3124cd5a7aa42c2dc859ef54e82ce9a7edef8b862e201f44ee106`。单卡读取显存、SGLang 算子和 Triton NPU 初始化已通过。运行 `99816055-8acd-4aba-97af-367e61725e2b` 在图捕获时经 `AscendOpsDispatcher._dispatch_mc2` 调用 `npu_moe_distribute_dispatch_v2`，在 `write-engine.log` 第 674 至 676 行报告 `561002 / EZ1008 / Get WinSize failed`。尚未进入缓存读写。
 
-[固定版本的 SGLang](https://github.com/sgl-project/sglang/blob/85f2e2f5552ac1785e808153ae9009f10fe47f7c/python/sglang/srt/distributed/parallel_state.py#L133-L160)优先从 `DEEPEP_HCCL_BUFFSIZE` 取得 MoE 组的缓冲区设置，NPU 上[单独建 EP 组](https://github.com/sgl-project/sglang/blob/85f2e2f5552ac1785e808153ae9009f10fe47f7c/python/sglang/srt/distributed/parallel_state.py#L3273-L3301)。原配置仅设置 `HCCL_BUFFSIZE=256`。参照[官方 A5 V4.1 示例](https://github.com/sgl-project/sglang/blob/85f2e2f5552ac1785e808153ae9009f10fe47f7c/docs/docs/hardware-platforms/ascend-npus/model-deployment/tutorials/deepseek_v4.1_flash.mdx#L297-L335)单独设置 MoE 组为 1800 MB。保留全局缓冲区、TP8、EP8、`ascend_ops` 与相同镜像。该值来自不同通信后端的上游示例，实际效果待八卡验证。通过模型配置和通用启动环境传入，未改上游库和正式站点。
+[固定版本的 SGLang](https://github.com/sgl-project/sglang/blob/85f2e2f5552ac1785e808153ae9009f10fe47f7c/python/sglang/srt/distributed/parallel_state.py#L133-L160)优先从 `DEEPEP_HCCL_BUFFSIZE` 取得 MoE 组的缓冲区设置，NPU 上[单独建 EP 组](https://github.com/sgl-project/sglang/blob/85f2e2f5552ac1785e808153ae9009f10fe47f7c/python/sglang/srt/distributed/parallel_state.py#L3273-L3301)。原配置仅设置 `HCCL_BUFFSIZE=256`。参照[官方 A5 V4.1 示例](https://github.com/sgl-project/sglang/blob/85f2e2f5552ac1785e808153ae9009f10fe47f7c/docs/docs/hardware-platforms/ascend-npus/model-deployment/tutorials/deepseek_v4.1_flash.mdx#L297-L335)单独设置 MoE 组为 1800 MB。保留全局缓冲区、TP8、EP8、`ascend_ops` 与相同镜像。该值来自不同通信后端的上游示例，本次已在 `ascend_ops` 八卡环境验证。通过模型配置和通用启动环境传入，未改上游库和正式站点。
 
-[独立试跑启动包](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc04-a5-20261226.1/run-tc04.pyz)固定提交 [`aab0e2c3a207`](https://github.com/xiaotangyuan528/inference-regression/commit/aab0e2c3a20773eff693bdf9a4e1ca214f0f4a47)。启动包与清单均已从公开地址下载并核对，详见[命令与摘要](a5-trials.md)。Linux 离线通过 529 项 Python、17 项 Node 测试，以及 Script 和 DSH 本地回环。另在隔离环境用启动包和 rc4 插件、模拟 Docker 与推理核对两次启动和 `daily.py report --verify`，检查到通信配置按模型传入。真实八卡结果单独记录。
+[独立试跑启动包](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc04-a5-20261226.1/run-tc04.pyz)固定提交 [`aab0e2c3a207`](https://github.com/xiaotangyuan528/inference-regression/commit/aab0e2c3a20773eff693bdf9a4e1ca214f0f4a47)。启动包与清单均已从公开地址下载并核对，详见[命令与摘要](a5-trials.md)。Linux 离线通过 529 项 Python、17 项 Node 测试，以及 Script 和 DSH 本地回环。另在隔离环境用启动包和 rc4 插件、模拟 Docker 与推理核对两次启动和 `daily.py report --verify`，检查到通信配置按模型传入。真实八卡结果见上方首轮记录。
 
 ### 2026-12-26　SGLang 镜像与 Triton 运行时预检
 
 A5 独立 Script 批次 `batch.4ej0kyim` 使用框架 `7359fe09dba3` 和成品 `056056fd6858`。运行 `202c045d-49fa-4e8f-9741-3a9733a3a933` 的单卡探测、Ascend Ops 导入、下载和安装成功。图捕获时 Triton Ascend 3.6.0.post3 用 C++17 编译运行时扩展，PyTorch 2.15 的 ATen 头文件要求 C++20。首次启动 274.38 秒后退出，未执行缓存写入。详见[现场证据与新候选](a5-trials.md#triton-运行时编译)。
 
-在 A5 的 SGLang 引擎配置统一选择 950 P250 `20261224`。TC-04 和 TC-05 各自重建成品，保留镜像入口、MoE 策略和业务判据。独立试跑根据引擎声明在单卡冷缓存下查询 Triton 设备目标，实际编译加载 NPU 扩展。未通过时在加载权重前退出。仅构建镜像仍不占卡。A5 正式站点的 TC-02 → TC-01、03:00 定时和出包流程不变。
+在 A5 的 SGLang 引擎配置统一选择 950 P250 `20261224`。TC-04 和 TC-05 各自重建成品，保留镜像入口、MoE 策略和业务判据。独立试跑根据引擎声明在单卡冷缓存下查询 Triton 设备目标，实际编译加载 NPU 扩展。未通过时在加载权重前退出。仅构建镜像仍不占卡。该镜像调整只作用于试跑分支。
 
-Linux 离线回归通过 528 项 Python 和 17 项 Node 测试，Script 回环执行 11 步，DSH 两组本地回环分别完成 7 和 12 次决策。单卡检查不覆盖八卡通信、图捕获和缓存读写。两组仍待 A5 实机端到端验证。
+Linux 离线回归通过 528 项 Python 和 17 项 Node 测试，Script 回环执行 11 步，DSH 两组本地回环分别完成 7 和 12 次决策。单卡检查不覆盖八卡通信、图捕获和缓存读写。后续 TC-04 已完成 A5 端到端验证，TC-05 仍待验证。
 
 [独立试跑版 20261226.1](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc03-05-a5-20261226.1) 固定框架 [`55749169a252`](https://github.com/xiaotangyuan528/inference-regression/commit/55749169a252e8f4c453989e3ce690c4148c80c2)。从公开地址重新下载并核对了 4 份启动包和 SHA-256 清单。Linux 隔离环境完成 40 个启动包场景，覆盖新建和复用镜像。批量准备在任一组下载失败时仍能完成另一组。A5 现场的 `kvclient-sg-base-1224.service` 已校验并导入 22 层 ARM64 镜像 `9991f8099c5b`。当时另有任务运行，单卡编译检查被跳过。下一步使用[独立试跑命令](a5-trials.md#a5-上从单卡检查到完整试跑)，从基础镜像开始检查。
 
@@ -28,7 +34,7 @@ Linux 离线回归通过 528 项 Python 和 17 项 Node 测试，Script 回环�
 
 A5 独立 Script 批次 `batch.any1vi7x` 的运行 `09c13eac-3fcb-4da9-817b-31978451ed27` 在首次启动中断。已进入语言模型的 MoE 初始化，首个异常是 `ModuleNotFoundError: No module named 'deep_ep'`。镜像 `056056fd6858` 和 Mooncake 插件保持不变。详见[批次证据和后端选择](a5-trials.md#moe-通信后端与镜像依赖)。
 
-SGLang 适配器允许在环境配置指定原生 `ascend_ops`。单卡预检按后端加载实际依赖。A5 DeepSeek 配置保留 TP8、EP8、注意力 DP8、纯文本加载、DSpark 和 Mooncake Direct Linker。使用固定基础镜像内的源码和公开模型配置，模拟进程组并核对了 Script 与 DSH 的参数、DSpark 检查、专家分配及后端选择。八卡通信和读写尚待验证。
+SGLang 适配器允许在环境配置指定原生 `ascend_ops`。单卡预检按后端加载实际依赖。A5 DeepSeek 配置保留 TP8、EP8、注意力 DP8、纯文本加载、DSpark 和 Mooncake Direct Linker。使用固定基础镜像内的源码和公开模型配置，模拟进程组并核对了 Script 与 DSH 的参数、DSpark 检查、专家分配及后端选择。八卡通信和读写已由上方首轮试跑核实。
 
 **历史试跑版** [20261225.6](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc03-05-a5-20261225.6) 对应 [`7359fe09dba3`](https://github.com/xiaotangyuan528/inference-regression/commit/7359fe09dba33848266ac219648ded5a0cee3c87)。已从公开下载地址核对全部五份附件。其 SGLang 镜像在上述 Triton 编译阶段失败。
 
@@ -42,7 +48,7 @@ SGLang 适配器支持按运行配置声明 `language_model_only: true`。该轮
 
 **上版验证记录** [20261225.5](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc03-05-a5-20261225.5) 对应 [`cec7ace1b795`](https://github.com/xiaotangyuan528/inference-regression/commit/cec7ace1b7951e87cc0a664b18f8aea1738b0427)。已从公开下载地址核对全部五份附件。
 
-Linux 离线通过 522 项 Python、17 项 Node 测试及 Script、DSH 回环。用公开权重配置和镜像版本对应的 SGLang 源码离线核对架构名转换及视觉编码器的构造条件。模拟 A5 和 DeepEP 时，旧参数复现异常，新参数跳过视觉塔。完整 A5 加载与读写待实测。
+Linux 离线通过 522 项 Python、17 项 Node 测试及 Script、DSH 回环。用公开权重配置和镜像版本对应的 SGLang 源码离线核对架构名转换及视觉编码器的构造条件。模拟 A5 和 DeepEP 时，旧参数复现异常，新参数跳过视觉塔。后续完整 A5 加载与读写见首轮试跑记录。
 
 ### 2026-12-25　SGLang 成品复用镜像原始入口
 
