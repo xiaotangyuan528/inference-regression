@@ -1,4 +1,9 @@
 """Host-only channel selection. A local outbox never asserts remote delivery."""
+if __package__:
+    from . import workspace
+else:
+    import workspace
+
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -102,7 +107,7 @@ def receipt_matches(folder: Path, report, receipt):
     return (key in CHANNELS and CHANNELS[key].delivered == "confirmed"
             and receipt.get("channel", DEFAULT) == key and receipt.get("state") == "confirmed"
             and report.get("notification") == {"state": "confirmed", "policy": "always"}
-            and (folder / "run-id").read_text().strip() == folder.name
+            and (folder / "run-id").read_text().strip() == workspace.batch_id(folder)
             and (folder / "exit-code").read_text().strip() == str(report["exitCode"])
             and report["deliveryFinished"] >= report["finished"])
 

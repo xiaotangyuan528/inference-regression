@@ -1,18 +1,18 @@
 # 每日看护的北京时间排期
 
-## A5 站点从验证时段切回每天 03:00
+## A5 现有站点切换到 13:00 验证三组
 
-[11:10 验证版](https://github.com/xiaotangyuan528/inference-regression/blob/9f20b42278ad8c695b67533f22d0f517e365706e/deploy/daily/beijing_schedule.py)仅用于核对 A5 正式服务。已启用 `kvclient-beijing-clock.service` 的站点先确认当批已结束。使用 root，下载并校验[同版升级包](tc02-download.md#更新已有站点)，在下载目录执行以下命令。
+上次的 [11:10 验证版](https://github.com/xiaotangyuan528/inference-regression/blob/9f20b42278ad8c695b67533f22d0f517e365706e/deploy/daily/beijing_schedule.py)仅用于核对 A5 正式服务。已启用 `kvclient-beijing-clock.service` 的站点先确认当批已结束。使用 root，下载并校验[同版升级包](tc02-download.md#更新已有站点)，在下载目录执行以下命令。
 
 ```bash
-/usr/bin/python3 -I -B update-tc02.pyz &&
+/usr/bin/python3 -I -B update-tc02.pyz --site-plan a5-daily &&
 /usr/bin/python3 -I -B -u /opt/inference-regression/deploy/daily/beijing_schedule.py apply-a5
 ```
 
-第一行升级框架并保留本站配置。第二行用已安装的站点环境重新应用仓库里的 `A5_TIME`，只重启北京时间调度服务。没有补偿服务的新站点请走下方预览和启用步骤。
+第一行升级框架并应用[正式三用例清单](a5-ucm-daily.md#正式三用例站点)，保留已有绑定与凭据。第二行用已安装的站点环境重新应用仓库里的 `A5_TIME`，只重启北京时间调度服务。没有补偿服务的新站点请走下方预览和启用步骤。
 
 - 服务空闲和版本核对通过后，原调度器和单元文件备份在 `CLOCK_BACKUP`。新排期与预期不符时恢复备份。调度器按时段保留原 03:00 和 11:10 的登记记录。
-- 查看 `BEIJING_TIMER=waiting Beijing 03:00 target` 后的北京时间。当日 03:00 已触发或已过触发窗口时，目标应为次日 03:00。若主机仍快 28,796 秒，本机预计显示 10:59:56。
+- 本轮在北京时间 2026-12-26 13:00 之前应用，核对 `BEIJING_TIMER=waiting Beijing 13:00 target 2026-12-26T13:00:00+08:00`。若主机仍快 28,796 秒，本机预计显示 20:59:56。已过时段时请核对实际目标日。三组验收通过后，再使用恢复每天 03:00 的版本更新站点。
 - 应用排期不改整机时钟、不触发推理，也无需重新输入现有令牌。看到等待状态只能确认已排期。到点后请查[本批结果](a5-ucm-daily.md#查看当前进度)和[账号认证](nightly-wheel.md#验证最近一批是否用了站点令牌)。
 
 ## 新装或尚未启用的站点
@@ -47,7 +47,7 @@
 
 原日历模式显示 `NIGHTLY_TIMER=waiting`。补偿模式显示 `BEIJING_TIMER=waiting`，由 `kvclient-beijing-clock.service` 开机自动恢复等待。两种方式只选一种。补偿模式下原 `kvclient-daily.timer` 在平时为 `inactive disabled`，请勿再手动启用它。
 
-- 补偿服务每小时通过可信 HTTPS 复核时间，到点前再核对业务日期、原服务、临时试跑和已有排期。它只在北京时间 03:00 至 03:05 之间尝试触发一次。新启用时若已过 03:00，从次日开始。开机太晚或持续断网会错过当天任务。
+- 补偿服务每小时通过可信 HTTPS 复核时间，到点前再核对业务日期、原服务、临时试跑和已有排期。每个目标时段只在开始后的 5 分钟内尝试触发一次。新站点默认 03:00，已过时段时从次日开始。开机太晚或持续断网会错过当天任务。
 - 到点后短暂增加 `/run/systemd/system/kvclient-daily.timer.d/99-kvclient-beijing.conf`，清空旧触发条件，启动原定时器。定时器空闲后仅清理本脚本的临时文件。未知覆盖配置、已运行的任务及原有的 120 秒文件都会保留。定时选项的重置方式见 [systemd.timer](https://man7.org/linux/man-pages/man5/systemd.timer.5.html)。
 - 程序及调度记录保存在 `/var/lib/kvclient-beijing-clock/`。调用 systemd 前先登记日期，避免响应丢失后重复触发。登记只表示已尝试。若 systemd 接收请求失败，请核对日志后决定是否手动补跑。
 - 原服务继续执行站点自己的顺序、模式和 Nightly 策略。A5 双用例站点以 Script 顺序执行 TC-02、TC-01，同批共用一个 Wheel。当天缺包仍按原策略等待，超时记为未完成。

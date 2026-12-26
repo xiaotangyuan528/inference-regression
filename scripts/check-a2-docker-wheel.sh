@@ -2,7 +2,7 @@
 set -euo pipefail
 umask 077
 
-root="${UCM_DOCKER_WORK_ROOT:-/data/zsx}"
+root="${UCM_DOCKER_WORK_ROOT:-/home/kvclient-daily}"
 url="${UCM_GIT_URL:-https://github.com/ModelEngine-Group/unified-cache-management.git}"
 ref="${UCM_BUILD_REF:-refs/heads/develop}"
 image=$(docker image inspect "${UCM_DAILY_IMAGE:-quay.io/ascend/vllm-ascend:v0.23.0}" --format '{{.Id}}')

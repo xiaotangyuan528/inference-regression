@@ -35,6 +35,12 @@ def validate(case, name_pattern):
     for key in ("num_hidden_layers", "hidden_size"):
         if key in spec and (type(spec[key]) is not int or spec[key] < 1):
             raise ValueError(f"Invalid checkpoint.{key}")
+    weight_format = case.get("weight_format")
+    if weight_format is not None:
+        required = {"w8a8_mxfp8": ("vllm_ascend", "ascend")}
+        if (variant != "default" or not isinstance(weight_format, str)
+                or required.get(weight_format) != (case["engine"], case["quantization"]) or not layers):
+            raise ValueError("Inconsistent checkpoint weight_format, engine or quantization")
     fmt = FORMATS[variant]
     if fmt.validator and (not layers or not spec.get("directory") or case["quantization"] != fmt.quantization):
         raise ValueError(f"{variant} requires checkpoint.directory, num_hidden_layers and {fmt.quantization} quantization")
@@ -98,6 +104,14 @@ def validate_metadata(model, case, config, variant):
         if not isinstance(text, dict) or ("text_model_type" in spec and
                                          text.get("model_type") != spec["text_model_type"]):
             raise ValueError("Unexpected checkpoint text_config.model_type")
+        weight_format = case.get("weight_format")
+        if weight_format == "w8a8_mxfp8":
+            nested = text.get("quantization_config") or {}
+            if not isinstance(nested, dict):
+                raise ValueError("Invalid text_config.quantization_config")
+            result["quantization_description_sha256"] = ascend_checkpoint.modelslim(
+                model, weight_format, method, nested.get("quant_method"))
+            result["checkpoint_quantization"] = method or nested.get("quant_method") or weight_format
         if case.get("quantization") == "deepseek_v4_fp8":
             nested = text.get("quantization_config") or {}
             if not isinstance(nested, dict) or not (method or nested.get("quant_method")) or any(
@@ -114,6 +128,11 @@ def validate_metadata(model, case, config, variant):
 def verify(expected, actual):
     variant = expected.get("variant", "default")
     fmt = FORMATS[variant]
+    weight_format = expected.get("weight_format")
+    if weight_format:
+        if (weight_format != actual.get("weight_format") or actual.get("quantization") != expected.get("quantization")
+                or not re.fullmatch("[0-9a-f]{64}", actual.get("quantization_description_sha256") or "")):
+            raise ValueError("Checkpoint weight_format mismatch")
     if actual.get("model_variant", "default") != variant:
         raise ValueError("Checkpoint variant mismatch")
     if fmt.validator and (actual.get("quantization") != fmt.quantization or not re.fullmatch(

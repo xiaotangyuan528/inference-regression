@@ -5,20 +5,22 @@ from pathlib import Path
 import shutil
 import ssl
 import socket
+import sys
 from urllib.parse import urlsplit
 from urllib.request import getproxies, proxy_bypass
 
 if __package__:
-    from . import notification_channels as channels, site_layout
+    from . import notification_channels as channels, site_layout, workspace
 else:
     import notification_channels as channels
     import site_layout
+    import workspace
 
 XIAOLUBAN = channels.XIAOLUBAN
 
 SITE = site_layout.site_dir() / "nightly.json"
 ENV_FILE = SITE.with_name("daily.env")
-DEFAULT_WORK = "/data/zsx"
+DEFAULT_WORK = workspace.DEFAULT_WORK
 
 
 class Problems(ValueError):
@@ -37,8 +39,12 @@ def mount_dir(value, *, output=False):
         raise ValueError("需要 Docker 可挂载的绝对目录，不能使用根目录、冒号或 ..")
     parent = path
     if output:
+        if not workspace.safe(path):
+            raise ValueError("输出路径不能经过符号链接")
         while not parent.exists() and not parent.is_symlink():
             parent = parent.parent
+        if not parent.stat().st_mode & 0o222:
+            raise ValueError("目录不可写")
         if parent == Path(path.anchor):
             raise ValueError("数据盘目录不存在，请先核对挂载点，避免写入系统盘")
     if not parent.is_dir() or not os.access(parent, os.X_OK | (os.W_OK if output else os.R_OK)):
@@ -48,8 +54,21 @@ def mount_dir(value, *, output=False):
 
 def output_paths(env):
     work = env.get("UCM_DOCKER_WORK_ROOT") or DEFAULT_WORK
-    archive = env.get("UCM_DAILY_ARCHIVE") or str(Path(work) / "reports/ucm-daily")
+    archive = env.get("UCM_DAILY_ARCHIVE") or work
     return {"UCM_DOCKER_WORK_ROOT": work, "UCM_DAILY_ARCHIVE": archive}
+
+
+def report_location(env, site=None):
+    """Follow the same deployment root as the host controller. An explicit --archive bypasses this."""
+    spec = None
+    if site is not None and site.is_file():
+        # The installed report helper runs as a separate Python process.
+        tasks = str(Path(__file__).resolve().parents[2] / "tasks/daily")
+        if tasks not in sys.path:
+            sys.path.insert(0, tasks)
+        import plans
+        spec = plans.merged_setting(plans.read(site), "workspace")
+    return workspace.resolved(env, spec).archive
 
 
 def check_outputs(env):

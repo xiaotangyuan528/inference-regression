@@ -8,7 +8,9 @@ import sys
 import tempfile
 import time
 from datetime import datetime
-from http.client import IncompleteRead
+from http.client import IncompleteRead, HTTPException
+from email.utils import parsedate_to_datetime
+from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -29,6 +31,24 @@ class NotReady(ValueError):
 
 class MissingNightly(NotReady):
     """The full Release inventory was read successfully and no matching tag exists."""
+
+
+def trial_timestamp(env):
+    """Get the date from the same HTTPS service that publishes the Wheel. Never set host time."""
+    url = "https://api.github.com/rate_limit?trial=" + os.urandom(12).hex()
+    try:
+        context = ssl.create_default_context(cafile=env.get("UCM_CA_BUNDLE") or None)
+        request = Request(url, headers={"Cache-Control": "no-cache"})
+        start = time.monotonic()
+        with urlopen(request, timeout=12, context=context) as response:
+            elapsed = time.monotonic() - start
+            require(response.status == 200 and response.url == url and elapsed < 10, "时间响应异常")
+            require(response.headers.get("Age", "0") == "0", "时间响应已缓存")
+            stamp = parsedate_to_datetime(response.headers["Date"])
+            require(stamp.tzinfo is not None, "时间响应缺少时区")
+            return stamp.timestamp()
+    except (OSError, ValueError, HTTPException, KeyError, TypeError, OverflowError) as exc:
+        raise ValueError("无法核对 GitHub 取包日期，请检查 HTTPS 代理和 UCM_CA_BUNDLE，未选用其他日期") from exc
 
 
 def enabled(env):
@@ -221,9 +241,20 @@ def resolve(day, environment, *, get=None, metadata=None):
     return result
 
 
-def select(started, environment, *, wait=0, interval=300, env=None, dispatch_receipt=None):
+def select(started, environment, *, wait=0, interval=300, env=None, dispatch_receipt=None,
+           on_wait=None, cancel=None, deadline=None):
     day = contract.business_date(started)
-    deadline = time.monotonic() + wait
+    if deadline is None:
+        deadline = time.monotonic() + wait
+
+    def pause(seconds):
+        if on_wait:
+            on_wait()
+        if cancel is None:
+            time.sleep(seconds)
+        elif cancel.wait(seconds):
+            raise ValueError("批次取消，停止等包")
+
     reader = None
     if dispatch_receipt is not None:
         require(environment == "a5" and wait > 0 and env and env.get(nightly_github.DISPATCH) == "1",
@@ -265,7 +296,7 @@ def select(started, environment, *, wait=0, interval=300, env=None, dispatch_rec
                 raise
             seconds = min(interval, remaining)
             print(f"{exc}，{seconds:.0f} 秒后再查，剩余窗口 {remaining:.0f} 秒。", flush=True)
-            time.sleep(seconds)
+            pause(seconds)
         except (OSError, IncompleteRead) as exc:
             if env is None:
                 raise
@@ -289,8 +320,8 @@ def select(started, environment, *, wait=0, interval=300, env=None, dispatch_rec
                 reason = f"GitHub HTTP {exc.code}" if http else "GitHub 连接暂时中断"
             else:
                 raise
-            print(f"{reason}，{seconds:.0f} 秒后重试 {day} 的 Nightly，尚未启动用例。", flush=True)
-            time.sleep(seconds)
+            print(f"{reason}，{seconds:.0f} 秒后重试 {day} 的 Nightly，Wheel 用例尚未启动。", flush=True)
+            pause(seconds)
 
 
 def verify_candidate(item, data):

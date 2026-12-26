@@ -237,7 +237,7 @@ def site_environment(**inputs):
     return env
 
 
-def upgrade_site(kit, nightly, add_case=None):
+def upgrade_site(kit, nightly, add_case=None, site_plan=None):
     """Use the very same bundle and update entry as update-tc02.pyz, without a second download."""
     if any(not (kit / key).is_file() for key in ("update_tc02.py", "pins.json", "framework.bundle")):
         raise ValueError("部署包不含升级入口，请下载同一版本的 install.py 和归档")
@@ -246,6 +246,8 @@ def upgrade_site(kit, nightly, add_case=None):
         args.append("--nightly")
     if add_case:
         args.extend(["--add-case", *add_case])
+    if site_plan:
+        args.extend(["--site-plan", site_plan])
     rc = subprocess.run(args, env=site_environment()).returncode
     if rc:
         return rc if rc > 0 else 2
@@ -254,6 +256,8 @@ def upgrade_site(kit, nightly, add_case=None):
     if installed != COMMIT:
         raise ValueError("升级结果与安装器提交不一致，停止后续操作")
     change = f"已核对并启用 {add_case[0]}" if add_case else "沿用站点配置"
+    if site_plan:
+        change = f"已核对站点清单 {site_plan}"
     log(f"UPGRADE_OK={installed}，{change}。未触发推理或修改定时器。")
     return 0
 
@@ -327,8 +331,9 @@ def main(argv=None):
     global ROOT, SITE
     parser = argparse.ArgumentParser(description="部署或升级昇腾 Docker 每日看护站点", allow_abbrev=False)
     parser.add_argument("--upgrade", action="store_true", help="使用同一部署包升级已有站点，保留本机配置和镜像")
+    parser.add_argument("--site-plan", help="配合 --upgrade 使用包内站点清单，保留原绑定并按清单排序")
     parser.add_argument("--add-case", nargs=3, metavar=("ID", "IMAGE_ID", "MODEL_DIR"),
-                        help="配合 --upgrade 追加一组 Wheel 用例，指定本机成品镜像完整 ID 和模型绝对目录")
+                        help="配合 --upgrade 追加一个用例，插件制品需预先配置固定 Release，指定本机成品镜像完整 ID 和模型绝对目录")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--download-only", action="store_true", help="仅取包和校验，生成可转移目录")
     mode.add_argument("--verify-only", action="store_true", help="仅校验本地部署包，不联网")
@@ -349,7 +354,7 @@ def main(argv=None):
     parser.add_argument("--mode", choices=("script", "dsh"), help="首次安装的编排模式，A2 默认 script")
     parser.add_argument("--notify-channel", help="首次部署时选择通知渠道，由部署包中的渠道配置校验")
     parser.add_argument("--notify", choices=("off", "failure", "always"), help="首次安装的通知策略，默认取部署模板")
-    parser.add_argument("--work-root", help="首次部署的工作目录，默认 /data/zsx，报告写入其下的 reports/ucm-daily")
+    parser.add_argument("--work-root", help="首次部署的工作目录，默认 /home/kvclient-daily，报告按北京时间分日存放")
     parser.add_argument("--case", help="新装单镜像站点时显式选择一组用例，例如 TC-02")
     parser.add_argument("--site", type=Path, help="首次部署使用 v2 nightly.json，按套件检查全部模型和固定镜像")
     parser.add_argument("--model", help="首次部署时指定权重完整目录，默认按选定环境和用例解析")
@@ -403,6 +408,8 @@ def run(args):
         raise ValueError("--pin-wheel 需要完整候选版本号")
     pinned = args.pin_tested_wheel or args.pin_wheel is not None
     existing = (SITE / "nightly.json").is_file() and (SITE / "daily.env").is_file()
+    if args.site_plan is not None and (not args.upgrade or args.add_case or not args.site_plan):
+        raise ValueError("--site-plan 需要 --upgrade，不与 --add-case 同时使用")
     if args.add_case and not args.upgrade:
         raise ValueError("--add-case 仅用于 --upgrade，首次安装请使用 --site")
     if args.upgrade:
@@ -492,7 +499,7 @@ def run(args):
                          auto_pin=(args.nightly or args.verify_nightly) and not args.github_user)
         kit = unpack(archive)
         if args.upgrade:
-            return upgrade_site(kit, args.nightly, args.add_case)
+            return upgrade_site(kit, args.nightly, args.add_case, args.site_plan)
         if args.verify_nightly:
             root = Path(name) / "consumer"
             subprocess.run(["git", "clone", "--quiet", "--no-local", "--single-branch", "--branch",

@@ -53,6 +53,8 @@ CONNECTORS = {
     "mooncake": Connector(artifact_specs.PLUGIN.kind, ("mooncake",), {
         ("vllm_ascend", True, None): Evidence("layer", read_metrics=(EXTERNAL,), backend="plugin",
             read_signals=("external_hit",)),
+        ("vllm_ascend", True, "layerwise_ranges"): Evidence("ranges", read_metrics=(EXTERNAL,), backend="plugin",
+            read_signals=("external_hit",)),
         ("sglang", False, None): Evidence("hicache", read_metrics=(PREFETCH,), backend="plugin",
             read_signals=("external_prefetch_observed",)),
     }, master="mooncake"),
@@ -166,6 +168,12 @@ def vllm_transfer(case, session, transfer, env):
     if moon:
         transfer = {"kv_connector": "AscendStoreConnector", "kv_role": "kv_both",
                     "kv_connector_extra_config": {"backend": "mooncake", "use_layerwise": case["layerwise"]}}
+        if contract(case).collector == "ranges":
+            # v0.30 checks the original connector name while configuring hybrid KV.
+            # Collect the store's own transfer results instead of replacing the connector.
+            env["VLLM_ASCEND_KVPOOL_RANGE_DEBUG"] = "1"
+            transfer["kv_connector_extra_config"]["load_async"] = False
+            return ["--kv-transfer-config", json.dumps(transfer)]
     if not native_layerwise(case):
         env["DAILY_CONNECTOR_BACKEND"] = case["connector"]
         transfer = dict(transfer, kv_connector="DailyConnector", kv_connector_module_path="daily_connector")

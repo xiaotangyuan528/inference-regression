@@ -126,7 +126,7 @@ class InstalledReplay(unittest.TestCase):
     def test_global_tls_override_is_discarded_only_for_readonly_replay(self):
         for settings, stripped in (({}, False), (self.pin, True), ({**self.pin, "UCM_AUTO_BUILD": "1"}, False)):
             bypass = {"GIT_SSL_NO_VERIFY": "true", "HARNESS_ALLOW_INSECURE_TLS": "1"}
-            with patch.dict(os.environ, {**settings, **bypass}, clear=True), patch.object(sys, "argv", ["nightly.py", str(self.path), "--check"]), \
+            with patch.dict(os.environ, {**settings, **bypass, "UCM_DOCKER_WORK_ROOT": str(self.root)}, clear=True), patch.object(sys, "argv", ["nightly.py", str(self.path), "--check"]), \
                     patch.object(nightly.host_paths, "check_outputs", return_value=self.root), patch.object(nightly, "batch", return_value=2) as batch:
                 self.assertEqual(nightly.main(), 2)
                 for k in bypass:

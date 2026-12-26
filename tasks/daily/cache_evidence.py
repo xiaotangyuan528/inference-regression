@@ -1,5 +1,7 @@
 """Collect request-scoped evidence in an exclusive Linux Docker run."""
+from collections import Counter
 import ctypes
+import json
 import os
 import re
 import struct
@@ -119,6 +121,68 @@ def native(phase, deltas, logs, objects, cache, proof=None):
     return checks, missing
 
 
+def range_events(raw):
+    """Normalize only the current request's vLLM-Ascend range and commit records."""
+    events = []
+    saves = Counter()
+    for line in raw.splitlines():
+        _, marker, body = line.partition("[KVPOOL_RANGE_DEBUG]")
+        if not marker:
+            continue
+        try:
+            row, _ = json.JSONDecoder().raw_decode(body.lstrip())
+            if row["event"] not in ("range", "commit"):
+                continue
+            layer, count, results = row["layer_id"], row["key_count"], row["results"]
+            if (type(layer) is not int or layer < 0 or type(count) is not int or count < 1
+                    or not isinstance(results, list) or len(results) != count
+                    or any(type(value) is not int for value in results)):
+                raise ValueError("Invalid range result")
+            if row["event"] == "commit":
+                # AscendStore emits the final group's successful range immediately
+                # before the commit. Workers may interleave their log lines.
+                if any(results) or not saves[layer, count]:
+                    events.append("range-error")
+                else:
+                    saves[layer, count] -= 1
+                    events.append("range-commit")
+            else:
+                direction, sizes = row["direction"], row["requested_bytes"]
+                if (direction not in ("save", "load") or not isinstance(sizes, list) or len(sizes) != count
+                        or any(type(size) is not int or size <= 0 for size in sizes)):
+                    raise ValueError("Invalid range size")
+                events.append(f"range-{direction}:{layer}" if results == sizes else "range-error")
+                if direction == "save" and results == sizes:
+                    saves[layer, count] += 1
+        except (TypeError, KeyError, ValueError):
+            events.append("range-unreadable")
+    return events
+
+
+def callback_error(case, phase, events):
+    """Reject the same missing completion at request time and when replaying archived IO."""
+    collector = contract(case).collector
+    write = phase == "write"
+    if not isinstance(events, list) or any(not isinstance(x, str) for x in events):
+        return "Invalid callback list"
+    if collector == "ranges":
+        direction = "save" if write else "load"
+        layers = {event for event in events if re.fullmatch(rf"range-{direction}:[0-9]+", event)}
+        if ("range-error" in events or "range-unreadable" in events or len(layers) < 2
+                or (write and "range-commit" not in events)):
+            return "Incomplete Mooncake per-layer transfers or commit"
+    elif collector in ("layer", "block"):
+        event = collector + ("-save" if write else "-load")
+        if event not in events:
+            return event
+    elif collector == "direct":
+        if write and "direct-save" not in events:
+            return "SGLang Direct Linker offload completion"
+        if not write and not complete_direct_load(events, case["tensor_parallel_size"]):
+            return "SGLang per-layer load evidence unavailable"
+    return None
+
+
 def assess(case, phase, deltas, logs, events, objects, cache):
     write = phase == "write"
     try:
@@ -140,15 +204,12 @@ def assess(case, phase, deltas, logs, events, objects, cache):
     elif not fake_configured(logs, cache):
         missing.append("ASU Store FAKE path")
     required = proof.metrics(phase)
-    if proof.collector in ("layer", "block"):
-        event = proof.collector + ("-save" if write else "-load")
-        if event not in events:
-            missing.append(event)
-    elif proof.collector == "direct":
-        if write and "direct-save" not in events:
-            missing.append("SGLang Direct Linker offload completion")
-        if not write and not complete_direct_load(events, case["tensor_parallel_size"]):
-            missing.append("SGLang per-layer load evidence unavailable")
+    if proof.collector in ("layer", "block", "direct", "ranges"):
+        problem = callback_error(case, phase, events)
+        if problem:
+            missing.append(problem)
+        if proof.collector == "ranges" and isinstance(events, list) and "range-error" in events:
+            checks["no_cache_errors"] = False
     elif proof.collector == "hicache":
         if not re.search(r"hicache_mem_layout\s*[=:]\s*['\"]?page_first\b", logs):
             missing.append("HiCache page_first runtime layout")

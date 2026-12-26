@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import subprocess
 import time
+import tempfile
 from urllib.error import URLError
 
 import delivery
@@ -13,16 +14,22 @@ ERRORS = (HTTPException, OverflowError, RuntimeError, ValueError, TypeError, OSE
 
 
 def save(path, data):
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
-    for delay in (0.02, 0.05, 0.1, 0.2, None):
-        try:
-            tmp.replace(path)
-            return
-        except PermissionError:
-            if delay is None:
-                raise
-            time.sleep(delay)
+    stream = tempfile.NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}.", mode="w",
+                                         encoding="utf-8", delete=False)
+    tmp = Path(stream.name)
+    try:
+        with stream:
+            stream.write(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+        for delay in (0.02, 0.05, 0.1, 0.2, None):
+            try:
+                tmp.replace(path)
+                return
+            except PermissionError:
+                if delay is None:
+                    raise
+                time.sleep(delay)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def describe(exc):

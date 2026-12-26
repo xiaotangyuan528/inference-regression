@@ -4,7 +4,7 @@ case "$mode" in
   script) prefix=daily; label=DAILY_RUN ;;
   *) echo "Expected dsh or script" >&2; exit 64 ;;
 esac
-archive=${UCM_DAILY_ARCHIVE:-${UCM_DOCKER_WORK_ROOT:-/data/zsx}/reports/ucm-daily}
+archive=${UCM_DAILY_ARCHIVE:-${UCM_DOCKER_WORK_ROOT:-/home/kvclient-daily}/reports/ucm-daily}
 mkdir -p "$archive/locks"
 archive=$(cd "$archive" && pwd)
 if [[ -n ${UCM_PARENT_SESSION:-} ]]; then

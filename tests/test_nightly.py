@@ -40,6 +40,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class Nightly(unittest.TestCase):
     def setUp(self):
+        for fn, value in (("system", "Linux"), ("machine", "aarch64")):
+            host = patch("scheduler_evidence.platform." + fn, return_value=value)
+            host.start()
+            self.addCleanup(host.stop)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name).resolve()
@@ -90,7 +94,8 @@ class Nightly(unittest.TestCase):
         self.fetcher = remote.start()
         self.addCleanup(remote.stop)
         self.plan = dict(source="a"*40, candidates=dict(wheel=self.wheel, mooncake=self.item),
-                         repositories={kind: dict(status="ready", phase="reuse") for kind in self.choice})
+                         repositories={kind: dict(status="ready", phase="reuse", version=data["version"])
+                                       for kind, data in (("wheel", self.wheel), ("mooncake", self.item))})
 
     def fetch(self, url, target=None, options=None, plugin=False):
         if target is None:
@@ -314,6 +319,31 @@ class Nightly(unittest.TestCase):
         nightly.save(folder / "result.json", dict(runId=folder.name, steps=steps, cleanup={"status": "clean"},
                      interrupted=False, violations=[], orchestratorError=None, exitCode=0, status="passed"))
 
+    @staticmethod
+    def write_model(case, directory, variant):
+        model = dict(model_type=case["model_type"])
+        shape = case.get("checkpoint", {})
+        if "hidden_size" in shape:
+            text = dict(num_hidden_layers=shape["num_hidden_layers"], hidden_size=shape["hidden_size"])
+            if "text_model_type" in shape:
+                model["text_config"] = dict(text, model_type=shape["text_model_type"])
+            else:
+                model.update(text)
+        existing = directory / "config.json"
+        if not shape and existing.is_file() and json.loads(existing.read_bytes()).get("model_type") == model["model_type"]:
+            # A second engine sharing a model must not erase the original, more specific fixture.
+            return
+        if variant == "fp8" or case.get("quantization") == "deepseek_v4_fp8":
+            model.update(quantization_config=dict(quant_method="fp8"))
+        if case.get("weight_format") == "w8a8_mxfp8":
+            method = "W8A8_MXFP8"
+            nightly.save(directory / "quant_model_description.json",
+                         {"model_quant_type": method, "layers.0.w.weight": method, "final.weight": "FLOAT"})
+        if variant == "w8a8":
+            w8a8_fixture.metadata(directory)
+        else:
+            nightly.save(directory / "config.json", model)
+
     def fake(self, cmd, env):
         mode = getattr(self, "expected_mode", "dsh")
         self.assertEqual(cmd[-1], mode)
@@ -328,7 +358,8 @@ class Nightly(unittest.TestCase):
         self.assertNotIn("UCM_BUILD_TOKEN_FILE", env)
         self.assertNotIn("UCM_RC_TOKEN_FILE", env)
         run = "a" * 35 + name[-1]
-        session = self.root / (("daily-dsh." if mode == "dsh" else "daily.") + "0000000" + name[-1])
+        directory = Path(env["UCM_DAILY_ARCHIVE"]) if Path(env["UCM_SESSION_INDEX"]).parent.name == "indices" else self.root
+        session = directory / (("daily-dsh." if mode == "dsh" else "daily.") + "0000000" + name[-1])
         (session / run / "output").mkdir(parents=True)
         self.decisions(session / run, case["workflow"], mode=mode)
         Path(env["UCM_SESSION_INDEX"]).write_text(str(session))
@@ -354,22 +385,18 @@ class Nightly(unittest.TestCase):
             nightly.save(folder / "request.json", reference_data.payload(case, prompt))
             nightly.save(folder / "response-1.json", {"choices": [{"message": {
                 "content": prompt["accepted_answers"][0]}}]})
-            nightly.save(folder / "io.json", {"objects": ["cached.bin"]})
-            nightly.save(folder / "observations.json", {"checks": checks})
-        model = dict(model_type=case["model_type"])
-        shape = case.get("checkpoint", {})
-        if "hidden_size" in shape:
-            text = dict(num_hidden_layers=shape["num_hidden_layers"], hidden_size=shape["hidden_size"])
-            if "text_model_type" in shape:
-                model["text_config"] = dict(text, model_type=shape["text_model_type"])
-            else:
-                model.update(text)
-        if env["UCM_DAILY_MODEL_VARIANT"] == "fp8":
-            model.update(quantization_config=dict(quant_method="fp8"))
-        if env["UCM_DAILY_MODEL_VARIANT"] == "w8a8":
-            w8a8_fixture.metadata(Path(env["UCM_MODEL"]))
-        else:
-            nightly.save(Path(env["UCM_MODEL"]) / "config.json", model)
+            observed = {"checks": checks}
+            evidence = {"objects": ["cached.bin"]}
+            if case.get("transfer_mode") == "layerwise_ranges":
+                import cache_evidence
+                import mooncake_fixture
+                raw = mooncake_fixture.ranges(task == "write")
+                (output / (task + "-engine.log")).write_bytes(raw.encode())
+                evidence.update(callbacks=cache_evidence.range_events(raw), engine_log_span=[0, len(raw.encode())])
+                observed.update(metrics={cache_evidence.EXTERNAL: 3})
+            nightly.save(folder / "io.json", evidence)
+            nightly.save(folder / "observations.json", observed)
+        self.write_model(case, Path(env["UCM_MODEL"]), env["UCM_DAILY_MODEL_VARIANT"])
         profile = nightly.resolve_case(name, env["UCM_MODEL"], env["UCM_TEST_NPU"],
                                        variant=env["UCM_DAILY_MODEL_VARIANT"], profile=case)
         profile["model_path"] = "/models/daily"
@@ -377,6 +404,15 @@ class Nightly(unittest.TestCase):
         for engine in ("write-engine", "readback-engine"):
             argv = (engine_args(profile) if profile["engine"] == "vllm_ascend" else
                     ["--tp-size", str(profile["tensor_parallel_size"]), *nightly.npu_policy.arguments(profile)])
+            if profile.get("transfer_mode") == "layerwise_ranges":
+                import connector_adapters
+                argv += connector_adapters.vllm_transfer(profile, output, {}, {})
+            if "kv_ns_ids" in profile:
+                import fake_store
+                import launch_case
+                transfer = fake_store.prepare(ROOT / "tasks/daily/fake.yaml", output / (engine + "-ucm.yaml"),
+                                              session / "case.json", str(output / "cache"))
+                argv = launch_case.command(profile, output, "18081", transfer, {})
             nightly.save(output / (engine + "-argv.json"), argv)
         nightly.save(session / "daily-result.json", dict(runId=run, mode=mode, exitCode=0,
                                                          status="passed", phase="passed"))
@@ -443,7 +479,6 @@ class Nightly(unittest.TestCase):
             self.assertEqual(nightly.batch(self.path, earlier, drill_env), 2)
             self.assertEqual(nightly.finish_delivery(earlier, 2, drill_env), 2)
         drill = nightly.document(earlier / "summary.json")
-        drill["host"].update(os="Linux", architecture="aarch64")
         nightly.save(earlier / "summary.json", drill)
         with patch.object(service_review.scheduler, "journal_matches", return_value=True):
             rows = acceptance.history(self.root, include_trials=True)
@@ -480,7 +515,6 @@ class Nightly(unittest.TestCase):
         self.assertEqual(nightly.batch(self.path, drill, env), 2)
         self.assertEqual(nightly.finish_delivery(drill, 2, env), 2)
         failed = nightly.document(drill / "summary.json")
-        failed["host"].update(os="Linux", architecture="aarch64")
         nightly.save(drill / "summary.json", failed)
         report, _ = self.acceptance_fixture()
         scheduler = service_review.scheduler
@@ -505,6 +539,8 @@ class Nightly(unittest.TestCase):
         self.assertTrue(service["timerJournal"])
         self.assertEqual(service["localRecovery"], "confirmed")
         report["host"].pop("triggerUnit")
+        self.assertEqual(nightly.execution_archive.verify(self.folder, report), "incomplete")
+        self.assertTrue(nightly.execution_archive.record(self.folder, report, nightly.save))
         nightly.save(self.folder / "summary.json", report)
         self.assertFalse(review(0)["timerJournal"])
         logs[scheduler.DRILL, "c"*32] = self.folder
@@ -521,7 +557,6 @@ class Nightly(unittest.TestCase):
         self.assertEqual(nightly.batch(self.path, self.folder, env), 2)
         nightly.finish_delivery(self.folder, 2, env)
         report = nightly.document(self.folder / "summary.json")
-        report["host"].update(os="Linux", architecture="aarch64")
         nightly.save(self.folder / "summary.json", report)
         self.assertEqual(acceptance.history(self.root), [])
         rows = acceptance.history(self.root, include_trials=True)
@@ -965,7 +1000,7 @@ class Nightly(unittest.TestCase):
 
     def test_manual_execution_requires_release_and_keeps_unrelated_cases_running(self):
         self.script_mode()
-        self.release.side_effect = [{"status": "container-still-present"}] + [{"status": "observed"}] * 4
+        self.release.side_effect = [{"status": "container-still-present"}] + [{"status": "observed", "containerRemoved": True}] * 4
         code, data = self.simulate()
         self.assertEqual(code, 2)
         first = data["cases"]["TC-01"]
@@ -1062,7 +1097,6 @@ class Nightly(unittest.TestCase):
               patch.object(nightly.subprocess, "run", side_effect=self.fake)):
             self.assertEqual(nightly.batch(self.path, self.folder, self.env), 0)
         report = json.loads((self.folder / "summary.json").read_text())
-        report["host"].update(os="Linux", architecture="aarch64")
         earlier = self.root / "batch.drill"
         earlier.mkdir()
         failure = dict(report, started=report["started"]-25, finished=report["started"]-15,
@@ -1195,7 +1229,6 @@ class Nightly(unittest.TestCase):
             self.assertEqual(nightly.batch(self.path, self.folder, self.env), 2)
         batch = self.folder
         report = json.loads((batch / "summary.json").read_text())
-        report["host"].update(os="Linux", architecture="aarch64")
         report.update(notification=dict(state="confirmed", policy="always"), serviceExitCode=2,
                       deliveryFinished=time.time())
         nightly.save(batch / "summary.json", report)

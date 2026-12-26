@@ -14,7 +14,7 @@ for device in "${physical_devices[@]}"; do
 done
 logical_devices=$(seq -s, 0 "$((${#physical_devices[@]} - 1))")
 resource_devices=${UCM_TEST_NPU//,/-}
-root=${UCM_DOCKER_WORK_ROOT:-/data/zsx}
+root=${UCM_DOCKER_WORK_ROOT:-/home/kvclient-daily}
 export UCM_DAILY_ARCHIVE=${UCM_DAILY_ARCHIVE:-$root/reports/ucm-daily}
 export UCM_RESOURCE_KEY=${UCM_RESOURCE_KEY:-"$(hostname)-npu-$resource_devices"}
 daily_python=python3
@@ -28,9 +28,18 @@ if [[ ${UCM_DAILY_INSECURE_DOWNLOADS:-0} == 1 ]]; then
   }
 fi
 if [[ -n ${UCM_SESSION_INDEX:-} ]]; then
-  [[ $(dirname "$(dirname "$UCM_SESSION_INDEX")") == "$archive" &&
-     $(basename "$(dirname "$UCM_SESSION_INDEX")") == batch.* &&
-     $(basename "$UCM_SESSION_INDEX") == "$UCM_DAILY_CASE" ]]
+  index_dir=$(dirname "$UCM_SESSION_INDEX")
+  [[ $(basename "$UCM_SESSION_INDEX") == "$UCM_DAILY_CASE" && $UCM_DAILY_CASE =~ ^TC-[0-9]{2,6}$ ]]
+  if [[ $(basename "$index_dir") == indices ]]; then
+    batch_dir=$(dirname "$index_dir")
+    [[ $(basename "$batch_dir") =~ ^(daily|manual|trial|check|build)-[0-9]{6}-[a-z0-9_]{8}$ &&
+       $(basename "$(dirname "$batch_dir")") =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ &&
+       $archive == "$batch_dir/$UCM_DAILY_CASE/work" &&
+       $(realpath -e "$archive") == "$archive" && $(realpath -e "$index_dir") == "$index_dir" ]]
+  else
+    batch_dir=$index_dir
+    [[ $(dirname "$batch_dir") == "$archive" && $(basename "$batch_dir") == batch.* ]]
+  fi
   (set -C; printf '%s\n' "$session" > "$UCM_SESSION_INDEX")
   # The host coordinator passes the resolved site mode. Never switch a DSH batch on failure.
   [[ $mode == "${UCM_BATCH_MODE:-dsh}" ]] || { echo 'Daily batch mode mismatch' >&2; exit 2; }
@@ -38,10 +47,29 @@ if [[ -n ${UCM_SESSION_INDEX:-} ]]; then
 fi
 phase=lock
 # Use physical-card locks so a multi-card job cannot overlap a single-card job.
-for device in "${physical_devices[@]}"; do
-  exec {card_lock}>"$archive/locks/$(hostname)-npu-$device.host.lock"
-  flock -n "$card_lock" || { echo "Physical NPU already in use: $device" >&2; exit 2; }
+lock_dir=${UCM_DAILY_LOCK_DIR:-"$archive/locks"}
+[[ -d $lock_dir && $(realpath -e "$lock_dir") == "$lock_dir" ]]
+# Stable on the host across work disks and dates. Retain the old lock during migration.
+host_locks=/run/lock/kvclient-daily
+mkdir -p "$host_locks"
+[[ ! -L $host_locks && -O $host_locks ]]
+declare -A locked_dirs=()
+for dir in "$host_locks" "$lock_dir" "$root/reports/ucm-daily/locks"; do
+  [[ -d $dir && ! ${locked_dirs[$dir]+present} ]] || continue
+  [[ $(realpath -e "$dir") == "$dir" ]]
+  locked_dirs[$dir]=1
+  for device in "${physical_devices[@]}"; do
+    card_path=$dir/$(hostname)-npu-$device.host.lock
+    [[ ! -L $card_path && ( ! -e $card_path || -f $card_path ) ]]
+    exec {card_lock}>>"$card_path"
+    flock -n "$card_lock" || { echo "Physical NPU already in use: $device" >&2; exit 2; }
+  done
 done
+# Only the in-container group lock needs to be writable inside the workload.
+# Host device and batch locks must stay outside every case's write boundary.
+group_locks=$lock_dir/containers
+mkdir -p "$group_locks"
+[[ -O $group_locks && $(realpath -e "$group_locks") == "$group_locks" ]]
 phase=docker-start
 exec > >(tee "$session/docker.log") 2>&1
 if [[ -n ${UCM_DAILY_CASE:-} ]]; then
@@ -66,13 +94,13 @@ printf 'NPU mapping: host=%s container logical=%s\n' "$UCM_TEST_NPU" "$logical_d
 printf '%s\n' "$UCM_TEST_NPU" > "$session/physical-npus.txt"
 args=(--rm --network host --shm-size "${UCM_SHM_SIZE:-2g}" --name "ucm-daily-$id"
   "${device_args[@]}" --device /dev/davinci_manager --device /dev/hisi_hdc
-  -v "$repo:$repo:ro" -v "$session:$session" -v "$archive/locks:$archive/locks" -v "$model:/models/daily:ro"
+  -v "$repo:$repo:ro" -v "$session:$session" -v "$group_locks:$archive/locks" -v "$model:/models/daily:ro"
   -v /usr/local/Ascend/driver:/usr/local/Ascend/driver:ro -w "$repo"
   -e "UCM_TEST_NPU=$logical_devices" -e UCM_RESOURCE_KEY -e "UCM_PARENT_SESSION=$session" -e "UCM_DAILY_ARCHIVE=$archive"
   -e UCM_MODEL=/models/daily)
 if [[ -n ${UCM_SESSION_INDEX:-} ]]; then
   staged=$(realpath -e "${UCM_STAGED_CANDIDATE:?Missing host download}")
-  [[ -d $staged/dist && $staged == "$(dirname "$UCM_SESSION_INDEX")"/inputs.*/* &&
+  [[ -d $staged/dist && $staged == "$batch_dir"/inputs.*/* &&
      ${UCM_RELEASE_LOCK:-} =~ ^[0-9a-f]{64}$ ]] || { echo 'Invalid batch candidate' >&2; exit 2; }
   args+=(-v "$staged:/opt/ucm-daily-input:ro" -e UCM_STAGED_CANDIDATE=/opt/ucm-daily-input
     -e UCM_DAILY_FIXED_IMAGE=1)
@@ -80,7 +108,7 @@ fi
 if [[ -n ${UCM_CASE_PLAN:-} ]]; then
   plan=$(realpath -e "$UCM_CASE_PLAN")
   [[ -s $plan && -n ${UCM_SESSION_INDEX:-} &&
-     $plan == "$(dirname "$UCM_SESSION_INDEX")/plans/$UCM_DAILY_CASE/case.json" ]] ||
+     $plan == "$batch_dir/plans/$UCM_DAILY_CASE/case.json" ]] ||
       { echo 'Invalid case plan' >&2; exit 2; }
   args+=(-v "$(dirname "$plan"):/opt/daily-case:ro" -e UCM_CASE_PLAN=/opt/daily-case/case.json)
 fi
@@ -119,6 +147,7 @@ for var in \
   http_proxy https_proxy no_proxy HTTP_PROXY HTTPS_PROXY NO_PROXY \
   UCM_TEST_PORT UCM_DAILY_CASE UCM_DAILY_MODEL_VARIANT UCM_DAILY_WHEEL_BASE UCM_DAILY_WHEEL_MANIFEST_SHA256 UCM_DAILY_INSECURE_DOWNLOADS UCM_DAILY_SOURCE_REF UCM_GIT_URL UCM_DAILY_TIMEOUT UCM_STEP_SECONDS UCM_ENGINE_READY_SECONDS UCM_ASCEND_INIT PIP_INDEX_URL \
   VLLM_USE_V2_MODEL_RUNNER TASK_QUEUE_ENABLE OMP_PROC_BIND OMP_NUM_THREADS HCCL_CONNECT_TIMEOUT HCCL_EXEC_TIMEOUT \
+  PYTHONHASHSEED \
   VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS VLLM_ENGINE_READY_TIMEOUT_S \
   UCM_RELEASE_LOCK UCM_DAILY_SDK_SHA UCM_DAILY_MC_SHA UCM_DAILY_MOONCAKE_BASE ASCEND_GLOBAL_RESOURCE_CONFIG HCCL_OP_EXPANSION_MODE HCCL_BUFFSIZE PYTORCH_NPU_ALLOC_CONF; do
   args+=(-e "$var")
@@ -143,7 +172,14 @@ cleanup_host_container() {
     timeout --kill-after=5s 40s docker stop --time 20 "${BASH_REMATCH[1]}" || echo 'Check this session for residual resources' >&2
   fi
 }
-"${watchdog[@]}" docker run "${args[@]}" --label "kvclient.daily.run=$id" --entrypoint /bin/bash "$image" -c '
+# With an initializing image ENTRYPOINT, /bin/bash must be its command, not its replacement.
+case ${UCM_ASCEND_INIT:-0} in
+  image) launch=("$image" /bin/bash) ;;
+  0|1) launch=(--entrypoint /bin/bash "$image") ;;
+  *) echo 'UCM_ASCEND_INIT must be 0, 1 or image' >&2; exit 2 ;;
+esac
+printf 'ASCEND_INIT=%s\n' "${UCM_ASCEND_INIT:-0}"
+"${watchdog[@]}" docker run "${args[@]}" --label "kvclient.daily.run=$id" "${launch[@]}" -c '
   set -eu
   if [[ ${UCM_ASCEND_INIT:-0} == 1 ]]; then
     set +u

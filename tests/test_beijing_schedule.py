@@ -145,8 +145,8 @@ class Host(unittest.TestCase):
         release = self.temp / "release.py"
         release.write_bytes(code.replace(setting, f'A5_TIME = "{requested}"'.encode()))
         (self.state / "last-dispatch").write_text(DAY)
-        if previous == "11:10":
-            (self.state / "last-dispatch-1110").write_text(DAY)
+        if previous != "03:00":
+            (self.state / ("last-dispatch-" + previous.replace(":", ""))).write_text(DAY)
         clock.FIRST.write_text(DAY)
         clock.reference.return_value = now
         clock.time.time.return_value = now.timestamp() + 28796
@@ -173,8 +173,8 @@ class Host(unittest.TestCase):
         self.assertEqual((backup / clock.PROGRAM.name).read_bytes(), old_code)
         self.assertTrue(clock.helper_enabled())
         self.assertEqual((self.state / "last-dispatch").read_text(), DAY)
-        if previous == "11:10":
-            self.assertEqual((self.state / "last-dispatch-1110").read_text(), DAY)
+        if previous != "03:00":
+            self.assertEqual((self.state / ("last-dispatch-" + previous.replace(":", ""))).read_text(), DAY)
         if bad_status:
             self.assertEqual(clock.PROGRAM.read_bytes(), old_code)
             self.assertEqual(self.helper.read_bytes(), old_unit)
@@ -182,6 +182,19 @@ class Host(unittest.TestCase):
         self.assertEqual(clock.PROGRAM.read_bytes(), release.read_bytes())
         self.assertEqual(self.helper.read_bytes(), clock.unit_text(self.root, self.site, requested))
         self.assertEqual(clock.route(now, 28796, clock.last_day(), running=True)[1], expected)
+
+    def test_afternoon_acceptance_is_independent_of_morning_receipt(self):
+        at = DUE.replace(hour=13, minute=0)
+        self.switch_a5("03:00", "13:00", at - timedelta(minutes=42), at)
+        self.assertEqual(clock.LAST, self.state / "last-dispatch-1300")
+        self.assertEqual(clock.check_day(at, 28796).strftime("%H:%M:%S"), "20:59:56")
+        clock.LAST.write_text(DAY)
+        self.assertEqual(clock.target(at, clock.last_day(), running=True), at + timedelta(days=1))
+
+    def test_afternoon_acceptance_restores_next_morning_without_backfill(self):
+        self.switch_a5("13:00", "03:00", DUE.replace(hour=14), DUE + timedelta(days=1))
+        self.assertEqual(clock.LAST, self.state / "last-dispatch")
+        self.assertFalse(self.calls)
 
     def test_installed_a5_keeps_morning_receipt_and_dispatches_new_slot_only_once(self):
         at = DUE.replace(hour=11, minute=10)

@@ -45,7 +45,7 @@ def read_kit(path):
     return pins, data
 
 
-def validate_binding(root, target, bundle, config, model, add_case=None):
+def validate_binding(root, target, bundle, config, model, add_case=None, changes=(), site_plan=None):
     """Read only the verified incoming revision. Do not change the installed checkout on bad weights."""
     checkout = bundle.parent / "preview"
     git(root, "clone", "--quiet", "--no-checkout", str(bundle), str(checkout))
@@ -53,18 +53,21 @@ def validate_binding(root, target, bundle, config, model, add_case=None):
     (checkout / ".daily-deps").mkdir()
     shutil.copyfile(root / ".daily-deps/pyyaml.zip", checkout / ".daily-deps/pyyaml.zip")
     proposed = bundle.parent / "nightly.json"
+    action = "site-plan" if site_plan else "add-case" if add_case else "check-upgrade"
     command = [sys.executable, "-B", str(checkout / "scripts/daily/tc02_site.py"),
-               "add-case" if add_case else "check-upgrade", str(config), str(proposed)]
-    if add_case:
-        command.extend(add_case)
+               action, str(config), str(proposed)]
+    if site_plan:
+        command.extend((site_plan, *changes))
+    elif add_case:
+        command.extend((*add_case, *changes))
     elif model:
         command.extend(model if isinstance(model, list) else [model])
     if subprocess.run(command, cwd=checkout, timeout=300).returncode:
         raise ValueError("用例或权重检查未通过，原代码和站点配置保持不变")
-    return proposed.read_bytes() if model or add_case else None
+    return proposed.read_bytes() if model or add_case or site_plan else None
 
 
-def upgrade(root, target, data, *, site=None, model=None, bases=(), add_case=None):
+def upgrade(root, target, data, *, site=None, model=None, bases=(), add_case=None, changes=(), site_plan=None):
     if root.is_symlink() or (root / ".git").is_symlink() or not (root / ".git").is_dir():
         raise ValueError("缺少已有的普通 Git 站点目录，请使用首次安装包")
     current = git(root, "rev-parse", "HEAD")
@@ -80,7 +83,9 @@ def upgrade(root, target, data, *, site=None, model=None, bases=(), add_case=Non
         if site is not None:
             config = site / "nightly.json"
             original = config.read_bytes()
-            replacement = validate_binding(root, target, bundle, config, model, add_case)
+            settings = site / "daily.env"
+            original_env = settings.read_bytes() if add_case or site_plan else None
+            replacement = validate_binding(root, target, bundle, config, model, add_case, changes, site_plan)
         git(root, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", str(bundle), "HEAD")
         git(root, "merge-base", "--is-ancestor", current, target)
         if (git(root, "rev-parse", "FETCH_HEAD") != target or git(root, "rev-parse", "HEAD") != current
@@ -98,6 +103,8 @@ def upgrade(root, target, data, *, site=None, model=None, bases=(), add_case=Non
                     if (attrs.st_uid, attrs.st_gid) != (os.geteuid(), os.getegid()):
                         os.chown(candidate, attrs.st_uid, attrs.st_gid)
                     candidate.chmod(stat.S_IMODE(attrs.st_mode))
+                if original_env is not None and (settings.is_symlink() or settings.read_bytes() != original_env):
+                    raise ValueError("升级期间 daily.env 已变动，未切换清单")
                 if config.is_symlink() or config.read_bytes() != original:
                     raise ValueError("升级期间 nightly.json 已变动，未覆盖")
                 if current != target:
@@ -105,6 +112,8 @@ def upgrade(root, target, data, *, site=None, model=None, bases=(), add_case=Non
                 if changed:
                     candidate.replace(config)
                     detail = f"已追加 {add_case[0]}，保留已启用用例" if add_case else "已更新模型路径"
+                    if site_plan:
+                        detail = f"已按站点清单 {site_plan} 设置用例和顺序"
                     print(f"{config} {detail}，其他站点字段保持不变。", flush=True)
     if git(root, "rev-parse", "HEAD") != target:
         raise ValueError("更新后的提交号不匹配")
@@ -122,8 +131,9 @@ def main(argv=None):
     selection.add_argument("--follow-latest", action="store_true", help="取消固定 Wheel 并恢复证书校验")
     selection.add_argument("--nightly", action="store_true", help="按已安装站点的环境选取当天最新 Nightly")
     weights = parser.add_mutually_exclusive_group()
+    weights.add_argument("--site-plan", metavar="NAME", help="应用部署包内的有序站点清单，保留已启用用例及已有绑定")
     weights.add_argument("--add-case", nargs=3, metavar=("ID", "IMAGE_ID", "MODEL_DIR"),
-                         help="在本机按顺序追加一组 Wheel 用例，指定成品镜像完整 ID 和模型绝对路径")
+                         help="在本机按顺序追加一个用例，插件制品需预先配置固定 Release，指定成品镜像完整 ID 和模型绝对路径")
     weights.add_argument("--case-model", dest="by_case", action="append", metavar="ID=/path",
                          help="逐组指定宿主机模型目录，可重复指定不同用例编号")
     weights.add_argument("--model", help="核对并切换已启用用例的宿主机权重目录，保留原镜像与其他站点字段")
@@ -138,12 +148,14 @@ def main(argv=None):
             if not name or not Path(path).is_absolute() or name in seen:
                 raise ValueError("--case-model 需要唯一的用例编号和绝对目录，例如 TC-02=/data/models/example")
             seen.add(name)
+    if args.site_plan is not None and not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", args.site_plan):
+        raise ValueError("--site-plan 需要部署包中的清单名")
     if args.add_case:
         name, image, model = args.add_case
         if (not re.fullmatch(r"TC-[0-9]{2,6}", name) or not re.fullmatch(r"sha256:[0-9a-f]{64}", image)
                 or not PurePosixPath(model).is_absolute() or ".." in PurePosixPath(model).parts):
             raise ValueError("--add-case 需要用例编号、成品镜像完整 sha256 ID 和模型绝对目录")
-    if args.verify_only and (args.run or args.notify or args.model or args.by_case or args.add_case
+    if args.verify_only and (args.run or args.notify or args.model or args.by_case or args.add_case or args.site_plan
                              or args.import_https_proxy or args.insecure_downloads
                              or args.pin_wheel is not None or args.follow_latest or args.nightly):
         raise ValueError("--verify-only 仅校验更新包，请单独使用")
@@ -186,7 +198,7 @@ def main(argv=None):
                                      "kvclient-daily.service"], timeout=20, text=True).strip()
     if state not in {"inactive", "failed"}:
         raise ValueError("每日服务未空闲，本次未更新")
-    if unpacked or args.add_case:
+    if unpacked or args.add_case or args.site_plan:
         info = (site / "daily.env").stat()
         if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o600:
             raise ValueError("请先核对原站点 daily.env 的属主和权限，应为 root 所有且权限为 600")
@@ -213,7 +225,7 @@ def main(argv=None):
             options += ["--wheel-manifest-sha256", pins["wheel"]]
         if pins.get("mooncake"):
             options += ["--mooncake-manifest-sha256", pins["mooncake"]]
-    if unpacked or args.add_case:
+    if unpacked or args.add_case or args.site_plan:
         # Keep the pre-upgrade revision and private site settings together, never in reports.
         previous = git(root, "rev-parse", "HEAD")
         if previous not in set(pins["bases"]) | {pins["target"]} or git(root, "status", "--porcelain"):
@@ -224,10 +236,12 @@ def main(argv=None):
             shutil.copyfile(site / name, backup / name)
         print(f"UPGRADE_BACKUP={backup}", flush=True)
     upgrade(root, pins["target"], data, site=site, model=args.by_case or args.model,
-            bases=pins["bases"], add_case=args.add_case)
+            bases=pins["bases"], add_case=args.add_case, changes=options, site_plan=args.site_plan)
     print("代码和站点已核对，沿用固定镜像及服务单元。", flush=True)
     if args.add_case:
         print(f"CASE_ENABLED={args.add_case[0]} FRAMEWORK={pins['target']}", flush=True)
+    if args.site_plan:
+        print(f"SITE_PLAN={args.site_plan} FRAMEWORK={pins['target']}", flush=True)
     cli = ["bash", str(root / "deploy/daily/tc02.sh")]
     if options:
         subprocess.run([*cli, "settings", *options], check=True)

@@ -1,4 +1,5 @@
 """Authorize one already-tested UCM Wheel. No rebuilding, retagging or stable release."""
+import workspace
 from datetime import datetime
 from http.client import HTTPException
 import json
@@ -104,7 +105,8 @@ def exclusion(report, policy):
         return "shared-npu"
     if report.get("trial") or report.get("replayWheel") is not None:
         return "trial"
-    if report.get("artifactProvider", "github") != "github":
+    if (report.get("artifactProvider", "github") != "github"
+            or any(p.get("source") != "github" for p in report.get("artifactPolicies", {}).values())):
         return "read-only-provider"
     if report.get("downloadTlsVerified", True) is not True:
         return "download-tls-exception"
@@ -141,8 +143,8 @@ def evaluate(folder, report, env, policy=None):
                 or report.get("releasePolicy") != policy):
             return dict(gate, reason="policy-changed")
         if (exclusion(report, policy) or execution_archive.verify(folder, report) != "verified"
-                or report.get("archiveVersion") != 2
-                or report["phase"] != "rc-gate" or folder.name != report["batch"]
+                or report.get("archiveVersion") not in (2, 3)
+                or report["phase"] != "rc-gate" or workspace.batch_id(folder) != report["batch"]
                 or set(report["cases"]) != set(report["enabledCases"])
                 or not set(policy["wheel_required"]) <= set(report["configured"])):
             raise ValueError("Complete Wheel scope with an eligible orchestration mode required")

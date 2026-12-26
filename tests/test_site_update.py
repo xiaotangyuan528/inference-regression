@@ -122,6 +122,15 @@ class Upgrade(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.invoke(invalid)
 
+    def test_site_plan_checks_only_packaged_names_and_never_mixes_actions(self):
+        for key in ("", "../local", "/tmp/local", "with space", "path.json"):
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "--site-plan"):
+                self.invoke(["--site-plan", key])
+        with self.assertRaisesRegex(ValueError, "请单独使用"):
+            self.invoke(["--site-plan", "a5-daily", "--verify-only"])
+        with self.assertRaises(SystemExit):
+            self.invoke(["--site-plan", "a5-daily", "--model", "/tmp/other"])
+
     def test_add_case_requires_idle_timer_and_backs_up_original_files(self):
         args = ["--add-case", "TC-01", "sha256:" + "d"*64, "/home/models/ds"]
         stat = Path.stat

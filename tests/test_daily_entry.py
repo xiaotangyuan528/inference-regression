@@ -145,7 +145,8 @@ class DailyEntry(unittest.TestCase):
             folder = self.root / f"batch.{i}"
             folder.mkdir()
             nightly.save(folder / "summary.json", dict(batch=folder.name, started=i, mode=mode, trial=i == 1))
-        self.assertEqual(batch_view.find(self.root)[0].name, "batch.1")
+        self.assertEqual(batch_view.find(self.root)[0].name, "batch.0")
+        self.assertEqual(batch_view.find(self.root, "batch.1")[0].name, "batch.1")
         self.assertEqual(batch_view.find(self.root, "batch.2")[0].name, "batch.2")
         self.assertEqual(tc02_acceptance.history(self.root)[0][1].name, "batch.0")
         with self.assertRaises(ValueError):

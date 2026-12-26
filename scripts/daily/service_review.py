@@ -1,4 +1,5 @@
 """Local service operation, including read-only replays. Never authorizes RC or formal acceptance."""
+import workspace
 import re
 
 import execution_archive
@@ -38,7 +39,7 @@ def check_drill(history, config, started):
     if history and history[0][0] >= started:
         _, folder, report = history[0]
         if drill_matches(folder, report) and report["configurationSha256"] == nightly.plans.fingerprint(config):
-            return dict(drill="expected-failure-confirmed", mode=report["mode"], batch=folder.name,
+            return dict(drill="expected-failure-confirmed", mode=report["mode"], batch=workspace.batch_id(folder),
                         notification="disabled", acceptance="pending")
     return dict(drill="incomplete", acceptance="pending")
 
@@ -63,7 +64,7 @@ def inspect(folder, report, review, history):
         if index is None or index + 1 >= len(history):
             return result
         _, previous, earlier = history[index + 1]
-        result["previousBatch"] = previous.name
+        result["previousBatch"] = workspace.batch_id(previous)
         if (drill_matches(previous, earlier) and earlier["deliveryFinished"] <= report["started"]
                 and earlier["host"]["invocationId"] != report["host"]["invocationId"]
                 and all(earlier.get(k) == report.get(k) for k in

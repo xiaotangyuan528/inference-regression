@@ -1,4 +1,5 @@
 """Audit a completed case against the frozen plan, independent of notification and release policy."""
+import workspace
 import json
 from pathlib import Path
 import re
@@ -19,6 +20,22 @@ def verify_run(run, name, profile, mode):
     return history
 
 
+def verify_transfer(args, profile, phase):
+    """Reject changed transfer modes and ambiguous duplicate options on either launch."""
+    def value(flag):
+        if (args.count(flag) != 1 or any(x.startswith(flag + "=") for x in args)
+                or args.index(flag) + 1 >= len(args)):
+            raise ValueError(f"{phase} missing or ambiguous {flag}")
+        return args[args.index(flag) + 1]
+
+    if profile.get("transfer_mode") == "layerwise_ranges":
+        config = json.loads(value("--kv-transfer-config"))
+        if config != {"kv_connector": "AscendStoreConnector",
+                      "kv_role": "kv_both", "kv_connector_extra_config": {
+                          "backend": "mooncake", "use_layerwise": True, "load_async": False}}:
+            raise ValueError(f"{phase} Mooncake layer transfer mismatch")
+
+
 def verify_engine_args(run, profile):
     """Check actual first-start and restart arguments, including the quantized TP layout."""
     checks = []
@@ -26,12 +43,13 @@ def verify_engine_args(run, profile):
     if memory:
         checks.append((memory, "显存"))
     checks.extend(required_flags(profile))
-    if not checks:
+    if not checks and profile.get("transfer_mode") != "layerwise_ranges":
         return
     for phase in engine_logs(profile):
         args = json.loads((run / "output" / (phase + "-argv.json")).read_text())
         if not isinstance(args, list) or not all(isinstance(x, str) for x in args):
             raise ValueError(f"{phase} 启动参数无效")
+        verify_transfer(args, profile, phase)
         if (profile.get("expert_parallel") is False
                 and any(arg.split("=", 1)[0] in ("--enable-expert-parallel", "-ep") for arg in args)):
             raise ValueError(f"{phase} 专家并行与站点配置不符")
@@ -74,9 +92,9 @@ def verify_case(folder, name, row, candidate, *, kind, mode):
             or row["exitCode"] != 0 or row["processExit"] != 0):
         raise ValueError("Case did not pass")
     session = Path(row["session"])
-    index = folder / name
+    index = workspace.index(folder, name)
     identifier = row["runId"]
-    if (session.parent != folder.parent or session.is_symlink() or index.is_symlink()
+    if (not workspace.owns(index, session) or (session / identifier).is_symlink()
             or not valid_session_name(session.name, mode)
             or index.read_text().strip() != str(session)
             or not re.fullmatch("[0-9a-f-]{36}", identifier)
@@ -97,12 +115,16 @@ def verify_case(folder, name, row, candidate, *, kind, mode):
                    for key in ("engine", "model", "layerwise", "transfer_mode", "workflow", "acceptance",
                                "prompt", "report_version", "verifier_sha256", "suite", "npu_policy", "checkpoint", "image_recipe",
                                "minimum_deltas", "max_model_len", "max_answer_tokens", "reasoning_parser",
-                               "engine_options", "backend", "data_parallel_size", "kv_ns_ids", "base_image"))
+                               "engine_options", "backend", "data_parallel_size", "kv_ns_ids", "base_image", "weight_format"))
             or not re.fullmatch("sha256:[0-9a-f]{64}", image)
             or (session / "image-id.txt").read_text().strip() != image):
         raise ValueError("Case or pinned image mismatch")
     checkpoints.verify(expected, profile)
     resources = row["resources"]
+    if expected.get("weight_format") and (
+            "modelConfigSha256" not in resources or
+            resources.get("quantizationDescriptionSha256") != profile.get("quantization_description_sha256")):
+        raise ValueError("Host and container checkpoint descriptor mismatch")
     if ("modelConfigSha256" in resources and
             (not re.fullmatch("[0-9a-f]{64}", resources["modelConfigSha256"])
              or resources["modelConfigSha256"] != profile.get("model_config_sha256")

@@ -1,4 +1,5 @@
 """Compile suite inputs once on the host. No test code is imported during discovery."""
+from copy import deepcopy
 import hashlib
 import json
 from pathlib import Path, PurePosixPath
@@ -133,9 +134,11 @@ def launch_binding(case, bindings, env):
     selected = None
     fields = {"model", "variant", "tensor_parallel_size"}
     for entry in variants:
-        keys(entry, fields | {"image", "expert_parallel", "profile"}, "environment binding")
-        if not (fields <= set(entry) or set(entry) == {"model", "profile"}):
+        keys(entry, fields | {"image", "expert_parallel", "profile", "connector"}, "environment binding")
+        if not (fields <= set(entry) or set(entry) - {"connector"} == {"model", "profile"}):
             raise ValueError("Incomplete environment binding")
+        if "connector" in entry and entry["connector"] != case["connector"]:
+            continue
         if all(case.get(field) == entry.get(field) for field in fields):
             if selected is not None:
                 raise ValueError("Ambiguous environment binding")
@@ -184,9 +187,11 @@ def compile_case(root, suite, name, defaults=None, *, environment=None, bindings
         if isinstance(settings, dict):
             for key in ("engine_options", "expert_parallel", "image_recipe", "image", "base_image",
                         "npu_count", "tensor_parallel_size", "data_parallel_size", "quantization",
-                        "reasoning_parser", "kv_ns_ids"):
+                        "reasoning_parser", "kv_ns_ids", "weight_format", "transfer_mode"):
                 if key in settings:
                     case[key] = settings.pop(key)
+            if "checkpoint_directory" in settings:
+                case["checkpoint"] = {**case.get("checkpoint", {}), "directory": settings.pop("checkpoint_directory")}
             if "image_recipe" in case and (case["engine"] != "vllm_ascend"
                     or not isinstance(case["image_recipe"], str)
                     or not re.fullmatch("[0-9a-f]{40}", case["image_recipe"])):
@@ -262,7 +267,7 @@ def definition(name, root=CASES, suite="kvclient"):
     return compile_case(root, suite, name)
 
 
-def discover(root, suites, defaults=None):
+def discover(root, suites, defaults=None, *, tolerant=False):
     """Discover without importing tests. Only explicitly listed IDs may run."""
     catalog, active, present = {}, [], set()
     for suite in names(suites, label="suites"):
@@ -277,7 +282,17 @@ def discover(root, suites, defaults=None):
         if defaults is not None:
             defaults[suite] = data.get("defaults", {})
         selected = names(data["enabled_cases"], CASE_ID, "enabled_cases")
-        found = sorted(p.name for p in folder.iterdir() if p.is_dir() and (p / "case.yaml").exists())
+        found = []
+        for entry in folder.iterdir():
+            if tolerant and not CASE_ID.fullmatch(entry.name):
+                continue
+            try:
+                if entry.is_dir() and (entry / "case.yaml").exists():
+                    found.append(entry.name)
+            except OSError:
+                if not tolerant:
+                    raise
+                found.append(entry.name)
         present.update(found)
         # Reserve missing IDs in the catalog, so an incomplete group stays visible.
         for name in names(sorted(set(found).union(selected)), CASE_ID, "case directories"):
@@ -285,7 +300,7 @@ def discover(root, suites, defaults=None):
                 raise ValueError(f"Duplicate case ID across suites: {name}")
             catalog[name] = suite
         active.extend(selected)
-    if not present.intersection(active):
+    if not tolerant and not present.intersection(active):
         raise ValueError(f"enabled_cases 中没有可读取的 case.yaml，请检查 {root} 下的 {active}")
     return catalog, active
 
@@ -295,14 +310,33 @@ def execution_mode(config):
     return assignment.strategy(config.get("mode", "dsh"))
 
 
-def site_config(overrides):
+def merged_setting(overrides, key, base=None):
+    """Read a mapping in isolation, even if unrelated cases cannot be compiled."""
+    if base is None:
+        base = read(DEFAULT) if overrides.get("version") == 2 else {}
+    if key not in base and key not in overrides:
+        return None
+    if any(not isinstance(d.get(key, {}), dict) for d in (base, overrides)):
+        raise ValueError(f"{key} must be a mapping")
+    return {**base.get(key, {}), **overrides.get(key, {})}
+
+
+def site_config(overrides, *, tolerant=False):
     """Bind machine resources separately from the suite. Never accept an action or command here."""
     keys(overrides, {"version", "mode", "test_root", "suites", "environment", "build_wait_seconds",
                      "mooncake_sha", "build_poll_seconds", "defaults", "resources", "model_root", "models", "images",
                      "mooncake", "checkpoints", "assignments", "assignments_file", "station",
-                     "enabled_cases"}, "nightly or site configuration")
+                     "enabled_cases", "artifacts", "workspace", "execution_order"}, "nightly or site configuration")
     base = read(DEFAULT)
     cfg = {**base, **overrides}
+    if cfg.get("execution_order", "ready") not in ("assigned", "ready"):
+        raise ValueError("execution_order 仅支持 assigned 或 ready")
+    # A site may override one source without erasing the other global defaults.
+    for key in ("workspace", "artifacts"):
+        setting = merged_setting(overrides, key, base)
+        if setting is not None:
+            cfg[key] = setting
+    keys(cfg.get("artifacts", {}), set(ARTIFACT.values()), "artifacts")
     if type(cfg["version"]) is not int or cfg["version"] != 2 or not NAME.fullmatch(cfg["environment"]):
         raise ValueError("Expected daily version 2 and a named environment")
     if "assignments_file" in cfg:
@@ -322,7 +356,10 @@ def site_config(overrides):
     if not env_path.is_file():
         raise ValueError(f"缺少 {env_path}。请核对 environment 字段")
     env = read(env_path)
-    keys(env, {"model_root", "models", "checkpoints", "mooncake", "resources", "images", "profiles"}, "environment")
+    keys(env, {"model_root", "models", "checkpoints", "mooncake", "resources", "images", "profiles", "engines"},
+         "environment")
+    engines = env.get("engines", {})
+    keys(engines, set(ENGINES), "environment engines")
     if not isinstance(env.get("profiles", {}), dict):
         raise ValueError("Invalid environment profiles")
     resources = {**env["resources"], **cfg.get("resources", {})}
@@ -355,8 +392,10 @@ def site_config(overrides):
         raise ValueError("build_poll_seconds 需为 1 至 600 的整数")
     images = {**read(ROOT / "environments/images.yaml"), **env.get("images", {}), **cfg.get("images", {})}
     suite_defaults = {}
-    catalog, active = discover(root, cfg["suites"], suite_defaults)
-    assigned = assignment.dispatch(cfg, catalog, active, explicit_mode=overrides.get("mode"))
+    catalog, active = discover(root, cfg["suites"], suite_defaults, tolerant=tolerant)
+    assigned = assignment.dispatch(cfg, None if tolerant else catalog, active, explicit_mode=overrides.get("mode"))
+    for name in assigned.cases:
+        catalog.setdefault(name, None)
     bindings = read(ROOT / "environments/bindings.yaml")
     result = dict(version=2, mode=assigned.mode, environment=assigned.environment, assignment=assigned.describe(),
                   test_root=str(root), suites=cfg["suites"],
@@ -364,12 +403,23 @@ def site_config(overrides):
                   build_wait_seconds=cfg["build_wait_seconds"], build_poll_seconds=cfg["build_poll_seconds"],
                   enabled_cases=list(assigned.cases),
                   cases={}, catalog=catalog, errors={})
+    for key in ("artifacts", "workspace", "execution_order"):
+        if key in cfg:
+            result[key] = cfg[key]
     for name, suite in catalog.items():
         try:
+            if suite is None:
+                raise ValueError("指派的用例不在当前套件中或缺少 case.yaml")
             profile = compile_case(root, suite, name, suite_defaults[suite], environment=cfg["environment"],
                                    bindings=bindings, env=env)
             tuning = profile.pop("resource_profile", {})
-            local = npu_policy.settings(profile["engine"], tuning, resources, cfg.get("resources", {}))
+            engine = profile["engine"]
+            defaults = engines.get(engine, {})
+            keys(defaults, {"base_image", "launch_env"}, f"engines.{engine}")
+            if "base_image" in defaults:
+                profile.setdefault("base_image", deepcopy(defaults["base_image"]))
+            local = npu_policy.settings(engine, tuning, resources, cfg.get("resources", {}),
+                                        engine_defaults=defaults)
             profile = npu_policy.bind(profile, {**resources, **local})
             model_path, source = checkpoints.locate(profile, model_root, cfg, env)
             row = dict(image=profile.pop("image"), model=model_path, model_source=source, **local,
@@ -385,11 +435,17 @@ def site_config(overrides):
                 row["devices"] = ",".join(cards[:count])
             service = connector_adapters.for_case(profile).master
             if service:
-                row[service] = cfg[service] if service in cfg else env[service]
+                row[service] = cfg.get(service, env.get(service, ""))
+                if service in overrides:
+                    row["site_master"] = True
             runtime_limits.resolve({**result["defaults"], **row})
             result["cases"][name] = row
         except (ValueError, KeyError, TypeError, OSError) as exc:
             result["errors"][name] = str(exc)
+        except Exception as exc:
+            if not tolerant:
+                raise
+            result["errors"][name] = f"用例组装失败 ({type(exc).__name__})"
     return result
 
 
@@ -400,7 +456,7 @@ def shared_trial(data):
     return dict(data, resources={**data.get("resources", {}), "exclusive": False})
 
 
-def load(path=DEFAULT, raw=None, *, shared=False):
+def load(path=DEFAULT, raw=None, *, shared=False, tolerant=False):
     data = read(path, raw)
     if shared:
         data = shared_trial(data)
@@ -417,7 +473,7 @@ def load(path=DEFAULT, raw=None, *, shared=False):
         return data
     if data.get("version") != 2:
         raise ValueError("Expected a v2 site configuration or a legacy cases mapping")
-    return site_config(data)
+    return site_config(data, tolerant=tolerant)
 
 
 def identities(cfg, raw):
@@ -455,9 +511,14 @@ def identities(cfg, raw):
             placement["service"] = row[service]
         if spec.interface:
             placement["interface"] = cfg.get("mooncake_sha")
+        if spec.kind in cfg.get("artifacts", {}):
+            placement["artifactPolicy"] = cfg["artifacts"][spec.kind]
         placements[name] = placement
     deployment = dict(environment=cfg["environment"], cases=placements,
                       build_wait_seconds=cfg["build_wait_seconds"], build_poll_seconds=cfg["build_poll_seconds"])
+    for key in ("workspace", "execution_order"):
+        if key in cfg:
+            deployment[key] = cfg[key]
     if cfg.get("assignment", {}).get("station"):
         deployment["station"] = cfg["assignment"]["station"]
     keys = dict(caseDefinitionsSha256=digest(case_hashes), deploymentSha256=digest(deployment))

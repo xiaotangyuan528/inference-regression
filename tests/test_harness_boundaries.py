@@ -41,6 +41,55 @@ class SuiteCopy(unittest.TestCase):
             status = nightly.preview(self.path, options=run_options.Selection(**selection))
         return status, json.loads(output.getvalue())
 
+    def test_new_case_inherits_engine_without_model_or_connector_binding(self):
+        # Inject a synthetic engine default. Production A5 pins only accepted profiles.
+        read = plans.read
+
+        def engine_default(path, *args, **kwargs):
+            doc = read(path, *args, **kwargs)
+            if path == plans.ROOT / "environments/a5.yaml":
+                doc["engines"] = {"sglang": {
+                    "launch_env": {"UCM_ASCEND_INIT": "image"},
+                    "base_image": {"id": "sha256:" + "b" * 64,
+                                   "source": "example.invalid/runtime@sha256:" + "c" * 64}}}
+            return doc
+
+        override = patch.object(plans, "read", side_effect=engine_default)
+        override.start()
+        self.addCleanup(override.stop)
+        shutil.copytree(self.suite / "TC-04", self.suite / "TC-90")
+        self.change("TC-90/case.yaml", id="TC-90", model="New-Model", tensor_parallel_size=8)
+        self.cfg.update(environment="a5", enabled_cases=["TC-90"])
+        for mode in ("script", "dsh"):
+            cfg = plans.site_config(dict(self.cfg, mode=mode))
+            self.assertEqual(cfg["errors"], {})
+            self.assertEqual(cfg["enabled_cases"], ["TC-90"])
+            row = cfg["cases"]["TC-90"]
+            self.assertEqual(row["image"], "sglang")
+            self.assertEqual(row["launch_env"], {"UCM_ASCEND_INIT": "image"})
+            self.assertEqual(row["launch_env_source"], {"UCM_ASCEND_INIT": "engine"})
+            for sibling in ("TC-04", "TC-05"):
+                self.assertEqual(row["profile"]["base_image"], cfg["cases"][sibling]["profile"]["base_image"])
+                self.assertIsNot(row["profile"]["base_image"], cfg["cases"][sibling]["profile"]["base_image"])
+            self.assertNotIn("engine_options", row["profile"])
+        self.cfg["resources"] = {"launch_env": {"UCM_ASCEND_INIT": "0"}}
+        row = plans.site_config(self.cfg)["cases"]["TC-90"]
+        self.assertEqual(row["launch_env_source"]["UCM_ASCEND_INIT"], "site")
+        self.assertEqual(row["launch_env"]["UCM_ASCEND_INIT"], "0")
+
+    def test_bad_engine_launch_setting_leaves_other_engines_runnable(self):
+        read = plans.read
+        def bad_setting(path, *args, **kwargs):
+            doc = read(path, *args, **kwargs)
+            if path == plans.ROOT / "environments/a5.yaml":
+                doc["engines"] = {"sglang": {"launch_env": {"LD_PRELOAD": "unsafe"}}}
+            return doc
+
+        with patch.object(plans, "read", side_effect=bad_setting):
+            cfg = plans.site_config(dict(self.cfg, environment="a5"))
+        self.assertEqual(set(cfg["errors"]), {"TC-04", "TC-05"})
+        self.assertEqual(set(cfg["cases"]), {"TC-01", "TC-02", "TC-03"})
+
     def test_ambient_environment_cannot_overrule_frozen_input(self):
         self.cfg["resources"] = {"launch_env": {"HCCL_BUFFSIZE": "768"}}
         for expected in ("768", "512"):
@@ -352,7 +401,7 @@ class SuiteCopy(unittest.TestCase):
                        "profile": cfg["cases"][name]["profile"]} for name in names}
         resources = {name: {} for name in names}
         result = dict(artifacts=dict.fromkeys(names, "wheel"), enabledCases=names, mode="script",
-                      candidates={"wheel": {"lock": "pin", "base": "release"}}, cases={})
+                      candidates={"wheel": {"lock": "pin", "base": "release", "source_sha": "c"*40}}, cases={})
         if invalidate_first:
             del rows["TC-01"]["model"]
         seen = []
@@ -368,7 +417,7 @@ class SuiteCopy(unittest.TestCase):
             entry.update(status="passed", phase="passed")
             return 0
 
-        release = {"status": "observed"}
+        release = {"status": "observed", "containerRemoved": True}
         responses = [release] if invalidate_first else [OSError("device poll failed"), release]
         with patch("progress.identify", return_value=self.tmp/"run"), \
              patch("progress.object_at", return_value={}), \

@@ -1,4 +1,9 @@
 """Read-only host progress for both workflow controllers. Never relay raw task output."""
+if __package__:
+    from . import workspace
+else:
+    import workspace
+
 from contextlib import contextmanager
 from datetime import datetime
 import json
@@ -29,9 +34,11 @@ def object_at(path):
 
 def identify(index, mode):
     """Ignore unfinished, malformed or unrelated session indexes even on interrupted starts."""
+    if not workspace.safe(index):
+        return None
     raw = bounded_text(index).strip()
     folder = Path(raw)
-    if (not folder.is_absolute() or folder.parent != index.parent.parent
+    if (not workspace.owns(index, folder)
             or not valid_session_name(folder.name, mode) or folder.is_symlink()
             or bounded_text(folder / "mode").strip() != mode):
         return None

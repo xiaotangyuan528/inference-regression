@@ -312,14 +312,13 @@ class ImageHandling(unittest.TestCase):
                 cache.prepare("plain", None, a5, None)
             deps.assert_called_once()
 
-    def test_missing_shared_image_fails_only_once(self):
+    def test_shared_image_failure_is_retried_and_success_is_cached(self):
         cache = images.Catalog()
         case = {"engine":"sglang", "connector":"ucm"}
         with (patch.object(images, "image_metadata", side_effect=[ValueError("bad image"), self.fixed()]) as get,
               patch.object(images, "dependencies") as probe):
-            for _ in range(2):
-                with self.assertRaisesRegex(ValueError, "bad image"):
-                    cache.prepare("bad", None, case, MC)
+            with self.assertRaisesRegex(ValueError, "bad image"):
+                cache.prepare("good", None, case, MC)
             for _ in range(2):
                 self.assertEqual(cache.prepare("good", None, case, MC), "good")
             self.assertEqual(get.call_count, 2)

@@ -112,12 +112,14 @@ class Rollout(unittest.TestCase):
             if name == "TC-04":
                 raise ValueError("Missing SGLang Store")
             return dict(image=row["image"], model=row["profile"]["model"], tpSize=8)
-        def choose(options, kinds, *args, started, timed):
+        def choose(options, kinds, *args, started, timed, policies, polling):
+            self.assertEqual(set(policies), kinds)
+            self.assertIsNone(polling)
             self.assertGreater(started, 0)
             self.assertFalse(timed)
             self.assertEqual(kinds, {"wheel", "mooncake"})
-            return dict(source="a"*40, candidates={k: dict(base="https://example.org", lock="b"*64)
-                                                 for k in kinds}, repositories={k: {} for k in kinds})
+            return dict(source="a"*40, candidates={k: dict(base="https://example.org", lock="b"*64, source_sha="a"*40)
+                                                 for k in kinds}, repositories={k: dict(status="ready") for k in kinds})
         with patch.object(nightly.preflight, "inspect", side_effect=inspect), \
                 patch.object(nightly.candidate_inputs, "select", side_effect=choose), \
                 patch.object(nightly.releases, "stage") as stage, \

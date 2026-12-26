@@ -4,6 +4,7 @@ models: {}
 profiles:
   deepseek-v41-dp8: profile.deepseek-v41-dp8.yaml
   minimax-w8a8-tp8: profile.minimax-w8a8-tp8.yaml
+  glm-flash-mooncake: profile.glm-flash-mooncake.yaml
 mooncake: /etc/ucm-daily/mooncake.json
 resources:
   exclusive: true

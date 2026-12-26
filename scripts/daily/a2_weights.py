@@ -68,8 +68,13 @@ def metadata(folder, profile):
     if any(Path(n).is_absolute() or ".." in Path(n).parts or folder not in (folder / n).resolve().parents
            for n in files):
         raise ValueError("权重索引引用模型目录以外的文件")
-    # Verify the count declared in each numbered filename independently of
-    # whether this export also has an auxiliary rot.safetensors.
+    check_numbered_shards(files)
+    return dict(model=str(folder), modelType=expected_type, layers=layers, quantization=kinds,
+                tensorParallel=PROFILES[profile][4], metadataSHA256=hashes), files
+
+
+def check_numbered_shards(files):
+    """Check numbered sequences independently of auxiliary files such as rot.safetensors."""
     groups = {}
     for path in files:
         match = re.fullmatch(r"(.*)-(\d+)-of-(\d+)\.safetensors", path)
@@ -79,8 +84,6 @@ def metadata(folder, profile):
     for (_, total), indices in groups.items():
         if len(indices) != total or min(indices) != 1 or max(indices) != total:
             raise ValueError("索引中的编号权重分片不连续")
-    return dict(model=str(folder), modelType=expected_type, layers=layers, quantization=kinds,
-                tensorParallel=PROFILES[profile][4], metadataSHA256=hashes), files
 
 
 def checked_size(path):

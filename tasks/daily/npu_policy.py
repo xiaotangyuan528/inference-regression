@@ -6,10 +6,12 @@ from engine_adapters import ENGINES
 BUDGETS = {name: engine.memory for name, engine in ENGINES.items()}
 FIELDS = {"exclusive", "launch_env", *(field for field, _ in BUDGETS.values())}
 LAUNCH_ENV = {
-    "UCM_ASCEND_INIT": r"[01]",
+    # 0 keeps the direct shell, 1 sources the legacy toolkit, image delegates to the vendor ENTRYPOINT.
+    "UCM_ASCEND_INIT": r"[01]|image",
     "HCCL_OP_EXPANSION_MODE": r"AIV|AI_CPU|HOST|CCU_SCHED",
     "HCCL_BUFFSIZE": r"[1-9][0-9]{0,4}",
     "VLLM_USE_V2_MODEL_RUNNER": r"[01]",
+    "PYTHONHASHSEED": r"0",
     "TASK_QUEUE_ENABLE": r"[01]",
     "OMP_PROC_BIND": r"true|false",
     "OMP_NUM_THREADS": r"[1-9][0-9]{0,2}",
@@ -21,7 +23,7 @@ LAUNCH_ENV = {
 }
 
 
-def settings(engine, tuning, resources, overrides):
+def settings(engine, tuning, resources, overrides, *, engine_defaults=None):
     """A case can request a higher HBM floor, never relax site isolation or inject commands."""
     field, _ = BUDGETS[engine]
     if not isinstance(tuning, dict) or set(tuning) - {field, "min_free_hbm_mb", "launch_env", "shm_size"}:
@@ -38,6 +40,7 @@ def settings(engine, tuning, resources, overrides):
             raise ValueError("resources.min_free_hbm_mb 需填写正整数")
         selected["min_free_hbm_mb"] = max(floors)
     settings_by_source = (("environment", resources.get("launch_env", {})),
+                          ("engine", (engine_defaults or {}).get("launch_env", {})),
                           ("profile", tuning.get("launch_env", {})),
                           ("site", overrides.get("launch_env", {})))
     effective, origins = {}, {}

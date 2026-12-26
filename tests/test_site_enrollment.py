@@ -2,6 +2,7 @@
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -32,7 +33,7 @@ class Enrollment(unittest.TestCase):
         catalog = patch.object(site.images.Catalog, "prepare")
         self.probe = catalog.start()
         self.addCleanup(catalog.stop)
-        models = patch.object(site.preflight, "check_model", side_effect=lambda row, *_: (row["profile"], 1))
+        models = patch.object(site.preflight, "check_model", side_effect=lambda row, *_: (dict(row["profile"], model_variant=row["variant"]), 1))
         self.inspect = models.start()
         self.addCleanup(models.stop)
 
@@ -47,6 +48,67 @@ class Enrollment(unittest.TestCase):
         result = json.loads(stream.getvalue())
         self.assertEqual((status, result["errors"]), (0, {}))
         return result
+
+    def test_ordered_plan_upgrades_dual_without_changing_settings_and_is_idempotent(self):
+        plan = site.plans.read(ROOT / "config/sites/a5-daily.json")
+        saved = dict(self.dual, build_wait_seconds=14400, build_poll_seconds=300,
+                     workspace={"root": "/home"})
+        original = json.dumps(saved).encode()
+        self.current.write_bytes(original)
+        daily = self.current.with_name("daily.env")
+        env = b"UCM_DAILY_WHEEL_CHANNEL='nightly'\nUCM_DAILY_NIGHTLY_DISPATCH='1'\n"
+        daily.write_bytes(env)
+        daily.chmod(0o600)
+        order = ["TC-01", "TC-02", "TC-03"]
+        with patch.object(site.images, "probe_master") as master:
+            site.site_plan(self.current, self.proposed, "a5-daily")
+            master.assert_called_once_with(plan["images"]["vllm"])
+            self.assertEqual(self.current.read_bytes(), original)
+            self.assertEqual(daily.read_bytes(), env)
+            self.assertEqual([c.args[1] for c in self.inspect.call_args_list], order)
+            expected = {**plan, "build_wait_seconds": 14400, "build_poll_seconds": 300,
+                        "workspace": saved["workspace"]}
+            self.assertEqual(json.loads(self.proposed.read_bytes()), expected)
+            proposed = self.preview(self.proposed)
+            self.assertEqual(proposed["scheduledCases"], order)
+            self.assertEqual(proposed["enabledCases"], order)
+            self.assertEqual(proposed["mode"], "script")
+            self.assertEqual(proposed["executionPolicy"], "assigned")
+            with self.assertRaisesRegex(ValueError, "execution_order"):
+                site.plans.site_config(dict(expected, execution_order="typo"))
+            self.assertFalse(proposed["trial"])
+            self.assertEqual([proposed["cases"][k]["artifact"] for k in order],
+                             ["wheel", "wheel", "mooncake"])
+            self.current.write_bytes(self.proposed.read_bytes())
+            self.proposed.unlink()
+            site.site_plan(self.current, self.proposed, "a5-daily")
+            self.assertEqual(self.proposed.read_bytes(), self.current.read_bytes())
+
+    def test_site_plan_fails_closed_before_switch(self):
+        for key in ("../a5-daily", "a5-daily.json", "/tmp/config", "", "unknown"):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                site.site_plan(self.current, self.proposed, key)
+        for changes in (dict(environment="a2"), dict(mode="dsh"), dict(resources={"exclusive": True}),
+                        dict(assignments_file="/tmp/unauthorized"), dict(enabled_cases=["TC-05"]),
+                        dict(images={"minimax": "sha256:" + "e"*64}),
+                        dict(models={"MiniMax-M2.7": "/other"}),
+                        dict(mooncake="/external.json"),
+                        dict(artifacts={"mooncake": {"source": "candidate"}})):
+            original = json.dumps(dict(self.dual, **changes)).encode()
+            self.current.write_bytes(original)
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                site.site_plan(self.current, self.proposed, "a5-daily")
+            self.assertFalse(self.proposed.exists())
+            self.assertEqual(self.current.read_bytes(), original)
+        self.probe.assert_not_called()
+        original = json.dumps(self.dual).encode()
+        self.current.write_bytes(original)
+        with patch.dict(os.environ, {"UCM_DAILY_WHEEL_CHANNEL": "nightly"}, clear=True), \
+                patch.object(site.images, "probe_master", side_effect=ValueError("Master unavailable")):
+            with self.assertRaisesRegex(ValueError, "TC-03.*Master unavailable"):
+                site.site_plan(self.current, self.proposed, "a5-daily")
+        self.assertFalse(self.proposed.exists())
+        self.assertEqual(self.current.read_bytes(), original)
 
     def test_default_site_is_unchanged_and_explicit_pair_keeps_order(self):
         before = self.preview(self.current)
@@ -96,6 +158,69 @@ class Enrollment(unittest.TestCase):
                 self.add()
             self.assertFalse(self.proposed.exists())
         self.probe.assert_not_called()
+
+    def test_explicit_plugin_enrollment_requires_its_own_images_models_and_pins(self):
+        data = json.loads((ROOT / "config/trials/a5-assembly.json").read_bytes())
+        original = json.dumps(dict(self.dual, artifacts=data["artifacts"])).encode()
+        self.current.write_bytes(original)
+        pin = data["images"]["vllm"]
+        args = self.current, self.proposed, "TC-03", pin, data["models"]["GLM-5.3-Flash"]
+        with patch.dict(os.environ, dict(UCM_DAILY_WHEEL_CHANNEL="nightly"), clear=True):
+            with patch.object(site.images, "probe_master", side_effect=ValueError("Master unavailable")):
+                with self.assertRaisesRegex(ValueError, "TC-03.*Master unavailable"):
+                    site.add_case(*args)
+                self.assertFalse(self.proposed.exists())
+            with patch.object(site.images, "probe_master") as master:
+                site.add_case(*args)
+                master.assert_called_once_with(pin)
+            cfg = site.plans.load(self.proposed)
+            policies = site.validate_nightly_scope(cfg, os.environ)
+            self.assertEqual(policies["wheel"]["source"], "nightly")
+            self.assertEqual(policies["mooncake"]["version"], "0.1.0rc4")
+            self.assertEqual(cfg["enabled_cases"], data["enabled_cases"])
+            with patch.object(site.images, "probe_master") as master:
+                site.check_upgrade(self.proposed, self.current.with_name("upgrade.json"))
+                master.assert_called_once_with(pin)
+        self.assertEqual(self.current.read_bytes(), original)
+        self.assertEqual(self.preview(self.proposed)["artifactProvider"], "mixed")
+
+    def test_enrollment_checks_installed_policy_before_applying_requested_switch(self):
+        data = json.loads((ROOT / "config/trials/a5-assembly.json").read_bytes())
+        original = json.dumps(dict(self.dual, artifacts={"mooncake": data["artifacts"]["mooncake"]})).encode()
+        self.current.write_bytes(original)
+        target = self.current.with_name("daily.env")
+        raw = b"# private settings\nUCM_DAILY_REPLAY_WHEEL='0.1.0rc13'\nUCM_DAILY_INSECURE_DOWNLOADS=1\n"
+        args = self.current, self.proposed, "TC-03", data["images"]["vllm"], data["models"]["GLM-5.3-Flash"]
+        target.write_bytes(raw)
+        target.chmod(0o600)
+        with patch.dict(os.environ, {}, clear=True), patch.object(site.images, "probe_master") as probe:
+            with self.assertRaisesRegex(ValueError, "固定 Wheel"):
+                site.add_case(*args)
+            with self.assertRaisesRegex(ValueError, "固定 Wheel"):
+                site.add_case(*args, "--pin-wheel", "0.1.0rc13")
+            self.assertFalse(self.proposed.exists())
+            self.inspect.assert_not_called()
+            probe.assert_not_called()
+            site.add_case(*args, "--nightly")
+            probe.assert_called_once()
+        self.assertEqual(json.loads(self.proposed.read_bytes())["enabled_cases"], data["enabled_cases"])
+        self.assertEqual(self.current.read_bytes(), original)
+        self.assertEqual(target.read_bytes(), raw)
+
+    def test_site_policy_uses_real_service_channel_not_exported_login_settings(self):
+        target = self.current.with_name("daily.env")
+        target.write_text("# UCM_DAILY_REPLAY_WHEEL=ignored\nUCM_DAILY_WHEEL_CHANNEL=\"nightly\"\n"
+                          "UCM_DAILY_INSECURE_DOWNLOADS=1\nUCM_DAILY_GITHUB_TOKEN_FILE=/private/unused\n")
+        target.chmod(0o600)
+        with patch.dict(os.environ, {}, clear=True):
+            with self.assertRaisesRegex(ValueError, "Nightly") as rejected:
+                self.add()
+            self.assertNotIn("private", str(rejected.exception))
+            self.assertFalse(self.proposed.exists())
+        target.write_text("UCM_DAILY_WHEEL_CHANNEL='nightly'\nUCM_DAILY_INSECURE_DOWNLOADS=0\n")
+        with patch.dict(os.environ, {"UCM_DAILY_WHEEL_CHANNEL": "wrong"}, clear=True):
+            self.add()
+        self.assertEqual(json.loads(self.proposed.read_bytes())["enabled_cases"], ["TC-02", "TC-01"])
 
     def test_unknown_case_and_plugin_cannot_silently_expand_wheel_site(self):
         for name in ("TC-999", "TC-03"):

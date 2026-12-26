@@ -1,0 +1,22 @@
+# The engine's bundled Mooncake Python wheel is not evidence of external-store support.
+ARG ENGINE_IMAGE
+FROM ${ENGINE_IMAGE} AS store_builder
+ARG MC_SHA
+SHELL ["/bin/bash", "-eo", "pipefail", "-c"]
+COPY build-store.sh prepare-store.sh roots.pem /tmp/
+RUN bash /tmp/prepare-store.sh "$MC_SHA"
+
+# Only verified build outputs and the missing distro dependencies cross the stage boundary.
+FROM ${ENGINE_IMAGE}
+ARG MC_SHA
+SHELL ["/bin/bash", "-eo", "pipefail", "-c"]
+COPY --from=store_builder /opt/store-stage/ /tmp/kvclient-store-stage/
+RUN cd /tmp/kvclient-store-stage && \
+    if compgen -G "packages/*.deb" >/dev/null; then \
+      DEBIAN_FRONTEND=noninteractive dpkg --install ./packages/*.deb; \
+    fi && \
+    dest=$(python -c 'import sysconfig; print(sysconfig.get_path("platlib") + "/mooncake")') && \
+    test -d "$dest" && cp -a store/. "$dest/" && \
+    test "$(cat "$dest/kvclient-mooncake.commit")" = "$MC_SHA" && \
+    test -x "$dest/mooncake_master" && cd / && rm -rf /tmp/kvclient-store-stage
+LABEL kvclient.mooncake.commit="${MC_SHA}"

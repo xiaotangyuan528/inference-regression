@@ -14,12 +14,23 @@ _DEVICE = re.compile(r"^\|\s*(\d+)(?:\s*\|\s*|\s+)([A-Za-z0-9_.-]+)\s*\|\s*([^\s
 _PROCESS = re.compile(r"^\|\s*(\d+)(?:\s+\d+)?\s*\|\s*([1-9]\d*)\s*\|\s*[^|]+\|\s*\d+\s*\|")
 
 
+def check_balance(free, policy):
+    """SGLang checks min free across TP ranks against each local free value at startup."""
+    if "mem_fraction_static" in policy and free and min(free.values()) * 10 < max(free.values()) * 9:
+        raise ValueError("SGLang TP 组显存不均衡，最少可用显存不足最多的 90%"
+                         f"（{min(free.values())} / {max(free.values())} MiB）。请等显存释放后重试")
+
+
+def required_hbm(total, minimum, policy):
+    # Only vLLM sizes its pool against total HBM. SGLang uses available HBM.
+    return max(minimum, math.ceil(total * policy.get("gpu_memory_utilization", 0)))
+
+
 def snapshot(info, ids, minimum, policy=None):
     """Read free HBM and host PIDs from the same npu-smi sample, including the 26.x PID column."""
     policy = policy or {}
     npu_policy.validate(policy)
     exclusive = policy.get("exclusive", True)
-    fraction = max(policy.get(field, 0) for field, _ in npu_policy.BUDGETS.values())
     idle = set(re.findall(r"No running processes found in NPU\s+(\d+)\b", info))
     pids = {device: set() for device in ids}
     stats = {}
@@ -50,7 +61,7 @@ def snapshot(info, ids, minimum, policy=None):
             continue
         free[device], total = stats[device]
         # A conservative admission check. The engine measures its own usable memory at startup.
-        required = max(minimum, math.ceil(total * fraction))
+        required = required_hbm(total, minimum, policy)
         if free[device] < required:
             problems.append(f"NPU {device} 剩余 {free[device]} MB，需要 {required} MB")
         if (device in idle) == bool(pids[device]):
@@ -59,6 +70,7 @@ def snapshot(info, ids, minimum, policy=None):
             problems.append(f"NPU {device} 有 {len(pids[device])} 个进程，独占模式要求空闲")
     if problems:
         raise ValueError("；".join(problems))
+    check_balance(free, policy)
     return dict(freeHBMmb=free, totalHBMmb={i: stats[i][1] for i in ids},
                 cardModels=card_models(info, ids), exclusive=exclusive,
                 devicePids={device: sorted(values) for device, values in pids.items()})
@@ -101,6 +113,53 @@ def device_snapshot(info, row, *, releasing=False):
     return data
 
 
+def wait_for_hbm(row, released, *, timeout=60):
+    """Allow idle cards from the previous container to reclaim HBM before the normal admission check."""
+    if (row.get("exclusive", True) or released.get("status") != "observed"
+            or released.get("containerRemoved") is not True or released.get("exclusive") is not False):
+        return None
+    # The previous case owns its release evidence. Never rewrite it or wait for a peer's PID.
+    policy = row["profile"].get("npu_policy", {})
+    targets = {}
+    for device in row["devices"].split(","):
+        if released.get("devicePids", {}).get(device) != []:
+            continue
+        target = required_hbm(released["totalHBMmb"][device], row["min_free_hbm_mb"], policy)
+        if released["freeHBMmb"][device] < target:
+            targets[device] = target
+    if not targets:
+        return None
+
+    started = time.monotonic()
+    deadline = started + timeout
+    name = row["profile"]["id"]
+    print(f"HBM_HANDOFF=waiting CASE={name} NPU={','.join(targets)} "
+          f"MIN_FREE_MB={min(released['freeHBMmb'][d] for d in targets)} TIMEOUT={timeout}s", flush=True)
+    polls = 0
+    sample = released
+    state = "timeout"
+    while (remaining := deadline - time.monotonic()) > 0:
+        info = subprocess.check_output(["npu-smi", "info"], text=True, timeout=min(30, remaining),
+                                       stderr=subprocess.DEVNULL)
+        sample = device_snapshot(info, row, releasing=True)
+        polls += 1
+        pending = [d for d in targets if sample["freeHBMmb"][d] < targets[d]]
+        if not pending:
+            state = "ready"
+            break
+        if any(sample["devicePids"][d] for d in pending):
+            state = "busy"
+            break
+        time.sleep(max(0, min(2, deadline - time.monotonic())))
+    # An initial dynamic target can become stale. The next case still remeasures its own
+    # budget and must pass the unmodified health, process, reserve and admission checks.
+    elapsed = round(time.monotonic() - started, 3)
+    free = {d: sample["freeHBMmb"][d] for d in targets}
+    print(f"HBM_HANDOFF={state} CASE={name} MIN_FREE_MB={min(free.values())} "
+          f"POLLS={polls} ELAPSED={elapsed}s", flush=True)
+    return dict(status=state, polls=polls, elapsedSeconds=elapsed, targetMB=targets, freeHBMmb=free)
+
+
 def valid_observations(before, after, devices, policy, minimum=0):
     """Recheck saved device evidence without querying the live host or claiming other people's PIDs."""
     if not isinstance(before, dict) or not isinstance(after, dict) or not isinstance(policy, dict):
@@ -112,7 +171,6 @@ def valid_observations(before, after, devices, policy, minimum=0):
         return False
     try:
         npu_policy.validate(policy)
-        fraction = max(policy.get(field, 0) for field, _ in npu_policy.BUDGETS.values())
         for sample in (before, after):
             if sample["exclusive"] is not exclusive:
                 return False
@@ -131,8 +189,9 @@ def valid_observations(before, after, devices, policy, minimum=0):
                     return False
                 # An existing shared process can allocate more memory while the trial is running.
                 # A later case always receives a fresh admission check.
-                if (exclusive or sample is before) and free < max(minimum, math.ceil(total * fraction)):
+                if (exclusive or sample is before) and free < required_hbm(total, minimum, policy):
                     return False
+        check_balance(before["freeHBMmb"], policy)
     except (KeyError, TypeError, ValueError, OverflowError):
         return False
     return True
@@ -153,7 +212,8 @@ def verified_session_resources(entry, profile, exclusive, budget=None):
         if (exclusive is not False or not isinstance(budget, dict)
                 or set(entry["resources"]["totalHBMmb"].values()) != {budget["totalMiB"]}):
             return False
-        ceiling = dict(policy, gpu_memory_utilization=budget["cap"])
+        field, _ = npu_policy.BUDGETS[profile["engine"]]
+        ceiling = {**policy, field: budget["cap"]}
         npu_policy.validate(ceiling)
         row = dict(devices=",".join(devices), exclusive=False, min_free_hbm_mb=1,
                    profile=dict(profile, npu_policy=ceiling))

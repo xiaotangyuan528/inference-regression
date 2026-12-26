@@ -18,10 +18,16 @@ class Engine:
     expert_flag: str = ""
     parser_flag: str = ""
     quant_flag: str = ""
+    # Imported on an assigned device, never during the device-free Docker build.
+    device_imports: tuple = ()
+
+
+def device_requirements(case):
+    return ENGINES[case["engine"]].device_imports
 
 
 def option_groups(case):
-    """Closed set of vLLM options. Each group is checked separately on both starts."""
+    """Check each group separately on both starts."""
     if "engine_options" not in case:
         return
     options = case["engine_options"]
@@ -35,6 +41,11 @@ def option_groups(case):
             continue
         elif key in ("block_size", "max_num_batched_tokens") and type(value) is int and value > 0:
             value = str(value)
+        elif key == "kv_cache_dtype" and value == "fp8":
+            pass
+        elif (key == "limit_mm_per_prompt" and isinstance(value, dict)
+              and set(value) == {"image", "video"} and all(type(v) is int and v >= 0 for v in value.values())):
+            pass
         elif key == "tokenizer_mode" and value == "deepseek_v41":
             pass
         elif (key == "engram_config" and isinstance(value, dict)
@@ -43,7 +54,7 @@ def option_groups(case):
             pass
         elif (key == "speculative_config" and isinstance(value, dict)
               and set(value) == {"method", "num_speculative_tokens", "enforce_eager"}
-              and value["method"] == "dspark" and value["enforce_eager"] is True
+              and value["method"] in ("dspark", "deepseek_mtp") and value["enforce_eager"] is True
               and type(value["num_speculative_tokens"]) is int and value["num_speculative_tokens"] > 0):
             pass
         else:
@@ -136,5 +147,6 @@ ENGINES = {
         vllm, "--tensor-parallel-size", variants=("default", "fp8", "w8a8"),
         quantizations=(None, "ascend", "deepseek_v4_fp8"), expert_flag="--enable-expert-parallel",
         parser_flag="--reasoning-parser", quant_flag="--quantization"),
-    "sglang": Engine(("sglang",), ("mem_fraction_static", "--mem-fraction-static"), sglang, "--tp-size"),
+    "sglang": Engine(("sglang",), ("mem_fraction_static", "--mem-fraction-static"), sglang, "--tp-size",
+                     device_imports=("sglang.launch_server", "sglang.srt.model_loader", "sgl_kernel_npu")),
 }
