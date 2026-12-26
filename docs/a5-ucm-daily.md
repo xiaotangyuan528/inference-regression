@@ -20,9 +20,9 @@ TC-04 使用独立验证通过的成品镜像 `540e82f841f3`。模型目录与 T
 /usr/bin/python3 -I -B -u /opt/inference-regression/deploy/daily/beijing_schedule.py apply-a5
 ```
 
-已在三组版排好同一时段的站点，只执行第一行的升级命令（去掉末尾 `&&`），再用 `python3 /opt/inference-regression/deploy/daily/beijing_schedule.py status` 确认时间。无需重启正在等待的调度服务。
+[13:00 正式批次](daily-harness-design.md#四用例正式定时结果)已通过。由验证时段切回每天北京时间 03:00 时，两行都要执行。若补偿服务已按 03:00 等待，只执行第一行（去掉末尾 `&&`），再用 `python3 /opt/inference-regression/deploy/daily/beijing_schedule.py status` 核对时间。
 
-第一步核对原绑定、模型和镜像，按清单补齐缺少的用例并设置顺序。已有用例不会被静默移除，站点凭据、代理、证书和资源设置保留。第二步切换[已安装的补偿调度](beijing-schedule.md)，本轮先核对北京时间 2026-12-26 13:00。两步分别输出 `UPGRADE_BACKUP` 与 `CLOCK_BACKUP`，请留在本机。调度应用失败时检查原服务和目标时间，代码及站点升级与调度切换是两次独立操作。需要整体退回时，在服务空闲时按配套备份恢复原提交、`nightly.json`、`daily.env` 和调度器及单元文件，再重载并核对原排期。
+第一步核对原绑定、模型和镜像，按清单补齐缺少的用例并设置顺序。已有用例不会被静默移除，站点凭据、代理、证书和资源设置保留。第二步切换[已安装的补偿调度](beijing-schedule.md)，核对 `BEIJING_TIMER=waiting Beijing 03:00` 和下次目标日期。两步分别输出 `UPGRADE_BACKUP` 与 `CLOCK_BACKUP`，请留在本机。调度应用失败时检查原服务和目标时间，代码及站点升级与调度切换是两次独立操作。需要整体退回时，在服务空闲时按配套备份恢复原提交、`nightly.json`、`daily.env` 和调度器及单元文件，再重载并核对原排期。
 
 正式服务用 Script，不访问 DSH 模型网关。只在明确启用补包时，正式定时批次可以为缺失的当日 Wheel 补触发一次。等待期间按清单顺序执行，超时后继续独立的 Mooncake 组。对显存回收有延迟的共享卡，在交接时按需等待并重新预检。任一组失败均保留该组证据。详见[组装和隔离规则](daily-assembly-review.md)。
 

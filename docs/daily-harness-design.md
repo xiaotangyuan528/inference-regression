@@ -7,8 +7,8 @@
 | 项目 | 汇报内容 |
 |---|---|
 | **目标** | 1. 每日使用最新源码对应的候选包验证 KV Client 核心功能，失败时可定位到版本、请求和步骤。<br>2. 在已有执行能力内，新增、停用或删除用例只改测试目录。不同环境复用同一套调度、执行、验收和归档机制。 |
-| **进展** | 1. A5 [正式定时服务](a5-ucm-daily.md#北京时间调度现场记录)已跑通 **2/5 组**。12 月 26 日 03:00 档 Script 批次 [`batch.cz2vrkrz`](a5-ucm-daily.md#2026-年-12-月-26-日自动补包与去重)验证了账号认证、缺包自动补触发、同包回归与发布后去重。<br>2. [A5 双用例配置](../config/a5-ucm-site.json)在本次升级前每天北京时间 03:00 按 TC-02 → TC-01 串行执行。通用套件仍默认仅跑 TC-02。<br>3. A5 [独立联调](a5-assembly-trial.md#2026-12-26-三组同批通过)已跑通 **3/5 组**，同批的 TC-02、TC-01、TC-03 均通过功能及资源释放复核。 |
-| **下一步计划** | [TC-04 单组实机验收](#2026-12-26-a5-四用例正式验证)通过。[正式站点已升级](#四用例版部署记录)，将在北京时间 13:00 按 TC-01 → TC-02 → TC-03 → TC-04 验证。四组通过并核对定时来源后再恢复每天 03:00。TC-05 尚未启用。 |
+| **进展** | A5 [正式定时服务](#四用例正式定时结果)已跑通 **4/5 组**。12 月 26 日 13:00 的 Script 批次 `batch.b08b6jzm` 按 TC-01 → TC-02 → TC-03 → TC-04 串行执行。Wheel 和 Mooncake 均命中缓存，四组功能与资源释放复核通过。当天 03:00 的双用例批次 [`batch.cz2vrkrz`](a5-ucm-daily.md#2026-年-12-月-26-日自动补包与去重)还验证了缺包自动补触发与去重。通用套件仍默认仅跑 TC-02。 |
+| **下一步计划** | [恢复 A5 每天北京时间 03:00](beijing-schedule.md)，保留四组及顺序。升级后核对调度服务的下次目标。TC-05 尚未启用。 |
 | **待决策** | [A2 与 A5 能否共用一个 Wheel](#a2-与-a5-能否共用一个-wheel)。建议先验证同包兼容性与性能，再决定是否统一。 |
 | **待实际验证** | [资源锁遗漏问题](daily-assembly-review.md#资源锁遗漏问题)共三项，涉及异常退出后的残留资源、锁冲突等待与重试、持锁状态查询。待 A5 现场验证后再决定是否处理。 |
 
@@ -36,9 +36,24 @@
 
 [TC-04 单组实机报告](https://github.com/xiaotangyuan528/inference-regression/blob/661a13216b22dc45f032839ff36eb94d5c46c52e/docs/a5-trials.md#tc-04-的-a5-首轮通过记录)来自 `aab0e2c`，批次 `batch.db2x4gsb`，运行 `c62ff361-899e-46a3-a734-f6ffc17674f4`。成品镜像 `540e82f841f3` 在 A5 通过 Script 写入 4/4、重启回读 5/5，观测到预取完成和本次写入对象的读取。报告复核确认资源释放，退出码 0。全局 HCCL 缓冲区为 256，MoE 通信组为 1800。
 
-本版新增 [SGLang 参数](../tasks/daily/engine_adapters.py)和 [Mooncake 整 Block 预取证据](../tasks/daily/daily_mooncake_linker.py)。同一引擎、模型、连接器与相同验收要求的用例可以复用已有绑定。正式启用仅需在[站点清单](../config/sites/a5-daily.json)固定成品镜像并指定用例顺序。通用套件、调度器、选包和资源锁沿用原逻辑。四组加等包预算 56,400 秒，服务上限 72,000 秒。13:00 正式四组结果待核对。
+本版新增 [SGLang 参数](../tasks/daily/engine_adapters.py)和 [Mooncake 整 Block 预取证据](../tasks/daily/daily_mooncake_linker.py)。同一引擎、模型、连接器与相同验收要求的用例可以复用已有绑定。正式启用仅需在[站点清单](../config/sites/a5-daily.json)固定成品镜像并指定用例顺序。通用套件、调度器、选包和资源锁沿用原逻辑。四组加等包预算 56,400 秒，服务上限 72,000 秒。[13:00 正式批次](#四用例正式定时结果)的四组均已通过。
 
 离线核对通过 624 项 Python、17 项 Node 测试、Script 本地 11 步和 DSH 模拟网关 7 与 12 次决策。使用实际模型路径对比，原三组与 A2 的计划不变，TC-04 的配置与独立试跑一致。[临时套件测试](../tests/test_harness_boundaries.py)复制同类用例并更换编号，只在站点指定新编号，验证继承相同的绑定与判据。以上不代替 A5 定时推理或 DSH 真机验收。
+
+#### 四用例正式定时结果
+
+2026 年 12 月 26 日北京时间 13:00，A5 以 [4d912e1](https://github.com/xiaotangyuan528/inference-regression/commit/4d912e1b30da7310abc542d91521ea4c6c2267fb) 执行正式批次 `batch.b08b6jzm`。`kvclient-beijing-clock.service` 经 `kvclient-daily.timer` 触发 `kvclient-daily.service`。`nightly.py` 读取站点清单，`matrix.py` 调用 `scripts/run-a2-docker-daily.sh`，容器内由 `scripts/run-daily.sh` 经 Script 入口按顺序调用 `tasks/daily/dispatch.sh`。未使用 DSH 网关。
+
+| 实际顺序 | 制品 | 运行 ID | 功能与资源释放 |
+| --- | --- | --- | --- |
+| TC-01 | Wheel | `a2726b83-9076-4edd-8967-2c16f0bccb2c` | 通过 |
+| TC-02 | Wheel | `e90503a2-aa17-40f9-b61f-e5ec57edf43d` | 通过 |
+| TC-03 | Mooncake | `a966e7ce-7d68-46f7-9706-5990a67656b4` | 通过 |
+| TC-04 | Mooncake | `e03546d1-73fa-474a-9776-606530e4643b` | 通过 |
+
+两类制品都命中本机缓存，并通过校验。GitHub 账号认证成功。TC-01、TC-02 的 Wheel 为 `0.1.0.dev20261226001+develop.a5`，源码 `c9875b04e8d1577b44735e5eeb0f39d7b0b76a0b`，构建 `51833112704`，SHA-256 为 `753c8b855c0b3913a414a1be8deb82e470b8c404b3f512bc58908df6a4210764`。TC-03、TC-04 的插件为 `0.1.0rc4`，源码 `9ab97778d52d349bc8d257a4ab346fe7ebd91959`，SHA-256 为 `2312f8b693b417cab8f6e2dcd793a5265e9ab74401d994a078df6357d9c5f892`。
+
+现场归档为 `/home/kvclient-daily/2026-12-26/daily-130000-b08b6jzm/summary.json`。用 `python3 /opt/inference-regression/daily.py report --batch batch.b08b6jzm --verify --service` 复核，`trial=false`，`executionPolicy=assigned`，四组均在 `functionalEvidence` 和 `resourcesReleased` 中。定时器与服务日志均匹配，`caseStatus=passed`，服务退出码 0。通知关闭，未发布 RC。`localRecovery=unconfirmed`，本批没有验证本地故障恢复。
 
 #### 四用例版部署记录
 
@@ -46,7 +61,7 @@
 
 在隔离 Linux 中分别通过 `update-tc02.pyz` 及 `install.py --upgrade` 从三用例版 `74a10fb` 升级并回滚。两条路径都复用原调度器并保留站点凭据。模拟系统服务、设备和引擎，使用已有 Wheel 和插件，各取一次，四组按指定顺序生成独立报告。故意让 TC-03 的容器退出后，TC-04 仍完成写入、重启与回读，批次保留未完成状态。
 
-A5 已通过升级器从三用例版升级，现场核对四组固定镜像和权重，`SITE_PLAN=a5-daily` 指向 `4d912e1`。生效顺序为 TC-01 → TC-02 → TC-03 → TC-04，沿用 Script 共享八卡。`kvclient-beijing-clock.service` 显示 `active enabled`，目标为北京时间 `2026-12-26T13:00:00+08:00`。本次只确认排期，尚未验收四组正式运行结果。
+A5 已通过升级器从三用例版升级，现场核对四组固定镜像和权重，`SITE_PLAN=a5-daily` 指向 `4d912e1`。生效顺序为 TC-01 → TC-02 → TC-03 → TC-04，沿用 Script 共享八卡。`kvclient-beijing-clock.service` 显示 `active enabled`，目标为北京时间 `2026-12-26T13:00:00+08:00`。随后按该排期完成[正式验收](#四用例正式定时结果)。
 
 #### 三用例版部署记录
 
@@ -564,14 +579,14 @@ python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 
 ### P0 五组用例接入每日看护
 
-**最高优先级 · 2026-12-26**　[五组用例](../testcases/README.md)已有定义，默认[每日清单](../testcases/kvclient/suite.yaml)只启用 TC-02。[A5 站点](a5-ucm-daily.md)可显式启用两个已验证的 UCM 用例。其余三组按下表跟踪。
+**最高优先级 · 2026-12-26**　[五组用例](../testcases/README.md)已有定义，默认[每日清单](../testcases/kvclient/suite.yaml)只启用 TC-02。[A5 站点](a5-ucm-daily.md)显式启用两组 UCM 和两组 Mooncake，已通过[四组正式定时验收](#四用例正式定时结果)。
 
 | 用例 | 引擎与 Connector | 模型 | 独立验证进度 | 固定镜像与每日接入 |
 |---|---|---|---|---|
 | TC-01 | vLLM-Ascend ＋ UCM | DeepSeek-V4.1-Flash | [A5 Nightly 独立试跑](tc01-a5-trial.md)整 Block 写入 5/5、重启回读 6/6 | 已固定镜像，A5 已启用，[双用例同批通过](a5-ucm-daily.md#两分钟倒计时双用例同批通过) |
 | TC-02 | vLLM-Ascend ＋ UCM | MiniMax-M2.7 W8A8 | [A5 脚本模式 rc13](tc02-a5-trial.md)逐层写入 4/4、重启回读 6/6。另有 [A5 Nightly 服务运行通过记录](tc02-a5-nightly.md#现场验证记录) | 已固定镜像，A5 已启用，双用例同批通过 |
-| TC-03 | vLLM-Ascend ＋ Mooncake | GLM-5.3-Flash | [A5 独立 Script 首轮](https://github.com/xiaotangyuan528/inference-regression/blob/8636a0ac6680fc882bbb76191f69e18745d9aed5/docs/a5-trials.md)使用 rc4 插件，写入 4/4、重启回读 5/5 | [同镜像复跑和三组联调通过](a5-assembly-trial.md#2026-12-26-三组同批通过)，已列入正式清单 |
-| TC-04 | SGLang ＋ Mooncake | DeepSeek-V4.1-Flash | [A5 单组验收](#2026-12-26-a5-四用例正式验证)写入 4/4、重启回读 5/5 | 成品镜像已固定，已列入 A5 四用例清单 |
+| TC-03 | vLLM-Ascend ＋ Mooncake | GLM-5.3-Flash | [A5 独立 Script 首轮](https://github.com/xiaotangyuan528/inference-regression/blob/8636a0ac6680fc882bbb76191f69e18745d9aed5/docs/a5-trials.md)使用 rc4 插件，写入 4/4、重启回读 5/5 | [同镜像复跑和三组联调通过](a5-assembly-trial.md#2026-12-26-三组同批通过)，正式四组同批通过 |
+| TC-04 | SGLang ＋ Mooncake | DeepSeek-V4.1-Flash | [A5 单组验收](#2026-12-26-a5-四用例正式验证)写入 4/4、重启回读 5/5 | 成品镜像已固定，正式四组同批通过 |
 | TC-05 | SGLang ＋ UCM | GLM-5.3 | 待实测集中写入、重启后逐层加载 | 待固定、待启用 |
 
 - [ ] **逐组跑通。** 五组均须实际经过 KV Client 和 FAKE，核对两次回答、缓存写入、重启后外部命中和加载证据。每组保留运行 ID、制品版本、配置及报告。预检通过不计入功能通过。
@@ -714,7 +729,7 @@ workspace:
 | 如何验证统一 | 优先评估 UCM 开启 PIN、KV Client 关闭 PIN 的组合。先在 A5 跑 TC-02，保留 Wheel、SHA-256、运行环境和报告。A2 恢复可用后，在独立试验中用同一文件复测，与 A2 原配置做同机对照。当前 Nightly 按芯片校验，跨机型试验单独安排，保留日常错包保护。 |
 | 如何决策 | 确认目标机型、性能指标和允许回退幅度。核对推理答案、实际写入、重启回读、进程清理，再比较缓存读写耗时、吞吐和内存占用。达标后再统一版本、清单和选包规则。出现兼容或性能问题时继续分包。A3 若纳入范围，另补同包实测。 |
 
-**本轮范围**　A2 暂无可用机器。A5 本轮核对 [TC-01 至 TC-04 正式定时批次](#2026-12-26-a5-四用例正式验证)。机型统一与[FAKE 和真实 ASU 共包](kvclient-wheel-backends.md)分开评审。
+**本轮范围**　A2 暂无可用机器。A5 已核对 [TC-01 至 TC-04 正式定时批次](#2026-12-26-a5-四用例正式验证)。机型统一与[FAKE 和真实 ASU 共包](kvclient-wheel-backends.md)分开评审。
 
 ### 分阶段实施计划
 
