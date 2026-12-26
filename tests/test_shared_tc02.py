@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/daily"))
 import nightly
 import preflight
+import ascend_devices
 from case_config import engine_args
 
 
@@ -179,3 +180,31 @@ class SharedTC02(unittest.TestCase):
                 self.assertEqual(preflight.release_state("a"*36, self.row, baseline)["status"], status)
                 for call in calls.call_args_list:
                     self.assertIn(call.args[0][:2], (["docker", "ps"], ["npu-smi", "info"]))
+
+    def test_hbm_handoff_skips_peers_unverified_releases_and_unrelated_devices(self):
+        release = dict(status="observed", containerRemoved=True, **preflight.device_snapshot(self.info, self.row))
+        low = dict(release, freeHBMmb=dict.fromkeys(release["devicePids"], 10000))
+        idle = dict(low, devicePids=dict.fromkeys(low["devicePids"], []))
+        with patch.object(subprocess, "check_output", side_effect=AssertionError("unexpected probe")):
+            for sample in ({}, low, dict(idle, status="unverified"), dict(idle, containerRemoved=False),
+                           dict(release, devicePids=idle["devicePids"]), dict(idle, devicePids={"10": []})):
+                self.assertIsNone(ascend_devices.wait_for_hbm(self.row, sample))
+            self.assertIsNone(ascend_devices.wait_for_hbm(dict(self.row, exclusive=True), idle))
+
+    def test_hbm_handoff_stops_on_peer_or_driver_fault_without_changing_admission(self):
+        # 36,836 MB is below the engine's minimum even when the site floor is lower.
+        row = dict(self.row, min_free_hbm_mb=10000)
+        sample = dict(status="observed", containerRemoved=True, exclusive=False,
+                      devicePids={"1": []}, totalHBMmb={"1": 65536}, freeHBMmb={"1": 36836})
+        busy = self.info.replace("7480", "28700")
+        with (patch.object(subprocess, "check_output", return_value=busy) as probe,
+              patch("ascend_devices.time.sleep", side_effect=AssertionError("unexpected delay"))):
+            receipt = ascend_devices.wait_for_hbm(row, sample)
+            self.assertEqual((receipt["status"], receipt["targetMB"]), ("busy", {"1": 55706}))
+            self.assertEqual(probe.call_args.args, (["npu-smi", "info"],))
+            with self.assertRaisesRegex(ValueError, "剩余"):
+                preflight.device_snapshot(busy, row)
+            probe.return_value = busy.replace("OK", "Fault", 1)
+            with self.assertRaisesRegex(ValueError, "健康异常"):
+                ascend_devices.wait_for_hbm(row, sample)
+            self.assertEqual(probe.call_count, 2)

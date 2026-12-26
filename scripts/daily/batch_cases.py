@@ -11,6 +11,7 @@ from typing import Callable
 
 from batch_record import blocked, describe, save
 import host_paths
+import ascend_devices
 import matrix
 import artifact_specs
 import notification_channels as channels
@@ -141,6 +142,15 @@ class CaseRunner:
         try:
             if not self.check:
                 child["UCM_STAGED_CANDIDATE"] = str(Path(self.staging.name) / self.result["artifacts"][name])
+                # Only the immediate predecessor can trigger a wait. A failed handoff must not
+                # make every later case wait on the same stale observation.
+                order = self.result["executionOrder"]
+                if len(order) > 1:
+                    previous = order[-2]
+                    release = self.result["cases"][previous].get("release", {})
+                    handoff = ascend_devices.wait_for_hbm(row, release)
+                    if handoff:
+                        entry["hbmHandoff"] = dict(previousCase=previous, **handoff)
                 assembly.refresh(self.folder, name, row, child, self.result)
                 with services(self.folder, name, row, child, entry):
                     self.checkpoint()

@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "scripts/daily"), str(ROOT / "tasks/daily")]
 import test_nightly
 from test_nightly_wheel import Feed
+import ascend_devices
 import batch_cases
 import batch_view
 import checkpoints
@@ -32,6 +33,14 @@ import run_options
 import workspace
 
 NAMES = ["TC-02", "TC-01", "TC-03"]
+
+
+def idle_cards(free):
+    return "".join(
+        f"| {i} | Ascend950PR | OK | 251 44 0 / 0 |\n"
+        f"|   |             | NA | 0 0 / 0 {131072 - value} / 131072 |\n"
+        f"| No running processes found in NPU {i} |\n"
+        for i, value in enumerate(free))
 
 
 def plugin_bytes():
@@ -447,6 +456,86 @@ class Mixed(unittest.TestCase):
         self.assertEqual(self.calls, NAMES[1:])
         self.assertNotEqual(report["cases"]["TC-02"]["status"], "passed")
         self.assertEqual(batch_view.review(self.folder, report)["functionalEvidence"], NAMES[1:])
+
+    def test_a5_idle_cards_reclaim_between_wheel_and_plugin(self):
+        self.env["UCM_SHARED_HBM_RESERVE_GIB"] = "8"
+        self.a5_site()
+        # A5 20261226: container gone and no PIDs on any card, but memory is still returning.
+        free = [125541, 125641, 125634, 125644, 125612, 125642, 125617, 125610]
+        partial = [17830, 18131, 18123, 18134, 18102, 18131, 125609, 125602]
+        low = [11665, 14158, 13887, 13877, 13863, 13895, 13851, 13842]
+        ids = [str(i) for i in range(8)]
+        self.host.hardware["freeHBMmb"] = dict(zip(ids, free))
+        self.host.release.side_effect = [dict(self.host.release.return_value, freeHBMmb=dict(zip(ids, values)))
+                                         for values in (partial, low, free)]
+        samples = [free] * 6 + [[13221, *low[1:]], [*free[:7], low[7]], free, free]
+        with (patch("ascend_devices.subprocess.check_output", side_effect=map(idle_cards, samples)),
+              patch.object(ascend_devices, "time") as timer):
+            timer.monotonic.return_value = 0
+            report = self.launch()
+        self.assertEqual(self.calls, NAMES)
+        cases = report["cases"]
+        self.assertNotIn("hbmHandoff", cases["TC-02"])
+        self.assertEqual(cases["TC-01"]["hbmHandoff"]["polls"], 1)
+        self.assertEqual(len(cases["TC-01"]["hbmHandoff"]["targetMB"]), 6)
+        handoff = cases["TC-03"]["hbmHandoff"]
+        self.assertEqual((handoff["previousCase"], handoff["status"], handoff["polls"]), ("TC-01", "ready", 3))
+        self.assertEqual(timer.sleep.call_count, 2)
+        self.assertEqual(cases["TC-01"]["release"]["freeHBMmb"]["0"], low[0])
+        self.assertEqual(report["sharedHbm"]["TC-03"]["freeMiB"], dict(zip(ids, free)))
+        self.assertTrue(cases["TC-03"]["master"]["removed"])
+        review = batch_view.review(self.folder, report)
+        self.assertEqual((review["status"], review["functionalEvidence"], review["resourcesReleased"]),
+                         ("verified", NAMES, NAMES))
+
+    def test_reclaim_timeout_fails_only_the_case_still_short_of_memory(self):
+        self.env["UCM_SHARED_HBM_RESERVE_GIB"] = "8"
+        self.a5_site()
+        low = [13221] * 8
+        normal = [123000] * 8
+        released = dict(self.host.release.return_value, freeHBMmb=dict.fromkeys(map(str, range(8)), low[0]))
+        self.host.release.side_effect = [released, self.host.release.return_value]
+        with (patch.object(ascend_devices, "time") as timer,
+              patch("ascend_devices.subprocess.check_output",
+                    side_effect=map(idle_cards, [normal] * 4 + [low] * 31 + [normal])),
+              patch("sys.stderr", new_callable=io.StringIO) as log):
+            timer.monotonic.return_value = 0
+
+            def advance(delay):
+                timer.monotonic.return_value += delay
+
+            timer.sleep.side_effect = advance
+            result = self.launch(2)
+        self.assertEqual(self.calls, ["TC-02", "TC-03"])
+        case = result["cases"]["TC-01"]
+        self.assertEqual((case["phase"], case["hbmHandoff"]["status"]), ("preflight", "timeout"))
+        self.assertEqual(case["hbmHandoff"]["elapsedSeconds"], 60)
+        self.assertNotIn("hbmHandoff", result["cases"]["TC-03"])
+        self.assertIn("13221 MB", case["error"])
+        self.assertIn(case["error"], log.getvalue())
+        self.assertNotIn("runId", case)
+        self.assertEqual(batch_view.review(self.folder, result)["functionalEvidence"], self.calls)
+
+    def test_shared_handoff_works_for_sglang_in_reverse_artifact_order_under_dsh(self):
+        names = ["TC-04", "TC-05"]
+        self.env["UCM_SHARED_HBM_RESERVE_GIB"] = "8"
+        self.a5_site(names=names)
+        self.site["mode"] = "dsh"
+        normal = [123000] * 8
+        low = [11000, *normal[1:]]
+        release = self.host.release.return_value
+        self.host.release.side_effect = [dict(release, freeHBMmb={**release["freeHBMmb"], "0": low[0]}), release]
+        with (patch("ascend_devices.subprocess.check_output",
+                    side_effect=map(idle_cards, [normal] * 3 + [low, normal, normal])),
+              patch.object(ascend_devices, "time") as timer):
+            timer.monotonic.return_value = 0
+            report = self.launch()
+        self.assertEqual(self.calls, names)
+        handoff = report["cases"][names[1]]["hbmHandoff"]
+        self.assertEqual(handoff["previousCase"], names[0])
+        self.assertEqual(handoff["freeHBMmb"], {"0": normal[0]})
+        self.assertEqual(handoff["polls"], 2)
+        self.assertEqual(batch_view.review(self.folder, report)["resourcesReleased"], names)
 
     def test_prior_failure_and_missing_directory_do_not_merge_runs(self):
         real = workspace.prepare_case

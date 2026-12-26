@@ -242,7 +242,9 @@ def print_issues(report):
     for name, entry in report["cases"].items():
         for issue in entry.get("issues", []):
             print(f"  - {name} {issue}", file=sys.stderr)
-        if (entry["phase"] == "configuration" or entry["phase"].startswith("release-")) and (
+        phase = entry["phase"]
+        missing_detail = phase == "preflight" and not entry.get("issues")
+        if (phase == "configuration" or phase.startswith("release-") or missing_detail) and (
                 "error" in entry and not report.get("error")):
             print(f"  - {name} {entry['error']}", file=sys.stderr)
 
