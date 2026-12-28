@@ -23,7 +23,7 @@
 
 首次部署可在 `nightly.json` 中把 `test_root` 指向单独维护的完整 `testcases` 目录副本。已有站点也可在服务空闲时复制整个目录后配置绝对路径，再用 `daily.py plan` 核对。该目录可以包含可执行断言，须由可信维护者控制写权限。使用外部目录后，升级时自行核对副本与仓库的变更。
 
-试跑通过一组，沿用套件清单的机器在该目录的 `kvclient/suite.yaml` 中给 `enabled_cases` 追加一行。使用站点指派时只改目标行的 `cases`。用 `python3 daily.py plan` 核对次序，下一轮正常运行即可生效。保留仓库的干净工作区，避免影响安装包升级。用例需要新的模型、引擎或 Master 时，先补齐站点资源。RC 放行清单独立维护。
+试跑通过后，只改生效的清单。使用指派表的机器改目标行的 `cases`，显式选择用例的站点改站点 `enabled_cases`，继承默认值时改 `kvclient/suite.yaml` 的 `enabled_cases`。用 `python3 daily.py plan` 核对次序和模式。用例需要新的模型、引擎或 Master 时，先补齐站点资源。RC 放行清单独立维护。详见[变更与回退对照](../docs/daily-decoupling-review.md#从定时触发到验收的变更范围)。
 
 ## 按环境指定用例资源
 
@@ -48,6 +48,10 @@ python3 scripts/daily/nightly.py --plan
 
 该命令只解析配置，列出用例执行顺序、制品来源、步骤、验收项及摘要。不会联网、占卡、启动容器或发消息。`errors` 列出启用项的错误，`inactiveErrors` 单列未启用草稿的问题。`missingReleaseCases` 标明未纳入本批的发布必选组。
 
+跨环境时逐组核对 `resourceProfile`（实际配置文件）、`imageId`（固定镜像）、`variant` 和 `weightFormat`（权重规格和附加格式约束）、`transferMode` 与 `evidenceCollector`（传输方式和取证路径）。未声明附加格式时 `weightFormat` 为空。即使同为整 Block，SGLang 的 `hicache` 与 `direct_prefetch` 也要分别验收。
+
+用例显式声明的参数必须与最终配置一致。允许环境分别设置专家并行时，旧套件需去掉 `case.yaml` 中写死的 `expert_parallel`，保留套件默认值并重新预览。若用例明确要求某个值，保留该要求并选择相符的环境。A5 设置了 `require_bound_profiles: true`，命中绑定后缺少配置会给该组报错。没有匹配绑定的新模型仍可使用引擎默认配置。
+
 已部署的 Linux 主机可以用站点配置查看实际计划，按[部署说明](../docs/nightly.md)预检后再手工触发同一个正式服务。
 
 ```bash
@@ -56,7 +60,7 @@ python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 systemctl start kvclient-daily.service
 ```
 
-最后一行会使用已分配的设备、选包并启动固定镜像，通过 DSH 执行测试，按站点策略通知。手动触发不能证明凌晨定时器工作正常。`deploy/daily/tc02.sh` 专用于 TC-02 单组验收，多组执行沿用上面的通用服务。
+最后一行会使用已分配的设备、选包并启动固定镜像，按生效的 `mode` 或 `strategy` 走 Script 或 DSH，按站点策略通知。手动触发不能证明凌晨定时器工作正常。`deploy/daily/tc02.sh` 专用于 TC-02 单组验收，多组执行沿用上面的通用服务。
 
 ## 新增一条使用已有能力的用例
 
@@ -65,7 +69,7 @@ systemctl start kvclient-daily.service
 1. 复制 `kvclient/TC-02/` 到同一套件的新目录，如 `kvclient/TC-06/`。修改 `case.yaml` 的 `id`，同步编写同目录 `README.md`。编号由 `TC-` 和 2 至 6 位数字组成，必须和目录一致，在所选套件间唯一。
 2. 按需调整模型别名、并行参数、测试数据、场景和检查项。镜像引用 `image` 别名。物理卡、主机路径和凭据分别由环境与站点提供。已有模型与镜像可以直接复用。
 3. 默认继承[公共场景](common/scenarios/cache_restart_readback.yaml)与[问答材料](common/datasets/workshop.json)。要换题，可复制问答文件为同目录 `data.json`，设置 `dataset: local`，修改事实、问题以及可接受的答案列表。要组合不同步骤，在 `common/scenarios/` 新增场景并用 `scenario` 引用文件名，不带扩展名。
-4. 先用 `--plan` 检查，独立验证时在测试副本的清单中只启用新用例。验证完成后再将编号写入目标套件的 `enabled_cases`。只增加目录不会自动运行。
+4. 先用 `python3 daily.py plan --case TC-06` 检查。独立试跑可用 `python3 daily.py run --case TC-06`，会使用站点资源。验证完成后再将编号写入目标清单。只增加目录不会自动运行。
 5. 停用时只移除清单中的编号。删除时再移除对应目录，保留其他用例依赖的共享文件。清单不能为空。删除必选组会让 [RC 发布门禁](../config/release.yaml) 缺项，不能缩减发布要求。
 
 例子中的清单按 TC-02、TC-06 顺序串行运行。实际修改时保留套件已有的 `defaults`。
@@ -85,7 +89,7 @@ enabled_cases: [TC-02, TC-06]
 | 读写证据 | `acceptance.write` 和 `acceptance.readback` | 与公共要求合并。适配器会检查引擎、Connector 和缓存模式所需的最小证据，漏项或拼错会在规划时报错 |
 | 增加指标门槛 | `minimum_deltas` | 按单次请求前后计数器增量判定。缺指标记未完成，已取得且低于门槛记失败 |
 | 增加业务断言 | 同目录 `verify.py` 和 `verifier: verify.py` | 回读后新增一个 `verify` 任务。附加断言只能收紧通过条件 |
-| 调整用卡 | `npu_count` 和 `tensor_parallel_size` | 两者需一致。从站点已分配卡列表依次取前 N 张，未提供时使用全部分配卡。预检仍要确认空闲和显存 |
+| 调整用卡 | `npu_count` 和 `tensor_parallel_size` | TP × DP 必须等于用卡数，DP 默认 1。使用站点分配的前 N 张卡，未指定用卡数和 TP 时使用全部分配卡。预检仍要确认空闲和显存 |
 | 调整用时 | `runtime` | 仅允许覆盖 `port`、`ready_seconds`、`timeout_seconds`。其他资源和凭据不能通过用例覆盖 |
 
 下例仅演示配置格式，未给首批用例设定新的指标阈值。

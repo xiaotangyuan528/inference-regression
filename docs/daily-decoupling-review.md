@@ -1,5 +1,7 @@
 # 每日看护框架解耦审查与实施清单
 
+**2026-12-28 · [新增、删除、替换、迁移和切换模式](#从定时触发到验收的变更范围)** 已完成离线审查。常规用例接入、首次增加能力和正式启用的修改范围见[变更与回退对照](#变更与回退对照)。以下按日期保留历史记录。
+
 **2026-12-22 · 首轮解耦已进入主线，默认清单仅运行 TC-02。** [主线快照](https://github.com/xiaotangyuan528/inference-regression/tree/85c9c6a381acb716ef156b0bdfb5ba98580974b3)包含首轮改造。本文保留原始审查和离线验证过程，后续选包、服务取证和分组试跑见[当前进展](daily-harness-design.md#01-目标与当前进展)。
 
 [审查基线 443767d](https://github.com/xiaotangyuan528/inference-regression/tree/443767de865b8b7ff4105def4c66b05961edb68d) · [总体设计](daily-harness-design.md) · [TC-02 操作说明](tc02-download.md) · [实施清单](#9-问题清单与实施顺序)
@@ -261,30 +263,61 @@ bash scripts/check-daily-offline.sh --dsh
 
 ## 从定时触发到验收的变更范围
 
-**2026-12-26 · 待梳理，尚未确定改造方案。** 目标是让复用已有能力的用例只需维护测试定义和必要的站点指派。后续逐项确认哪些修改属于新增能力，哪些来自同一条规则在多处维护。
+**2026-12-28 · 解耦分支已完成离线验证。** 新增同规格用例只需增加测试定义和说明，正式启用时再改一处生效清单。首次引入新引擎参数、存储协议或观测信号才需要扩展相应适配器。A5 当前已不可用，外网 A2 尚未到位。这里对比的是代码、计划和离线样本。
 
-**问题来源**　TC-04 的用例定义已存在。[正式启用](https://github.com/xiaotangyuan528/inference-regression/commit/f2398455b90f45da162ba3f23c10d50f049f4e04)只在 [A5 清单](../config/sites/a5-daily.json)增加镜像和用例编号。[将试跑能力带入主线](https://github.com/xiaotangyuan528/inference-regression/commit/fa87924f91042b01c52644fdb8794ea449557013)另涉及 3 份环境配置和 10 个运行文件。重点复查以下三处。
+**为什么 TC-04 曾改动 10 个运行文件和 3 份环境配置**　[fa87924](https://github.com/xiaotangyuan528/inference-regression/commit/fa87924f91042b01c52644fdb8794ea449557013)带入新能力，包含昇腾 SGLang 运行配置、权重检查、通信参数和 Mooncake 直接预取的完成证据。[f239845](https://github.com/xiaotangyuan528/inference-regression/commit/f2398455b90f45da162ba3f23c10d50f049f4e04)正式启用时，除测试外只改了 [A5 站点清单](../config/sites/a5-daily.json)的镜像与启用顺序。[旧版 A5 正式批次](daily-harness-design.md#四用例正式定时结果)仅作为历史基线。
 
-- 新增环境变量时，为什么要同时维护 [NPU 参数校验](../tasks/daily/npu_policy.py)和 [Docker 变量传递](../scripts/run-a2-docker-daily.sh)？
-- 哪些 SGLang 启动参数只需在[环境配置](../environments/profiles/a5/profile.deepseek-mooncake.yaml)中声明，哪些确实需要[引擎适配器](../tasks/daily/engine_adapters.py)做兼容性校验？
-- Mooncake 预取涉及连接器、回调采集、运行断言、启动参数复核和归档复核。哪些判据被重复解释？如何保留独立复核，避免将预取已提交误判为回读已完成？
+### 生效顺序和验收边界
 
-**复查路径**　以 [A5 正式批次 `batch.b08b6jzm`](daily-harness-design.md#四用例正式定时结果) 为基线，沿实际调用链逐段对照配置、运行参数和验收证据。
+1. **触发和选包**　[定时器](../deploy/daily/kvclient-nightly.timer)触发 [kvclient-daily.service](../deploy/daily/kvclient-daily.service)，以服务的环境文件和站点 JSON 运行 [nightly.py](../scripts/daily/nightly.py)。A5 当时另有[补偿调度器](../deploy/daily/beijing_schedule.py)。[指派](../tasks/daily/assignment.py)选定站点、清单和模式。[制品组装](../scripts/daily/batch_inputs.py)按来源独立选包、校验、缓存并锁定本批输入。只有可信定时、非预检、非试跑的 Nightly 批次会等包。A2 不补触发出包。
+2. **次序和资源**　`assigned` 等前一来源有结果再按清单推进。Wheel 超时只影响其消费者，独立的 Mooncake 组可以接着运行。默认 `ready` 允许先运行已就绪的来源。[批次执行](../scripts/daily/batch_cases.py)逐组预检、按需管理 Master、检查显存交接和释放。清理失败要保留原始错误和清理状态，下一组仍需通过自身的资源检查。
+3. **实际执行**　[matrix.submit](../scripts/daily/matrix.py)经[宿主机 Docker](../scripts/run-a2-docker-daily.sh)进入[容器](../scripts/run-daily.sh)。Script 走 `cli.mjs run script`，按序执行且不访问决策网关。DSH 走 [run-dsh.mjs](../scripts/daily/run-dsh.mjs) 逐步决策。两者都使用冻结任务图，经 [dispatch.sh](../tasks/daily/dispatch.sh) 与 [dispatch.py](../tasks/daily/dispatch.py) 调度，使用同一会话保留进程、写入来源及重启后的回读证据。
+4. **收尾和验收**　[宿主机收尾](../scripts/daily/finalize.py)、即时收集和[归档复核](../scripts/daily/case_evidence.py)共用[样本检查](../scripts/daily/report_checks.py)。即时运行和归档复核还会逐次核对实际引擎参数。按批次在原站点运行 `python3 daily.py report --batch "$batch_id" --verify --service`，将 `batch_id` 设为实际批次号，例如 `batch.b08b6jzm`。
 
-1. 从北京时间调度、`kvclient-daily.timer` 和 `kvclient-daily.service` 查到 [nightly.py](../scripts/daily/nightly.py) 的业务日期、站点指派、用例顺序和编排模式。
-2. 跟踪制品选择、缓存复用、镜像和权重预检、资源锁及显存交接，再查 [Docker 宿主入口](../scripts/run-a2-docker-daily.sh)和[容器内编排](../scripts/run-daily.sh)实际传入的参数。
-3. 核对[任务入口](../tasks/daily/dispatch.sh)的下载、安装、启动、写入、重启、回读和清理。跟踪失败隔离、资源释放、批次汇总、归档和 `daily.py report --verify --service`，分开核对每日结论、通知和 RC 放行条件。
+**正式定时验收要分别核对三项。** [报告复核](../scripts/daily/batch_view.py)可以验证一份如实记载失败的报告，[服务复核](../scripts/daily/service_review.py)也会单独列出定时器证据。
 
-| 待核查的变更 | 需要查清的问题 |
-|---|---|
-| 新增用例 | 分别试验复用已有能力和首次引入新能力。列出用例目录、套件、站点指派、镜像及适配代码各需改什么，区分独立试跑与正式启用。 |
-| 停用或删除用例 | 分开检查移出每日清单和删除定义。核对其他站点、引用关系、共享制品与历史报告，验证删掉一组不会误删其他组依赖或自动放宽放行条件。 |
-| 替换用例 | 对比保留原编号与换新编号，核对模型、引擎、连接器、制品、断言及顺序。如何区分新旧证据、避免沿用错误缓存并回退？ |
-| A5 → A2 → A3 | 保持用例和模式不变，逐站点核对调度、制品目标与兼容性、驱动和镜像、模型路径及量化、卡型和并行配置、资源预算。区分配置差异、缺失能力和待实测项。[A3 目前为部署模板](../environments/a3.yaml)。 |
-| Script → DSH | 固定站点、用例和制品，追踪 `mode` 与指派 `strategy` 的生效规则，核对 DSH 可执行文件、模型网关、凭据和超时。对照脚本顺序与 DSH 逐步决策、依赖、重试及失败处理。网关不可用应记录未完成，核对两种模式使用相同的业务判据。 |
-| FAKE → 真实盘框 | 固定用例、硬件和编排模式，按[存储后端解耦方案](#存储后端解耦)核对制品能力、站点配置、容器挂载、实际读写和归档复核。 |
+- 触发记录与目标业务日相符，`trial=false`、`serviceJournal=true`、`timerJournal=true`。没有批次先查调度日志，手工启动不能证明定时触发。
+- 启用清单和执行顺序符合策略，`status=verified`、`caseStatus=passed`，功能和释放证据覆盖全部启用组。
+- `service.result=passed`、`serviceExitCode=0`。通知、恢复演练和 RC 放行单独判断。
 
-**后续交付**　每次只改变一个条件，按“场景、执行阶段、实际修改的文件和字段、修改原因、可复用部分、验收证据、回退方式”列出对照表。区分离线预览、模拟验证和真机通过。先评审变更范围，再决定是否重构。
+### 变更与回退对照
+
+| 场景与阶段 | 修改位置与原因 | 可复用部分 | 验收与回退 |
+|---|---|---|---|
+| 复用已有能力，独立试跑 | 新建 `testcases/kvclient/TC-xx/case.yaml` 和说明，`id` 与目录相同。按需提供题库或附加断言 | 继承 [suite.yaml](../testcases/kvclient/suite.yaml) 的场景、已有连接器、资源绑定和工作流 | 用 `daily.py plan --case TC-xx` 对比本次与正式清单。指定用例试跑标为 trial，撤销新目录即可。仅增加目录不会自动排期 |
+| 启用、调序、停用 | **只改一处有效来源**。有指派表改站点行的 `cases`，无指派表且站点有显式清单改站点 `enabled_cases`，其余改套件 `enabled_cases`。必须保留非空清单 | 继续使用已就绪的镜像、模型和制品。若需严格保序，站点设 `execution_order: assigned` | 对比 `scheduledCases`、`enabledCases`、`executionOrder`。还原原清单与顺序。[站点升级器](../scripts/daily/tc02_site.py)的 `--site-plan` 会拒绝停用旧组或覆盖已有资源，不能把它当成删除或跨环境命令 |
+| 删除定义 | 先停用，再核对各站点、指派、`groups.yaml`、套件及 [放行规则](../config/release.yaml) 中对编号的引用，最后删除目录 | 保留共享模型、镜像、制品、场景与历史归档。删除不自动放宽 RC | 新计划无悬空引用，旧批次按冻结快照复核。缺少必选组时保持门禁缺项。回退时先恢复定义，再恢复清单 |
+| 替换同编号或换编号 | 语义不变时修改该组场景、数据或判据。覆盖目标变化时建议用新编号并在原位置替换。更换资源时同时核对实际引用该别名的其他组 | 相同摘要的制品可以复用，每次运行重新取证。站点共享别名冲突时独立绑定 | 核对 `planSha256`、`deploymentSha256`、制品锁和新 run ID。旧批次不能充当新结果。回退定义和对应资源、清单 |
+| 首次引入运行能力 | 将镜像、设备预算和已支持的 `engine_options` 放在 [环境](../environments/) 与 [绑定](../environments/bindings.yaml)。新参数类型、依赖或互斥条件才扩展[引擎适配器](../tasks/daily/engine_adapters.py)。新传输方式需在[连接器契约](../tasks/daily/connector_adapters.py)登记启动设置、采集与完成判据 | 沿用任务图、编排和批次服务。公共代码不按 TC 编号分支 | 用实际启动参数、完成回调和错误样本验两次启动。回退到配套的配置、镜像和适配器版本，保留原证据 |
+| A5 → A2 → A3 | 分别使用站点 `environment`、`models` / `checkpoints`、`images`、`resources` 和对应环境配置。核对时间源、取包目标、ARM64、驱动、镜像、量化、显存和等待预算 | 同一用例定义跨站点复用。[A2 模板](../config/a2-site.json)默认 TC-02，Script、共享八卡。[A3](../environments/a3.yaml)仅为部署模板 | 对比下表和[迁移清单](a2-external-daily-review.md)，先独立试跑，再验真实定时。回退本站配置，不能套用另一机型的镜像或校时偏差 |
+| Script ↔ DSH | 无指派表时改站点 `mode`，有指派表时改 `strategy` 并消除显式 `mode` 冲突。DSH 需可执行文件、网关、模型和凭据，并核对超时 | 保持用例、设备、制品和验收不变。两种模式分别记录顺序或决策、依赖与清理 | 对比 `caseDefinitionsSha256`、`deploymentSha256` 相同而 `configurationSha256` 不同。拒绝非法动作，网关失败不自动降级。恢复原策略后另起一批 |
+| FAKE → 真实盘框 | 单列[存储后端评审](#存储后端解耦)。需确认制品能力、站点参数、挂载和真实 I/O 证据 | 可复用场景与批次生命周期 | 本轮只验证 FAKE。真实盘框未接入，保留现有 FAKE 基线 |
+
+### 已复现的问题和处理
+
+| 优先级 | 离线反例与影响 | 实现与验证 |
+|---|---|---|
+| P0 误判通过 | 删除权重格式字段后，错误的 Mooncake 分层回调曾被接受。HiCache 和直接预取错配、重复配置键、用数字冒充布尔值也可能漏检 | 用引擎、连接器、逐层标志和传输方式选择采集器。两个启动阶段独立读取实际 argv，按类型核对传输配置并拒绝混用。直接预取要完成，只有提交信号不通过。分层范围还要核对日志字节区间。[七条路径交叉测试](../tests/test_transfer_review.py) |
+| P0 证据缺失 | 写入两对象，回读前少了一件，单凭访问对象子集仍可过关。相同指标和标签先报错后报零，后值可覆盖前值 | [探针](../tasks/daily/case_probe.py)和[回放](../scripts/daily/report_checks.py)复用[取证规则](../tasks/daily/cache_evidence.py)。第 2 版按动作、题号和写入来源复算快照增量和阈值。写入新增对象须全部留存至回读前，实际访问可为非空子集。拒绝重复序列、计数器回退、缺少必要正增量和错误计数。不同 rank 独立聚合 |
+| P0 动态并行度 | 冻结计划未固定 TP 时，八卡加载不能只凭一张卡的逐层回调通过。重启时附加未声明的 DP 也会改变实际布局 | 校验物理卡不重复、逻辑编号连续、卡数和 TP/DP 为正整数、TP × DP 等于卡数，收集与归档再核对主机观测。将核准的 TP 传给复核副本，保留冻结计划原摘要。[动态并行与隔离测试](../tests/test_daily_assembly.py) |
+| P1 环境绑定与隔离 | 模型绑定损坏曾影响同引擎其他组。显式并行度、传输模式、量化、权重目录等可能被覆盖 | [计划编译](../tasks/daily/plans.py)先匹配适用范围，再核对最终值。A5 开启 `require_bound_profiles`，匹配后缺少配置会拒绝该组。未匹配的新模型仍使用引擎默认值。无法识别模型的绑定会影响该引擎，整份配置无法解析仍会阻止组装。[配置反例](../tests/test_harness_boundaries.py) |
+| P1 重复维护 | 同一批 NPU 变量曾在 Python 校验和 Bash 透传中各维护一次 | [npu_policy.LAUNCH_ENV](../tasks/daily/npu_policy.py)统一 17 项，宿主脚本只读名称，读取失败、空输出、非法名称均在 Docker 启动前退出。代理、制品和 DSH 的传递范围独立保留。[两种模式与三种初始化方式](../tests/test_daily_host.py) |
+
+**兼容和回退**　旧套件若在 TC-02 显式写死 `expert_parallel: true`，与 A5 的关闭要求冲突时会被拒绝。允许环境决定时去掉该显式字段，保留套件默认值，核对 A2 开启、A5 关闭。确有强制 EP 要求的用例应选兼容配置。第 2 版证据缺失不能降级为通过。仅留汇总的旧版报告保留旧校验能力，未知版本拒绝。回退代码时同时回退新增环境字段，保留历史计划与报告。原有放行范围不变，Wheel 仍要求 TC-01、TC-02、TC-05，并另受星期、编排模式和其他门禁约束。
+
+### 离线实测和未验证项
+
+2026-12-28 在隔离 Linux 环境对比基线 `3a2d8be` 与实现 `52b6c69`。逐站点对照五组用例，15 份用例计划摘要均未变化，首启和重启共 30 组传输参数及关联环境变量均一致。对照的是程序生成值，不包含硬件执行。
+
+| 离线输入 | Script 和 DSH 两次预览的共同结果 | 到机前不能确认的项目 |
+|---|---|---|
+| A2 站点模板，Nightly | 只选 TC-02，TP8/DP1，`native_layers`，`imagePinConfigured=false` | 需填写 `images.minimax`、核对当日 A2 包、驱动、模型、显存和服务权限 |
+| A5 历史四组清单，Nightly | TC-01 至 TC-04 依次为 `block`、`native_layers`、`ranges`、`direct_prefetch`，四个镜像均已固定 | 未在本版重新跑 A5，未核对 12 月 28 日批次的最终结论 |
+| A3 模板，临时选同四组，清空 A5 路径与镜像 | 预览退出 2。Nightly 未配置 A3 目标，TC-01、TC-02 报错。TC-03、TC-04 仍生成 `layer`、`hicache` 计划 | 缺少机型制品和站点实证。A2 临时选择相同四组也会改变后两组取证路径 |
+
+- 运行 `bash scripts/check-daily-offline.sh --dsh`，Python 643 项、Node 17 项全部通过。Script 本地回环 11 步，DSH 模拟网关分别 7、12 次决策。未访问真实网关、占用 NPU、发布制品或改变调度。
+- [同规格新增测试](../tests/test_harness_boundaries.py)在副本中只增加 TC-90 目录并指派，复用原模型、镜像与流程。[替换与删除测试](../tests/test_daily_assembly.py)更改同编号定义时，仅该组计划摘要变化，仍可命中同一包。改用新编号、删除原定义后，原批次仍能复核，RC 必选组保持不变。
+- 宿主机每次启动容器前用已有的 Python 读取一次变量名单。复核按题读取本地指标与对象清单，分层日志按记录区间读取。未新增模型启动、网络请求或占卡等待。大题库耗时未在真机量测。[资源锁](daily-assembly-review.md#资源锁遗漏问题)、[校时故障](#外部校时失败导致看护漏跑)和真实存储仍分别跟踪。
 
 ### 外部校时失败导致看护漏跑
 
