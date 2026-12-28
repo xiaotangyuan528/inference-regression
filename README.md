@@ -1,6 +1,6 @@
 # 推理回归测试框架原型
 
-**A5 四用例每日看护**　[升级与核验](docs/a5-ucm-daily.md#正式四用例站点) · [正式清单](config/sites/a5-daily.json) · [北京时间排期](docs/beijing-schedule.md)。Script 依次运行 TC-01 → TC-02 → TC-03 → TC-04。前两组共用一份当日 Wheel，后两组共用已核对的 Mooncake 插件，各自管理 Master。[12 月 26 日 13:00 正式批次](docs/daily-harness-design.md#四用例正式定时结果)已通过。当前版本的 A5 排期为每天北京时间 03:00。
+**A5 四用例每日看护**　[升级与核验](docs/a5-ucm-daily.md#正式四用例站点) · [正式清单](config/sites/a5-daily.json) · [北京时间排期](docs/beijing-schedule.md)。Script 依次运行 TC-01 → TC-02 → TC-03 → TC-04。前两组共用一份当日 Wheel，后两组共用已核对的 Mooncake 插件，各自管理 Master。[12 月 26 日 13:00 正式批次](docs/daily-harness-design.md#四用例正式定时结果)已通过。A5 正式站点当前安排在每天北京时间 09:40。
 
 **A5 双用例兼容配置**　[追加 TC-01 或首次安装](docs/a5-ucm-daily.md) · [站点配置](config/a5-ucm-site.json)。先运行 MiniMax 逐层读写，再运行 DeepSeek 整 Block 读写，每批只取一份 A5 Nightly Wheel。[查看进度](docs/a5-ucm-daily.md#查看当前进度) · [确认账号取包](docs/nightly-wheel.md#验证最近一批是否用了站点令牌) · [北京时间排期](docs/beijing-schedule.md)。
 
@@ -10,7 +10,7 @@
 
 **A5 首次安装**　使用下载并核对过的 Release 安装器，执行 `python3 install.py --nightly --environment a5 --mode script --notify off --import-https-proxy-if-set`。新装、升级共用同一份归档和框架提交，默认不启用定时器。历史 rc13 已在 A5 手动验证写入 4/4、回读 6/6，参见[问题复盘与证据](docs/tc02-a5-trial.md)。
 
-**已安装站点**　执行 `python3 install.py --upgrade --nightly` 沿用模型、镜像和编排策略。安装或升级后，用 `bash /opt/inference-regression/deploy/daily/tc02.sh manual` 手动试跑，或按[定时部署说明](docs/tc02-a5-nightly.md#从手动联调到每日运行)核对时钟并启用北京时间 03:00 的定时器。`python3 /opt/inference-regression/daily.py report --verify --service` 核对归档和触发来源。指定 RC 复验见[升级说明](docs/tc02-download.md#更新已有站点)。
+**已安装站点**　执行 `python3 install.py --upgrade --nightly` 沿用模型、镜像和编排策略。安装或升级后，用 `bash /opt/inference-regression/deploy/daily/tc02.sh manual` 手动试跑，或按[定时部署说明](docs/tc02-a5-nightly.md#从手动联调到每日运行)核对时钟。新站点的原生日历默认北京时间 03:00。已启用补偿调度的 A5 请按[现有站点说明](docs/beijing-schedule.md)核对时间。`python3 /opt/inference-regression/daily.py report --verify --service` 核对归档和触发来源。指定 RC 复验见[升级说明](docs/tc02-download.md#更新已有站点)。
 
 **A2 已部署站点**　[升级 .5、.6、.7](docs/tc02-download.md#更新已有站点) · [配置代理、通知和下载证书](docs/tc02-download.md#已有站点的通知代理和证书)。新装默认关闭通知，原站点保留原设置。
 

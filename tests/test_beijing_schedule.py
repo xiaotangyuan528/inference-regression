@@ -183,6 +183,15 @@ class Host(unittest.TestCase):
         self.assertEqual(self.helper.read_bytes(), clock.unit_text(self.root, self.site, requested))
         self.assertEqual(clock.route(now, 28796, clock.last_day(), running=True)[1], expected)
 
+    def test_switch_to_0940_retains_previous_receipt_and_skips_missed_window(self):
+        at = DUE.replace(hour=9, minute=40)
+        self.switch_a5("03:00", "09:40", at - timedelta(seconds=96), at)
+        self.assertEqual(clock.LAST, self.state / "last-dispatch-0940")
+        self.assertEqual(clock.check_day(at, 28794).strftime("%H:%M:%S"), "17:39:54")
+        self.assertEqual(clock.target(at + timedelta(minutes=4, seconds=59), running=True), at)
+        self.assertEqual(clock.target(at + timedelta(minutes=5), running=True), at + timedelta(days=1))
+        self.assertEqual(clock.target(at, DAY, running=True), at + timedelta(days=1))
+
     def test_afternoon_acceptance_is_independent_of_morning_receipt(self):
         at = DUE.replace(hour=13, minute=0)
         self.switch_a5("03:00", "13:00", at - timedelta(minutes=42), at)

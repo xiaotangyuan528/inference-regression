@@ -1,6 +1,6 @@
 # 核心功能每日构建守护 Harness 方案与进展
 
-更新于 2026-12-26 · [用例清单与接入规范](../testcases/README.md) · [A2 部署与验收](nightly.md) · [A5 联调记录](tc02-a5-trial.md) · [其余四组的 A2 权重选择](a2-model-feasibility.md) · [历史验证记录](daily-evidence-history.md) · [框架解耦审查与实施清单](daily-decoupling-review.md)
+更新于 2026-12-28 · [用例清单与接入规范](../testcases/README.md) · [A2 部署与验收](nightly.md) · [A5 联调记录](tc02-a5-trial.md) · [其余四组的 A2 权重选择](a2-model-feasibility.md) · [历史验证记录](daily-evidence-history.md) · [框架解耦审查与实施清单](daily-decoupling-review.md)
 
 ## 01 目标与当前进展
 
@@ -8,7 +8,7 @@
 |---|---|
 | **目标** | 1. 每日使用最新源码对应的候选包验证 KV Client 核心功能，失败时可定位到版本、请求和步骤。<br>2. 在已有执行能力内，新增、停用或删除用例只改测试目录。不同环境复用同一套调度、执行、验收和归档机制。 |
 | **进展** | A5 [正式定时服务](#四用例正式定时结果)已跑通 **4/5 组**。12 月 26 日 13:00 的 Script 批次 `batch.b08b6jzm` 按 TC-01 → TC-02 → TC-03 → TC-04 串行执行。Wheel 和 Mooncake 均命中缓存，四组功能与资源释放复核通过。当天 03:00 的双用例批次 [`batch.cz2vrkrz`](a5-ucm-daily.md#2026-年-12-月-26-日自动补包与去重)还验证了缺包自动补触发与去重。通用套件仍默认仅跑 TC-02。 |
-| **排期** | A5 已[恢复每天北京时间 03:00](#恢复每天北京时间-0300)，保留四组及顺序。现场已确认下次目标为 12 月 27 日 03:00。TC-05 尚未启用。 |
+| **排期** | A5 [每天北京时间 09:40](beijing-schedule.md)，保留四组及顺序。12 月 28 日已触发并启动 TC-01。TC-05 尚未启用。 |
 | **待决策** | [A2 与 A5 能否共用一个 Wheel](#a2-与-a5-能否共用一个-wheel)。建议先验证同包兼容性与性能，再决定是否统一。 |
 | **待梳理** | [从定时触发到验收的变更范围](daily-decoupling-review.md#从定时触发到验收的变更范围)。以 TC-04 接入为例，逐项核对用例新增、删除与替换，A5 → A2 → A3 环境切换，以及 Script → DSH 所需的修改和验收证据。尚未确定改造方案。 |
 | **待实际验证** | [资源锁遗漏问题](daily-assembly-review.md#资源锁遗漏问题)共三项，涉及异常退出后的残留资源、锁冲突等待与重试、持锁状态查询。待 A5 现场验证后再决定是否处理。 |
@@ -62,7 +62,17 @@
 
 离线回归通过 624 项 Python 测试、17 项 Node 测试、Script 本地 11 步、DSH 模拟网关 7 和 12 次决策。隔离 Linux 中分别通过 `update-tc02.pyz` 和 `install.py --upgrade` 从 `4d912e1` 升级，模拟系统服务与设备，核对旧时段登记保留、次日 03:00 排期、四组同批执行和版本回滚。
 
-A5 现场于北京时间 2026 年 12 月 26 日 14:19 通过 `--site-plan a5-daily` 升级到 `52c8c5b`，四组成品镜像与模型均通过核对。Script 顺序仍为 TC-01 → TC-02 → TC-03 → TC-04，通知关闭。`apply-a5` 完成调度备份并返回 `BEIJING_TIMER=waiting Beijing 03:00 target 2026-12-27T03:00:00+08:00`。主机当时快 28,794 秒，预计显示 10:59:54。该输出确认排期生效。12 月 27 日的运行结果须在执行后通过[正式批次报告](a5-ucm-daily.md#正式四用例站点)核对。
+A5 现场于北京时间 2026 年 12 月 26 日 14:19 通过 `--site-plan a5-daily` 升级到 `52c8c5b`，四组成品镜像与模型均通过核对。Script 顺序仍为 TC-01 → TC-02 → TC-03 → TC-04，通知关闭。`apply-a5` 完成调度备份并返回 `BEIJING_TIMER=waiting Beijing 03:00 target 2026-12-27T03:00:00+08:00`。主机当时快 28,794 秒，预计显示 10:59:54。当时仅确认了排期。
+
+#### 12 月 28 日切换至北京时间 09:40
+
+12 月 27、28 日 03:00 触发窗口内，`kvclient-beijing-clock.service` 日志均记录可信校时失败。上次登记日为 `20261226`，两次均未生成正式批次。日志无法区分代理、网络、证书或时间响应异常。
+
+12 月 28 日 09:38:24，A5 在框架 `52c8c5b` 上单独[切换补偿调度](beijing-schedule.md)。主机当时快 28,794 秒。09:40 已记录 `DISPATCHED=20261228`，下次目标为 12 月 29 日 09:40。正式服务通过 GitHub 身份核验，选中[当天构建](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/52175962396)的 A5 Wheel，源码 `918769fdac873e0a9e289afa08d510d44660b0e3`。
+
+Script 批次 `batch.8o1ep32o` 的报告位于 `/home/kvclient-daily/2026-12-28/daily-094000-8o1ep32o/summary.json`，TC-01 运行 ID 为 `8edce151-dff4-42c4-ae3b-c631a6e8ebc4`。现场已确认启动，四组最终结果待核对。
+
+离线预览仍按 TC-01 → TC-02 → TC-03 → TC-04 执行。Linux 回归通过 625 项 Python 测试（含 23 项调度测试）、17 项 Node 测试、Script 本地流程和 DSH 模拟网关。A5 使用 Script，未在现场运行 DSH。
 
 #### 四用例版部署记录
 

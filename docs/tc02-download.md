@@ -79,7 +79,7 @@ A2 将末行的 `a5` 改为 `a2`。A5 默认从 `/home/models`、A2 从 `/data/m
 
 ## 更新已有站点
 
-A5 已安装北京时间补偿服务的站点若要从 11:10 恢复到 03:00，请先等本次任务结束，再按[排期升级说明](https://github.com/xiaotangyuan528/inference-regression/blob/tc02-a2-20261226.3/docs/beijing-schedule.md)操作。保留原账号、站点、镜像、权重和用例顺序，无需使用下文固定 RC 的选项。
+A5 正式站点沿用已启用的北京时间补偿服务，每天 09:40 执行。升级后先[核对实际排期](beijing-schedule.md)，避免重复启用默认的 03:00 定时器。
 
 已有版本先核对[可直接升级的提交列表](https://github.com/xiaotangyuan528/inference-regression/blob/tc02-a2-20261226.3/config/upgrade-bases.json)。常规更新用 `python3 install.py --upgrade`。如需同时迁移模型或指定候选版本，再下载 [update-tc02.pyz](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261226.3/update-tc02.pyz)。默认保留模型路径、镜像、服务单元和定时器。要改模型位置可传 `--model`。升级前会校验原版本、站点和模型，服务运行中或工作区有未提交改动时停止。下例用于保留旧候选渠道，会将站点固定到 rc16、关闭通知并调用系统服务一次。只更新框架时，去掉 `--notify off --pin-wheel 0.1.0rc16 --run`。
 

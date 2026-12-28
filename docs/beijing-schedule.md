@@ -1,21 +1,30 @@
 # 每日看护的北京时间排期
 
-## A5 现有站点恢复每天北京时间 03:00
+## A5 现有站点每天北京时间 09:40
 
-[13:00 四组正式批次](daily-harness-design.md#四用例正式定时结果)通过后，保留四组和执行顺序。已启用 `kvclient-beijing-clock.service` 的站点先确认当批已结束。使用 root 下载并校验[同版升级包](tc02-download.md#更新已有站点)，在下载目录执行以下命令。
+[正式四用例站点](a5-ucm-daily.md#正式四用例站点)沿用 `kvclient-beijing-clock.service`。先用 `systemctl show kvclient-beijing-clock.service -p ActiveState -p StatusText` 查看排期。若服务已是 `active` 且显示 `Beijing 09:40 target`，无需重新应用。
+
+### 从 12 月 26 日版的 03:00 切换
+
+仅适用于已安装补偿服务的 A5。确认看护和联调空闲后，用 root 执行。下列命令从[已安装的框架](tc02-download.md#更新已有站点)生成一份与[仓库调度脚本](../deploy/daily/beijing_schedule.py)摘要一致的副本，用它调用 `apply-a5`。直接用 12 月 26 日版安装目录中的旧脚本执行 `apply-a5` 会切回 03:00。
 
 ```bash
-/usr/bin/python3 -I -B update-tc02.pyz --site-plan a5-daily &&
-/usr/bin/python3 -I -B -u /opt/inference-regression/deploy/daily/beijing_schedule.py apply-a5
+(
+set -euo pipefail
+umask 077
+mkdir -p /home/kvclient-daily/packages
+cd "$(mktemp -d /home/kvclient-daily/packages/clock.XXXXXXXX)"
+sed 's/^A5_TIME = "03:00"$/A5_TIME = "09:40"/' /opt/inference-regression/deploy/daily/beijing_schedule.py > beijing_schedule.py
+echo 'af9a4a802216e1202f229d9095c1efb1570f81a7a090fbb137727eec18e3873c  beijing_schedule.py' | sha256sum -c -
+/usr/bin/python3 -IBu "$PWD/beijing_schedule.py" apply-a5
+)
 ```
 
-从 13:00 切回 03:00 需要执行两行。若补偿服务已经按 03:00 等待，升级清单后用 `status` 核对目标即可。
+保留 `CLOCK_BACKUP`，核对 `BEIJING_TIMER=waiting Beijing 09:40 target` 和下次日期。此操作只重启补偿服务，保留整机时间、原有账号和用例顺序。09:40 的调度登记单独写入 `last-dispatch-0940`。到点后查[当批结果](a5-ucm-daily.md#查看当前进度)和[账号认证](nightly-wheel.md#验证最近一批是否用了站点令牌)。
 
-第一行升级框架并应用[正式四用例清单](a5-ucm-daily.md#正式四用例站点)，保留已有绑定与凭据。第二行用已安装的站点环境重新应用仓库里的 `A5_TIME`，只重启北京时间调度服务。没有补偿服务的新站点请走下方预览和启用步骤。
+### 网络依赖
 
-- 服务空闲和版本核对通过后，原调度器和单元文件备份在 `CLOCK_BACKUP`。新排期与预期不符时恢复备份。调度器分时段保留 03:00、11:10 和 13:00 的登记记录。
-- 在 2026 年 12 月 26 日下午应用时，预期为 `BEIJING_TIMER=waiting Beijing 03:00 target 2026-12-27T03:00:00+08:00`。若主机仍快 28,795 秒，主机预计显示 10:59:55。其他日期请核对下一个北京时间 03:00。
-- 应用排期不改整机时钟、不触发推理，也无需重新输入现有令牌。看到等待状态只能确认已排期。到点后请查[本批结果](a5-ucm-daily.md#查看当前进度)和[账号认证](nightly-wheel.md#验证最近一批是否用了站点令牌)。
+调度服务和看护服务启动时各自从 `/etc/ucm-daily/daily.env` 读取代理。SSH 终端里的 `export` 不会更新这些服务。若代理由另一台电脑直接提供，那台电脑和代理端口必须保持可用。若通过 SSH 反向转发访问，还需保持对应的 SSH 连接。仅校准主机时间不会停用已安装的补偿服务。切回原生日历前要核对时段，当前模板为 03:00。
 
 ## 新装或尚未启用的站点
 
@@ -61,6 +70,6 @@ journalctl -u kvclient-beijing-clock.service -n 20 --no-pager -o cat
 journalctl -u kvclient-daily.service -n 150 --no-pager -o cat | grep -E 'BATCH_REPORT=|NIGHTLY=|Running TC-|RUN_ID=|DAILY_STATUS=|批次未完成'
 ```
 
-补偿日志的 `DISPATCHED` 只表示定时器已启动。请核对同一批次的 Wheel、两个用例的执行结果及 `DAILY_STATUS=passed`。主机时钟偏差仍会反映在日志时间上。
+补偿日志的 `DISPATCHED` 只表示定时器已启动。请核对同一批次的制品、全部启用用例的执行结果及 `DAILY_STATUS=passed`。主机时钟偏差仍会反映在日志时间上。
 
 暂停补偿模式用 `/usr/bin/python3 -I -B beijing_schedule.py disable`，不终止推理。暂停原日历模式用 `systemctl disable --now kvclient-daily.timer`。主机校准后，补偿服务会继续按北京时间计算。若要切回原日历，等本轮结束后先停用补偿服务，再依次执行 `plan`、`enable`。
