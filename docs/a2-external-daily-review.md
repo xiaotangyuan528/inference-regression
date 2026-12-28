@@ -24,11 +24,29 @@
 
 ## 出包和调度
 
-[出包工作流](https://github.com/xiaotangyuan528/unified-cache-management/blob/a9951ac8a41e6a9eff0492b3c1bf805f82eae8c5/.github/workflows/kvclient-wheel.yml#L187-L197)读取 UCM 官方 `develop`，在个人 Fork 构建和发布。北京时间 02:00 的计划每次由 `KVCLIENT_NIGHTLY_CHIP` 选择一种机型。两种包均为 Linux ARM64、CPython 3.12、FAKE，构建基线 CANN 9.1.0。UCM 均开启 PIN，KV Client 在 A2 开启、A5 关闭。[取包规则](../tasks/daily/nightly_contract.py)分别匹配 `+develop` 与 `+develop.a5`。
+[本次出包工作流](https://github.com/xiaotangyuan528/unified-cache-management/blob/1ec4d331126f4f7521dd69a85cd02a628b813da0/.github/workflows/kvclient-wheel.yml)读取 UCM 官方 `develop`，在个人 Fork 构建和发布。该版本为两种机型分别声明了定时入口，实际触发与发布仍需查运行记录。两种包均为 Linux ARM64、CPython 3.12、FAKE，构建基线 CANN 9.1.0。UCM 均开启 PIN，KV Client 在 A2 开启、A5 关闭。[取包规则](../tasks/daily/nightly_contract.py)分别匹配 `+develop` 与 `+develop.a5`。
 
 - **历史包可核验。** [12 月 23 日 A2 第 2 版](https://github.com/xiaotangyuan528/unified-cache-management/releases/tag/kvclient-nightly/develop-20261223-2)由[手动工作流](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51230180636)生成。重新核对标签、构建成功记录、三份附件、摘要和 Wheel 内 425 个条目均通过，未安装。12 月 25 日的 [A2 preview](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51773403060) 不属于 Nightly。
-- **选包结果。** 12 月 28 日查询[公开 Release 列表](https://github.com/xiaotangyuan528/unified-cache-management/releases)，用[实际选包器](../scripts/daily/nightly_wheel.py)回放当时可见的全部 20 条记录。12 月 24 至 28 日逐日能选到 A5，A2 五天都返回 `MissingNightly`。A2 仅查询、等待及校验，不能补触发，不能回退旧包。TC-03、TC-04 使用固定的 Mooncake `0.1.0rc4` 插件。[按指派顺序运行](../scripts/daily/batch_inputs.py)时，前两组因等包超时记为未完成后，后两组仍可独立执行。
-- **建议两种机型每天分别出包。** 到机首测可由出包方手动选择 `target=nightly`、`chip=A2` 发布当日包，`daily_date` 留空。持续看护前让出包侧按机型和北京时间所属日期独立发布与去重。单改全局芯片变量会挪走 A5 的定时构建。A5 的[补包脚本](https://github.com/xiaotangyuan528/unified-cache-management/blob/1dc3d5763b3322e43687be36c51406c9931fba5a/.github/kvclient/dispatch_nightly.py#L219-L250)固定请求 A5，不能解决 A2 缺包。未变更工作流、仓库变量或凭据。
+- **选包时点。** 12 月 28 日早先的 20 条公开记录快照里，12 月 24 至 28 日均未选到 A2 包。本次手动构建完成后，[选包器](../scripts/daily/nightly_wheel.py)已选到当天 A2 第 2 版。A2 看护仅查询、等待及校验，不自行触发出包或回退旧包。若 Wheel 超时，[指定顺序](../scripts/daily/batch_inputs.py)下前两组记为未完成，固定插件就绪的后两组仍可执行。
+
+### 四组模拟批次
+
+2026-12-28 北京时间 19:33 手动触发 [A2 构建 52286225299](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/52286225299)，19:40 发布 [Nightly 0.1.0.dev20261228002+develop](https://github.com/xiaotangyuan528/unified-cache-management/releases/tag/kvclient-nightly/develop-20261228-2)。当日已有第 1 版，本次主动重建，未覆盖旧版。UCM 源码为 `1ae2085eac4ca3435413099687ed0616a1ba417a`，出包工作流为 `1ec4d331126f4f7521dd69a85cd02a628b813da0`。
+
+看护版本 `1f0a673fd6fc45b4e6c51caeef72425fd098dbbf`。隔离 Linux x86_64 环境模拟 timer 触发，运行正式服务的入口命令。两类制品均从空缓存实际下载并校验。前两组用 pip 跨平台安装同一 Wheel，后两组解包同一 Mooncake `0.1.0rc4`，各自使用独立的模拟 Master。Docker 命令、镜像、设备、权重、推理、连接器指标和回调由模拟器提供。Script CLI 和任务实际执行，两个独立引擎进程通过本地 HTTP 完成写入和重启回读，探针观察到文件访问。未运行 DSH 或在本地加载 ARM64 动态库。
+
+| 用例 | A2 采集方式 | 写入 | 回读 | 运行 ID |
+|---|---|---:|---:|---|
+| TC-01 | `block` | 5/5 | 6/6 | `c838d084-2577-47d8-b8ad-1442de9d46c7` |
+| TC-02 | `native_layers` | 4/4 | 6/6 | `228513bc-efa3-41b5-8ced-3db2cc3fb9f6` |
+| TC-03 | `layer` | 4/4 | 5/5 | `9cebbd26-7a17-479f-b29f-3b49ad4b8eef` |
+| TC-04 | `hicache` | 4/4 | 5/5 | `9a185acf-bf89-472b-b26b-d2b973a2270b` |
+
+首轮 `batch.flfist1y` 因模拟 vLLM 触发 ARM64 扩展导入、模拟 Docker 解析标签有误，批次未完成。修正模拟环境后，19:43 的 `batch.d5r26e9e` 按表中顺序完成 24 步，`caseStatus=passed`、`archiveStatus=written`、`serviceExitCode=0`。归档索引为 `2026-12-28/daily-194348-d5r26e9e/summary.json`，`execution.json` 的 SHA-256 为 `0749ec7f4dee67b88a72846229b69b7953e572ffb1bcce550523aa3a7253d749`。
+
+本地证据包 `A2-T1-T4-evidence.zip` 包含独立核对脚本、两轮摘要和第二轮的原始归档。压缩包 SHA-256 为 `c85342dae38d6185a7060d1a37065813ca893b055d8b956ccaf70f714c9faefd`。解压后用 Python 3.10 及以上版本运行 `python audit-simulation.py` 可离线核对。
+
+断网恢复到新环境后，`report --verify` 通过。在临时副本中分别移除 TC-02 回读报告、修改 TC-01 Wheel 一个字节，复核均返回 `incomplete`、退出码 2，恢复后再次通过。模拟触发会进入 `daily` 路径并记录 `trial=false`。缺少真实 systemd 日志，`--verify --service` 返回 `unconfirmed`。本批仅用于看护流程验证，不计入真机、定时、连续供包或 RC 验收。
 
 ### 站点容易漏配的三项
 
