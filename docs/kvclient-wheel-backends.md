@@ -2,13 +2,15 @@
 
 2026-12-22 · 决策已确认 · 双后端实施暂缓 · [每日看护总览](daily-harness-design.md)
 
+> 2026-12-28 补充。本文记录 HCCP KV-over-RoCE 的出包计划。若现场提供 NIDS 客户端或 HCOMM 服务，先查[真实盘框接口与验证步骤](kvclient-nids-storage.md)。这些路径可以独立评估，正式出包和站点计划保持不变。
+
 ## 1. 当前决定
 
 **现阶段只用 UCM 官方 `develop` 出包，蓝区只验证 KV Client＋FAKE。** `feature_26A_kvclient` 仍在测试。等其中的 HCCP KV-over-RoCE 实现合入官方 `develop`，再从合入后的提交构建同时支持 FAKE 和真实 ASU 盘框的 Wheel。
 
 | 阶段 | 出包侧 | 蓝区每日看护 | 绿区验证 |
 |---|---|---|---|
-| 现在 | 从 `develop` 取固定提交，交付含 FAKE 的 UCM＋KV Client Wheel | 下载并校验候选包。当前只启用 TC-02 | 可用同一包做 FAKE 联调，不能据此判定真实 ASU 通过 |
+| 现在 | 从 `develop` 取固定提交，交付含 FAKE 的 UCM＋KV Client Wheel | 通用套件默认 TC-02。[A5 正式清单](../config/sites/a5-daily.json)中 TC-01、02 使用 Wheel，TC-03、04 使用独立插件 | 可用同一包做 FAKE 联调，不能据此判定真实 ASU 通过 |
 | 合入后首次试包 | 保留 FAKE，增加 HCCP 传输实现，每个目标组合产出一份 Wheel | 不安装盘框算子，复跑原有 FAKE 用例 | 下载蓝区已测 Wheel，另取黄区配套算子，使用真实盘框验证 |
 | 双后端验收后 | 固化通过验证的构建参数和包清单 | 继续每天验证 FAKE | 按正式版本要求做端到端验证及 AISBench 评测 |
 
