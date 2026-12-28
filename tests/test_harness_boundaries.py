@@ -18,6 +18,7 @@ import matrix
 import plans
 import run_options
 import engine_adapters
+import transfer_fixture
 
 
 class SuiteCopy(unittest.TestCase):
@@ -63,6 +64,115 @@ class SuiteCopy(unittest.TestCase):
         self.assertEqual(legacy["profile"]["max_model_len"], 4096)
         self.assertNotIn("weight_format", legacy["profile"])
         self.assertNotIn("DEEPEP_HCCL_BUFFSIZE", legacy.get("launch_env", {}))
+
+    def test_strict_profile_binding_is_local_and_default_variant_keeps_the_mapping(self):
+        self.cfg.update(plans.read(ROOT / "config/sites/a5-daily.json"))
+        self.change("TC-03/case.yaml", tensor_parallel_size=8, variant="default")
+        status, plan = self.plan()
+        self.assertEqual(status, 0)
+        row = plan["cases"]["TC-03"]
+        self.assertEqual(row["evidenceCollector"], "ranges")
+        self.assertEqual(row["weightFormat"], "w8a8_mxfp8")
+        self.assertEqual(row["resourceProfile"], "environments/profiles/a5/profile.glm-flash-mooncake.yaml")
+        self.assertEqual(row["imageId"], self.cfg["images"]["vllm"])
+        read = plans.read
+
+        def broken(path, *args, **kw):
+            data = read(path, *args, **kw)
+            if path == ROOT / "environments/a5.yaml":
+                if fault == "missing":
+                    del data["profiles"]["glm-flash-mooncake"]
+                elif fault == "null":
+                    data["profiles"]["glm-flash-mooncake"] = None
+            if path == ROOT / "environments/bindings.yaml":
+                variants = data["vllm_ascend"]["variants"]
+                entry = next(x for x in variants if x["model"] == "GLM-5.3-Flash")
+                if fault == "ambiguous":
+                    variants.append(dict(entry, variant="default", tensor_parallel_size=8))
+                elif fault == "incomplete":
+                    del entry["profile"]
+                elif fault == "unknown-field":
+                    entry["profiel"] = "typo"
+                elif fault == "invalid-connector":
+                    entry["connector"] = "mooncak"
+                elif fault == "invalid-tp":
+                    entry.update(variant="default", tensor_parallel_size=8.0)
+            return data
+
+        for fault in ("missing", "null", "ambiguous", "incomplete", "unknown-field", "invalid-connector", "invalid-tp"):
+            with self.subTest(fault=fault), patch.object(plans, "read", side_effect=broken):
+                status, plan = self.plan()
+                self.assertEqual(status, 2)
+                self.assertEqual(set(plan["errors"]), {"TC-03"})
+                self.assertEqual(plan["cases"]["TC-04"]["evidenceCollector"], "direct_prefetch")
+                self.assertEqual(self.plan(cases=("TC-02",))[0], 0)
+
+    def test_profile_may_fill_but_not_override_explicit_case_requirements(self):
+        self.cfg.update(environment="a5", enabled_cases=["TC-03", "TC-04"])
+        path = self.suite / "TC-03/case.yaml"
+        original = plans.read(path)
+        for field, bad in (("transfer_mode", "typo"), ("transfer_mode", None), ("tensor_parallel_size", 4),
+                           ("npu_count", 4), ("quantization", "unknown"), ("reasoning_parser", "other"),
+                           ("expert_parallel", False), ("expert_parallel", 1),
+                           ("checkpoint", dict(original["checkpoint"], directory="other"))):
+            with self.subTest(field=field, bad=bad):
+                path.write_text(json.dumps({**original, field: bad}))
+                status, plan = self.plan()
+                self.assertEqual(status, 2)
+                self.assertEqual(set(plan["errors"]), {"TC-03"})
+                self.assertIn(field, plan["errors"]["TC-03"])
+        path.write_text(json.dumps(dict(original, transfer_mode="layerwise_ranges", tensor_parallel_size=8,
+                                        expert_parallel=True)))
+        self.assertEqual(self.plan()[0], 0)
+
+    def test_full_binding_cannot_drop_its_required_profile_and_silently_enable_ep(self):
+        self.cfg.update(plans.read(ROOT / "config/sites/a5-daily.json"))
+        read = plans.read
+
+        def missing(path, *args, **kwargs):
+            doc = read(path, *args, **kwargs)
+            if path == ROOT / "environments/bindings.yaml":
+                entry = next(x for x in doc["vllm_ascend"]["variants"] if x.get("image") == "minimax")
+                del entry["profile"]
+            return doc
+
+        with patch.object(plans, "read", side_effect=missing):
+            status, plan = self.plan()
+        self.assertEqual(status, 2)
+        self.assertEqual(set(plan["errors"]), {"TC-02"})
+        self.assertIn("profile", plan["errors"]["TC-02"])
+
+    def test_explicit_expert_parallel_checks_the_final_choice_after_environment_overrides(self):
+        # MiniMax has a binding default of true and an A5-specific override of false.
+        self.cfg.update(enabled_cases=["TC-02", "TC-03"])
+        for env, required in (("a2", True), ("a5", False)):
+            self.cfg["environment"] = env
+            with self.subTest(env=env):
+                self.change("TC-02/case.yaml", expert_parallel=required)
+                status, plan = self.plan()
+                self.assertEqual(status, 0)
+                self.assertIs(plan["cases"]["TC-02"]["expertParallel"], required)
+                self.change("TC-02/case.yaml", expert_parallel=not required)
+                status, plan = self.plan()
+                self.assertEqual(status, 2)
+                self.assertEqual(set(plan["errors"]), {"TC-02"})
+                self.assertIn("expert_parallel", plan["errors"]["TC-02"])
+
+    def test_controller_switch_preserves_evidence_but_station_can_select_another_collector(self):
+        self.cfg.update(enabled_cases=["TC-01", "TC-02", "TC-03", "TC-04"])
+        for env in ("a2", "a3", "a5"):
+            routes = ["ranges", "direct_prefetch"] if env == "a5" else ["layer", "hicache"]
+            previews = []
+            for mode in ("script", "dsh"):
+                self.cfg.update(environment=env, mode=mode)
+                status, plan = self.plan()
+                self.assertEqual(status, 0)
+                self.assertEqual([plan["cases"][key]["evidenceCollector"] for key in plan["enabledCases"]],
+                                 ["block", "native_layers", *routes])
+                previews.append(plan)
+            for key in ("caseDefinitionsSha256", "deploymentSha256", "cases"):
+                self.assertEqual(previews[0][key], previews[1][key])
+            self.assertNotEqual(previews[0]["configurationSha256"], previews[1]["configurationSha256"])
 
     def test_new_case_inherits_engine_without_model_or_connector_binding(self):
         # Inject an engine default to check that the base is not copied into case definitions.
@@ -321,10 +431,11 @@ class SuiteCopy(unittest.TestCase):
         out.mkdir()
         for name, flag in (("TC-01","--tensor-parallel-size"),("TC-05","--tp-size")):
             plan = dict(plans.definition(name), tensor_parallel_size=8)
+            transfer = transfer_fixture.transfer_args(plan, out)
             for stage in ("write","readback"):
-                (out/(stage+"-engine-argv.json")).write_text(json.dumps([flag,"8"]))
+                (out/(stage+"-engine-argv.json")).write_text(json.dumps([flag,"8", *transfer]))
             case_evidence.verify_engine_args(self.tmp, plan)
-            (out/"readback-engine-argv.json").write_text(json.dumps([flag,"4"]))
+            (out/"readback-engine-argv.json").write_text(json.dumps([flag,"4", *transfer]))
             with self.assertRaisesRegex(ValueError,"并行"):
                 case_evidence.verify_engine_args(self.tmp, plan)
 

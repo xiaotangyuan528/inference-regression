@@ -27,7 +27,9 @@ import service_review
 import batch_view
 import tc02_site
 import w8a8_fixture
-from case_config import engine_args
+import engine_adapters
+import fake_store
+import transfer_fixture
 from evidence import service_context
 import download
 import delivery
@@ -67,7 +69,7 @@ class Nightly(unittest.TestCase):
                              freeHBMmb={str(i): 60000 for i in range(8)},
                              totalHBMmb={str(i): 65536 for i in range(8)}, exclusive=True,
                              devicePids={str(i): [] for i in range(8)})
-        self.resources = dict(image=cfg["images"]["vllm"], **self.hardware)
+        self.resources = dict(image=cfg["images"]["vllm"], tpSize=8, dpSize=1, **self.hardware)
         self.release_patch = patch.object(preflight, "release_state",
                                           return_value={"status": "observed", "containerRemoved": True, **self.hardware})
         self.release = self.release_patch.start()
@@ -376,6 +378,11 @@ class Nightly(unittest.TestCase):
                               plugin=kind == "mooncake", expected_source=env["UCM_DAILY_SDK_SHA"],
                               expected_mc=env.get("UCM_DAILY_MC_SHA"), lock=env["UCM_RELEASE_LOCK"],
                               staged=env["UCM_STAGED_CANDIDATE"])
+        self.write_model(case, Path(env["UCM_MODEL"]), env["UCM_DAILY_MODEL_VARIANT"])
+        profile = nightly.resolve_case(name, env["UCM_MODEL"], env["UCM_TEST_NPU"],
+                                       variant=env["UCM_DAILY_MODEL_VARIANT"], profile=case)
+        profile["model_path"] = "/models/daily"
+        nightly.save(session / "case.json", profile)
         for task in ("write", "readback"):
             checks = dict.fromkeys(required_checks(name, task, case), True)
             (output / task).mkdir()
@@ -386,39 +393,13 @@ class Nightly(unittest.TestCase):
             nightly.save(folder / "request.json", reference_data.payload(case, prompt))
             nightly.save(folder / "response-1.json", {"choices": [{"message": {
                 "content": prompt["accepted_answers"][0]}}]})
-            observed = {"checks": checks}
-            evidence = {"objects": ["cached.bin"]}
-            if case.get("transfer_mode") == "layerwise_ranges":
-                import cache_evidence
-                import mooncake_fixture
-                raw = mooncake_fixture.ranges(task == "write")
-                (output / (task + "-engine.log")).write_bytes(raw.encode())
-                evidence.update(callbacks=cache_evidence.range_events(raw), engine_log_span=[0, len(raw.encode())])
-                observed.update(metrics={cache_evidence.EXTERNAL: 3})
-            if case.get("transfer_mode") == "direct_prefetch":
-                evidence.update(callbacks=["prefetch-save" if task == "write" else "prefetch-load"])
-            nightly.save(folder / "io.json", evidence)
-            nightly.save(folder / "observations.json", observed)
-        self.write_model(case, Path(env["UCM_MODEL"]), env["UCM_DAILY_MODEL_VARIANT"])
-        profile = nightly.resolve_case(name, env["UCM_MODEL"], env["UCM_TEST_NPU"],
-                                       variant=env["UCM_DAILY_MODEL_VARIANT"], profile=case)
-        profile["model_path"] = "/models/daily"
-        nightly.save(session / "case.json", profile)
+            transfer_fixture.snapshots(folder, profile, task, checks)
         for engine in ("write-engine", "readback-engine"):
-            argv = (engine_args(profile) if profile["engine"] == "vllm_ascend" else
-                    ["--tp-size", str(profile["tensor_parallel_size"]), *nightly.npu_policy.arguments(profile)])
-            if profile.get("transfer_mode") == "layerwise_ranges":
-                import connector_adapters
-                argv += connector_adapters.vllm_transfer(profile, output, {}, {})
-            if profile.get("transfer_mode") == "direct_prefetch":
-                import engine_adapters
-                argv = engine_adapters.sglang(profile, output, [], {}, {})
+            transfer = fake_store.transfer_config(output / "ucm.yaml")
             if "kv_ns_ids" in profile:
-                import fake_store
-                import launch_case
                 transfer = fake_store.prepare(ROOT / "tasks/daily/fake.yaml", output / (engine + "-ucm.yaml"),
                                               session / "case.json", str(output / "cache"))
-                argv = launch_case.command(profile, output, "18081", transfer, {})
+            argv = engine_adapters.ENGINES[profile["engine"]].command(profile, output, [], transfer, {})
             nightly.save(output / (engine + "-argv.json"), argv)
         nightly.save(session / "daily-result.json", dict(runId=run, mode=mode, exitCode=0,
                                                          status="passed", phase="passed"))

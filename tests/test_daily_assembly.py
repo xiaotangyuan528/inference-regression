@@ -5,6 +5,7 @@ from importlib import metadata
 import io
 import json
 from pathlib import Path
+import shutil
 import sys
 import tarfile
 import time
@@ -172,7 +173,7 @@ class Mixed(unittest.TestCase):
         self.assertNotIn("GITHUB_TOKEN", env)
         self.assertNotIn("UCM_DAILY_GITHUB_TOKEN_FILE", env)
         self.assertNotIn("UCM_DAILY_NIGHTLY_DISPATCH", env)
-        is_plugin = name in ("TC-03", "TC-04")
+        is_plugin = plans.read(Path(env["UCM_CASE_PLAN"]))["connector"] == "mooncake"
         self.assertEqual(env["UCM_DAILY_SDK_SHA"], self.sdk if is_plugin else self.wheel["source_sha"])
         self.assertEqual(bool(self.masters), is_plugin)
         self.assertEqual("UCM_DAILY_MC_SHA" in env, is_plugin)
@@ -258,6 +259,78 @@ class Mixed(unittest.TestCase):
                 self.assertEqual(review["functionalEvidence"], names)
                 self.assertEqual(review["resourcesReleased"], names)
                 self.assertEqual(review["rc"], "not-applicable")
+
+    def test_same_id_replacement_then_removal_keeps_historical_proof_and_release_scope(self):
+        root = self.host.root / "testcases"
+        shutil.copytree(plans.CASES, root)
+        self.site.update(test_root=str(root), enabled_cases=["TC-02", "TC-03"], execution_order="assigned")
+        required = plans.rules()["wheel_required"]
+        original = self.launch()
+        folder = self.folder
+        suite = root / "kvclient"
+        case = suite / "TC-02/case.yaml"
+        nightly.save(case, dict(plans.read(case), max_answer_tokens=512))
+        replacement = self.launch()
+        self.assertNotEqual(original["cases"]["TC-02"]["planSha256"],
+                            replacement["cases"]["TC-02"]["planSha256"])
+        self.assertEqual(original["cases"]["TC-03"]["planSha256"],
+                         replacement["cases"]["TC-03"]["planSha256"])
+        self.assertEqual(replacement["repositories"]["wheel"]["cache"], "hit")
+        new = suite / "TC-90"
+        new.mkdir()
+        nightly.save(new / "case.yaml", dict(plans.read(case), id="TC-90"))
+        self.site["enabled_cases"] = ["TC-03", "TC-90"]
+        manifest = suite / "suite.yaml"
+        nightly.save(manifest, dict(plans.read(manifest), enabled_cases=["TC-90"]))
+        case.unlink()
+        changed = self.launch()
+        self.assertEqual(changed["executionOrder"], ["TC-03", "TC-90"])
+        self.assertEqual(changed["artifacts"], {"TC-03": "mooncake", "TC-90": "wheel"})
+        self.assertEqual(plans.rules()["wheel_required"], required)
+        self.assertIn("TC-02", required)
+        self.assertEqual(batch_view.review(folder, original)["status"], "verified")
+        self.assertEqual(batch_view.review(self.folder, changed)["status"], "verified")
+
+    def test_dynamic_tp_uses_host_evidence_at_collection_and_replay_without_mutating_plan(self):
+        self.site.update(enabled_cases=["TC-05"])
+        report = self.launch()
+        row = report["cases"]["TC-05"]
+        frozen = plans.verify_snapshot(self.folder, "TC-05", row["planSha256"])
+        self.assertNotIn("tensor_parallel_size", frozen)
+        session = Path(row["session"])
+        io_path = session / row["runId"] / "output/readback/io.json"
+        original = plans.read(io_path)
+
+        def collect():
+            nightly.collect(session, "TC-05", 0, self.wheel["lock"], frozen, mode="script",
+                            resources=row["resources"])
+
+        collect()
+        self.assertEqual(batch_view.review(self.folder, report)["status"], "verified")
+        for count in (1, 2, 15):
+            nightly.save(io_path, dict(original, callbacks=original["callbacks"][:count]))
+            with self.assertRaisesRegex(ValueError, "callbacks"):
+                collect()
+            self.assertEqual(batch_view.review(self.folder, report)["functionalEvidence"], [])
+        nightly.save(io_path, original)
+        for tp in (1, False, 8.0, None):
+            row["resources"]["tpSize"] = tp
+            with self.assertRaisesRegex(ValueError, "TP"):
+                collect()
+            self.assertEqual(batch_view.review(self.folder, report)["functionalEvidence"], [])
+        row["resources"]["tpSize"] = 8
+        runtime_file = session / "case.json"
+        runtime = plans.read(runtime_file)
+        for changes in ({"visible_devices": ["0"]}, {"visible_devices": list("12345678")},
+                        {"npu_count": 8.0}, {"tensor_parallel_size": 8.0}, {"data_parallel_size": True}):
+            with self.subTest(changes=changes):
+                nightly.save(runtime_file, dict(runtime, **changes))
+                with self.assertRaisesRegex(ValueError, "TP"):
+                    collect()
+                self.assertEqual(batch_view.review(self.folder, report)["functionalEvidence"], [])
+        nightly.save(runtime_file, runtime)
+        self.assertEqual(plans.digest(frozen), row["planSha256"])
+        self.assertEqual(batch_view.review(self.folder, report)["status"], "verified")
 
     def test_failed_master_preflight_and_low_memory_do_not_cancel_other_consumers(self):
         names = [*NAMES, "TC-04", "TC-05"]

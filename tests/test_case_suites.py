@@ -20,6 +20,7 @@ import case_probe
 import criteria
 import inspect_case
 import launch_case
+import transfer_fixture
 
 
 class CaseSuites(unittest.TestCase):
@@ -333,7 +334,8 @@ class CaseSuites(unittest.TestCase):
                 promotion.verify_wheel_case(self.work, "TC-02", {}, {})
             output = self.work / "output"
             output.mkdir(exist_ok=True)
-            (output / "write-engine-argv.json").write_text(json.dumps(case_config.engine_args(plan)))
+            args = case_config.engine_args(plan) + transfer_fixture.transfer_args(plan, output)
+            (output / "write-engine-argv.json").write_text(json.dumps(args))
             case_evidence.verify_engine_args(self.work, plan)
             with self.assertRaises(OSError):
                 case_evidence.verify_engine_args(self.work, self.load()["cases"]["TC-02"]["profile"])

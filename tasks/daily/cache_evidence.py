@@ -22,12 +22,62 @@ LAYERWISE_CONNECTOR = re.compile(
     r"\bUCMHybridLinearAttentionLayerWiseConnector initialized\b"
 )
 
-
-
 METRICS = (EXTERNAL, PREFETCH)
 MC_ERROR = re.compile(r"KVClient (?:load|store|entry).*fail|failed to register buffer|"
                       r"Mooncake (?:prefetch load batch|offload) failed", re.I)
 PREFETCH_ERRORS = ("prefetch-save-error", "prefetch-load-error")
+
+
+class Incomplete(ValueError):
+    """The probe or its replay cannot establish the expected evidence."""
+
+
+def require_written_objects(written, available):
+    """A read may access a subset, but it must start with the whole cold write intact."""
+    if not written or not written.issubset(available):
+        raise Incomplete("Cold write objects missing before readback")
+
+
+def counters(raw, extra=()):
+    result = {}
+    accepted = (*WRITE, *READ, *ERRORS, *METRICS, *extra)
+    for line in raw.splitlines():
+        match = re.fullmatch(r"([\w:]+)(\{.*\})?\s+(\S+)(?:\s+\d+)?", line)
+        if match and match[1] in accepted:
+            key = match[1] + (match[2] or "")
+            if key in result:
+                raise Incomplete(f"Duplicate metric for {match[1]}")
+            value = float(match[3])
+            if not 0 <= value < float("inf"):
+                raise Incomplete(f"Invalid metric for {match[1]}")
+            result[key] = value
+    return result
+
+
+def difference(before, after):
+    if any(key not in after or after[key] < value for key, value in before.items()):
+        raise Incomplete("Counter disappeared or reset during the request")
+    deltas = {}
+    for key, value in after.items():
+        name = key.split("{", 1)[0]
+        deltas[name] = deltas.get(name, 0) + value - before.get(key, 0)
+    return deltas
+
+
+def evaluate_minimums(minimums, deltas, checks, missing, mapping=None):
+    for name, minimum in minimums.items():
+        counter = (mapping or {}).get(name, name)
+        if counter not in deltas:
+            missing.append(name)
+        else:
+            checks["minimum:" + name] = deltas[counter] >= minimum
+
+
+def tracked_metrics(profile, phase):
+    mapping = contract(profile).metrics(phase)
+    minimums = profile.get("minimum_deltas", {}).get(phase, {})
+    tracked = set(mapping.values()) | {mapping.get(k, k) for k in minimums}
+    return mapping, minimums, tracked
 
 
 class FileReads:
@@ -87,6 +137,8 @@ class FileReads:
 
 
 def complete_direct_load(events, tp_size=1):
+    if type(tp_size) is not int or tp_size < 1:
+        return False
     workers = {}
     for event in events:
         match = re.fullmatch(r"direct-load:(\d+):(\d+):(\d+)", event)
@@ -183,7 +235,7 @@ def callback_error(case, phase, events):
     elif collector == "direct":
         if write and "direct-save" not in events:
             return "SGLang Direct Linker offload completion"
-        if not write and not complete_direct_load(events, case["tensor_parallel_size"]):
+        if not write and not complete_direct_load(events, case.get("tensor_parallel_size")):
             return "SGLang per-layer load evidence unavailable"
     return None
 

@@ -96,3 +96,8 @@ def arguments(profile):
         raise ValueError("Invalid engine memory policy")
     validate(policy)
     return [flag, str(policy[field])]
+
+
+if __name__ == "__main__":
+    # Docker forwards these names only. Never print settings or inspect the host environment.
+    print("\n".join(LAUNCH_ENV))

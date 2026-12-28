@@ -22,6 +22,11 @@ def check_store(store):
         raise ValueError('kv_ns_ids 必须是非空字符串（例如 "100"）或字符串映射，不能使用数字或列表')
 
 
+def transfer_config(target):
+    return {"kv_connector": "UCMConnector", "kv_connector_module_path": "ucm.integration.vllm.ucm_connector",
+            "kv_role": "kv_both", "kv_connector_extra_config": {"UCM_CONFIG_FILE": str(target)}}
+
+
 def prepare(source, target, profile, cache_dir):
     import yaml
     cfg = yaml.safe_load(Path(source).read_text(encoding="utf-8"))
@@ -40,8 +45,7 @@ def prepare(source, target, profile, cache_dir):
     store["asu_fake_backend_path"] = cache_dir
     store["asu_fake_backend_complete_immediately"] = False
     Path(target).write_text(yaml.safe_dump(cfg), encoding="utf-8")
-    return {"kv_connector": "UCMConnector", "kv_connector_module_path": "ucm.integration.vllm.ucm_connector",
-            "kv_role": "kv_both", "kv_connector_extra_config": {"UCM_CONFIG_FILE": str(target)}}
+    return transfer_config(target)
 
 
 def main(source, target, port, profile):

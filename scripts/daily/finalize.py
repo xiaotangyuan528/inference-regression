@@ -1,10 +1,12 @@
 """Index the archived run and preserve the daily status even before CLI startup."""
 import json
+import os
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tasks/daily"))
-from report_checks import verify_assertions
+import plans
+from report_checks import resolved_profile, verify_assertions
 from scenarios import report_phases
 import progress
 
@@ -65,9 +67,15 @@ if mode == "script":
 def validate_reports(steps):
     """Verify all producers, report paths and samples in the archived execution order."""
     profile = session / "case.json"
-    case = json.loads(profile.read_text(encoding="utf-8")) if profile.is_file() else None
-    if profile.is_file() and not isinstance(case, dict):
-        raise ValueError("Invalid case plan")
+    case = plans.read(profile) if profile.is_file() else None
+    frozen = os.environ.get("UCM_CASE_PLAN")
+    if frozen and case is None:
+        raise ValueError("Missing resolved case profile")
+    if case is not None:
+        expected = plans.read(Path(frozen)) if frozen else case
+        if expected.get("id") != case.get("id") or expected.get("report_version") != case.get("report_version"):
+            raise ValueError("Unexpected case or report version")
+        case = resolved_profile(session, expected, case)
     if case is not None and "workflow" in case and "download" in steps:
         # verify_assertions validates the graph with the same action compiler as dispatch.
         if {x["id"] for x in case["workflow"]} != steps.keys():

@@ -9,6 +9,8 @@ engines:
       source: swr.cn-southwest-2.myhuaweicloud.com/base_image/dockerhub/lmsysorg/sglang@sha256:5e773cc08df40d154ad91a36d428826f189ffa4754d05c1ee0f480a8aa081d60
     launch_env:
       UCM_ASCEND_INIT: image
+# A matched runtime must not fall back to a different transfer mode or weight format.
+require_bound_profiles: true
 profiles:
   deepseek-v41-dp8: profile.deepseek-v41-dp8.yaml
   minimax-w8a8-tp8: profile.minimax-w8a8-tp8.yaml

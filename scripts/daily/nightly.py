@@ -34,6 +34,7 @@ import promotion
 import releases
 from evidence import decision_failure, document, service_context, verify_decisions
 from case_evidence import verify_run, verify_engine_args, verify_store
+from report_checks import resolved_profile
 import preflight
 import public_downloads
 import host_paths
@@ -49,7 +50,7 @@ import progress
 DRILL_REASON = "Daily preflight failure drill"
 
 
-def collect(session, name, rc, lock, profile=None, *, mode="dsh"):
+def collect(session, name, rc, lock, profile=None, *, mode="dsh", resources=None):
     record = document(session / "daily-result.json")
     run = (session / "run-id").read_text().strip()
     if (not re.fullmatch("[a-f0-9-]{36}", run) or record["runId"] != run
@@ -67,11 +68,12 @@ def collect(session, name, rc, lock, profile=None, *, mode="dsh"):
         kind = plans.ARTIFACT[profile["connector"]]
         output = session / run / "output"
         manifest = (output / (kind + "-result.json")).read_bytes()
+        actual = plans.read(session / "case.json")
         if (record["status"] != "passed" or record["phase"] != "passed"
                 or hashlib.sha256(manifest).hexdigest() != lock
-                or document(session / "case.json")["id"] != name):
+                or actual["id"] != name):
             raise ValueError("Candidate or case does not match batch")
-        verified = verify_run(session / run, name, profile, mode)
+        verified = verify_run(session / run, name, resolved_profile(session, profile, actual, resources), mode)
     return dict(runId=run, status=record["status"], phase=record["phase"], **verified,
                 report=str(session / "daily-result.json"))
 
@@ -134,7 +136,8 @@ def execute(name, row, cmd, env, folder, entry, check, catalog=None):
     entry["session"] = str(session)
     entry["phase"] = "report-validation"
     try:
-        evidence = collect(session, name, actual, row["manifest_lock"], row.get("profile"), mode=mode)
+        evidence = collect(session, name, actual, row["manifest_lock"], row.get("profile"), mode=mode,
+                           resources=entry["resources"])
     except Exception as exc:
         if actual:
             state = progress.object_at(run / "result.json") or progress.object_at(run / "state.json")
@@ -552,17 +555,18 @@ def preview(config, *, shared=False, options=None, env=None):
             row = cfg["cases"][name]
             profile = row.get("profile") or plans.definition(name)
             try:
-                images.pinned_spec(cfg["images"][row["image"]])
-                pinned = True
+                image_id, _ = images.pinned_spec(cfg["images"][row["image"]])
             except (KeyError, TypeError, ValueError):
-                pinned = False
+                image_id = None
             kind = matrix.artifact(name, row)
             artifact_sources.spec(kind)
             if name in selected:
                 overview["artifactPolicies"][kind] = input_policy.resolve(kind, cfg, env, options)
             overview["cases"][name] = dict(
                 enabled=name in selected, scheduled=name in overview["scheduledCases"],
-                image=row["image"], imagePinConfigured=pinned, imageRecipe=profile.get("image_recipe"),
+                image=row["image"], imagePinConfigured=image_id is not None, imageId=image_id,
+                imageRecipe=profile.get("image_recipe"), resourceProfile=row.get("resource_profile_source"),
+                weightFormat=profile.get("weight_format"), evidenceCollector=connector_adapters.contract(profile).collector,
                 model=row["model"], checkpoint=profile.get("checkpoint", {}), modelType=profile["model_type"],
                 transferMode=profile.get("transfer_mode", "layerwise" if profile["layerwise"] else "block"),
                 devices=row.get("devices", cfg["defaults"]["devices"]),

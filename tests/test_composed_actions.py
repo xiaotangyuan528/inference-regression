@@ -82,7 +82,9 @@ class ComposedActions(unittest.TestCase):
                 shutil.copytree(self.root, output, ignore=shutil.ignore_patterns('*.log'))
                 (session / "run-id").write_text("run")
                 (session / "mode").write_text(mode)
-                (session / "case.json").write_text(json.dumps(self.plan))
+                (session / "physical-npus.txt").write_text("0,1,2,3,4,5,6,7")
+                actual = dict(self.plan, visible_devices=list("01234567"), npu_selection="explicit")
+                (session / "case.json").write_text(json.dumps(actual))
                 result = dict(runId="run", status="passed", exitCode=0, cleanup={"status": "clean"},
                               steps={s["id"]: {"state": "succeeded"} for s in self.plan["workflow"]})
 

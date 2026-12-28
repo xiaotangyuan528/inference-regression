@@ -18,6 +18,7 @@ import matrix
 import plans
 import preflight
 import tc02_site
+import transfer_fixture
 
 CHECKPOINT = "MiniMax-M2.7-w8a8-QuaRot"
 DEVICES = "0,1,2,3,4,5,6,7"
@@ -118,6 +119,7 @@ class W8A8(unittest.TestCase):
         self.assertFalse(any("speculative" in t or "eagle" in t for t in args))
         output = self.root / "output"
         output.mkdir()
+        args += transfer_fixture.transfer_args(case, output)
         for phase in ("write", "readback"):
             nightly.save(output / (phase + "-engine-argv.json"), args)
         case_evidence.verify_engine_args(self.root, case)

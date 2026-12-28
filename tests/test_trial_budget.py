@@ -14,6 +14,7 @@ import tc02_site
 import tc02_acceptance
 import promotion
 from case_config import engine_args
+import transfer_fixture
 
 
 def host(free, total=131072):
@@ -105,6 +106,7 @@ class TrialBudget(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             run = Path(tmp)
             (run / "output").mkdir()
+            args += transfer_fixture.transfer_args(profile, run / "output")
             paths = [run / "output" / (log + "-argv.json") for log in engine_logs(profile)]
             self.assertEqual(len(paths), 2)
             for path in paths:

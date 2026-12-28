@@ -145,13 +145,18 @@ for dev in /dev/devmm_svm /dev/uburma /dev/ummu; do [[ ! -e $dev ]] || args+=(--
 for item in /usr/local/dcmi /usr/local/bin/npu-smi /etc/hccn.conf; do [[ ! -e $item ]] || args+=(-v "$item:$item:ro"); done
 for var in \
   http_proxy https_proxy no_proxy HTTP_PROXY HTTPS_PROXY NO_PROXY \
-  UCM_TEST_PORT UCM_DAILY_CASE UCM_DAILY_MODEL_VARIANT UCM_DAILY_WHEEL_BASE UCM_DAILY_WHEEL_MANIFEST_SHA256 UCM_DAILY_INSECURE_DOWNLOADS UCM_DAILY_SOURCE_REF UCM_GIT_URL UCM_DAILY_TIMEOUT UCM_STEP_SECONDS UCM_ENGINE_READY_SECONDS UCM_ASCEND_INIT PIP_INDEX_URL \
-  VLLM_USE_V2_MODEL_RUNNER TASK_QUEUE_ENABLE OMP_PROC_BIND OMP_NUM_THREADS HCCL_CONNECT_TIMEOUT HCCL_EXEC_TIMEOUT \
-  SGLANG_RAGGED_VERIFY_MODE SGLANG_HICACHE_MOONCAKE_REUSE_TE ASCEND_USE_FIA PYTHONHASHSEED \
-  VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS VLLM_ENGINE_READY_TIMEOUT_S \
-  UCM_RELEASE_LOCK UCM_DAILY_SDK_SHA UCM_DAILY_MC_SHA UCM_DAILY_MOONCAKE_BASE ASCEND_GLOBAL_RESOURCE_CONFIG HCCL_OP_EXPANSION_MODE HCCL_BUFFSIZE DEEPEP_HCCL_BUFFSIZE PYTORCH_NPU_ALLOC_CONF; do
+  UCM_TEST_PORT UCM_DAILY_CASE UCM_DAILY_MODEL_VARIANT UCM_DAILY_WHEEL_BASE UCM_DAILY_WHEEL_MANIFEST_SHA256 UCM_DAILY_INSECURE_DOWNLOADS UCM_DAILY_SOURCE_REF UCM_GIT_URL UCM_DAILY_TIMEOUT UCM_STEP_SECONDS UCM_ENGINE_READY_SECONDS PIP_INDEX_URL \
+  UCM_RELEASE_LOCK UCM_DAILY_SDK_SHA UCM_DAILY_MC_SHA UCM_DAILY_MOONCAKE_BASE ASCEND_GLOBAL_RESOURCE_CONFIG; do
   args+=(-e "$var")
 done
+# Use the same trusted names as matrix.case_environment. Capture failures before reading any output.
+launch_names=$("$daily_python" -BEsS "$repo/tasks/daily/npu_policy.py") || {
+  echo "Cannot load NPU launch policy" >&2; exit 2
+}
+while IFS= read -r var; do
+  [[ $var =~ ^[A-Z][A-Z0-9_]*$ ]] || { echo "Invalid NPU launch variable name" >&2; exit 2; }
+  args+=(-e "$var")
+done <<< "$launch_names"
 if [[ $mode == dsh ]]; then
   args+=(-e "UCM_DSH_EVIDENCE_ROOT=$session/gateway" -e UCM_DSH_API_KEY -e UCM_DSH_UPSTREAM -e UCM_DSH_MODEL)
 fi

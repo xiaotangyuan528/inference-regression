@@ -134,22 +134,52 @@ def launch_binding(case, bindings, env):
     selected = None
     fields = {"model", "variant", "tensor_parallel_size"}
     for entry in variants:
+        # An unidentifiable row affects the engine. Once the model or connector
+        # is known, only its consumers should see a malformed binding.
+        if (not isinstance(entry, dict) or not isinstance(entry.get("model"), str)
+                or not NAME.fullmatch(entry["model"])):
+            raise ValueError("Invalid environment binding model")
+        if entry["model"] != case["model"]:
+            continue
+        if "connector" in entry:
+            if not isinstance(entry["connector"], str) or entry["connector"] not in ARTIFACT:
+                raise ValueError("Invalid environment binding connector")
+            if entry["connector"] != case["connector"]:
+                continue
         keys(entry, fields | {"image", "expert_parallel", "profile", "connector"}, "environment binding")
         if not (fields <= set(entry) or set(entry) - {"connector"} == {"model", "profile"}):
             raise ValueError("Incomplete environment binding")
-        if "connector" in entry and entry["connector"] != case["connector"]:
-            continue
-        if all(case.get(field) == entry.get(field) for field in fields):
+        if fields <= set(entry) and (type(entry["tensor_parallel_size"]) is not int
+                                     or entry["tensor_parallel_size"] < 1
+                                     or not isinstance(entry["variant"], str) or not NAME.fullmatch(entry["variant"])):
+            raise ValueError("Invalid environment binding variant or tensor_parallel_size")
+        # Model-only bindings select the default variant. Their profile supplies TP,
+        # so spelling out the same TP in a case must not silently unbind the model.
+        if (case.get("variant", "default") == entry.get("variant", "default")
+                and ("tensor_parallel_size" not in entry
+                     or case.get("tensor_parallel_size") == entry["tensor_parallel_size"])):
             if selected is not None:
                 raise ValueError("Ambiguous environment binding")
             selected = entry
+    if selected is not None and env.get("require_bound_profiles", False) and "profile" not in selected:
+        raise ValueError(f"Missing required profile in binding for {case['model']}")
     selected = selected or {}
     case.setdefault("image", selected.get("image", engine.get("image")))
     if "expert_parallel" in selected:
         case["expert_parallel"] = selected["expert_parallel"]
     if "profile" not in selected:
         return None
-    return env.get("profiles", {}).get(selected["profile"])
+    profile = selected["profile"]
+    profiles = env.get("profiles", {})
+    if not isinstance(profile, str) or not NAME.fullmatch(profile) or not isinstance(profiles, dict):
+        raise ValueError("Invalid environment profile binding")
+    if profile not in profiles:
+        if env.get("require_bound_profiles", False):
+            raise ValueError(f"Missing required environment profile: {profile}")
+        return None
+    if not profiles[profile]:
+        raise ValueError(f"Empty environment profile: {profile}")
+    return profiles[profile]
 
 
 def compile_case(root, suite, name, defaults=None, *, environment=None, bindings=None, env=None):
@@ -176,14 +206,22 @@ def compile_case(root, suite, name, defaults=None, *, environment=None, bindings
         env = read(beneath(ROOT / "environments", environment + ".yaml")) if environment else {}
     binding = launch_binding(case, bindings, env)
     tuning = files.get(environment, binding)
+    if "transfer_mode" in case and not isinstance(case["transfer_mode"], str):
+        raise ValueError("Invalid transfer_mode")
     if tuning is not None:
         if not isinstance(tuning, str) or not NAME.fullmatch(tuning) or not tuning.endswith(".yaml"):
             raise ValueError("Invalid environment profile name")
         if tuning.startswith("profile.") or environment not in files:
             case["resource_profile"] = read(beneath(ROOT / "environments", "profiles", environment, tuning))
+            case["resource_profile_source"] = f"environments/profiles/{environment}/{tuning}"
         else:  # Older suites may keep an intentionally case-specific override.
             case["resource_profile"] = read(beneath(folder, tuning))
+            case["resource_profile_source"] = f"{suite}/{name}/{tuning}"
         settings = case["resource_profile"]
+        if not settings:
+            raise ValueError(f"Empty resource profile: {tuning}")
+        if "transfer_mode" in settings and not isinstance(settings["transfer_mode"], str):
+            raise ValueError("Invalid profile transfer_mode")
         if isinstance(settings, dict):
             for key in ("engine_options", "expert_parallel", "image_recipe", "image", "base_image",
                         "npu_count", "tensor_parallel_size", "data_parallel_size", "quantization",
@@ -202,6 +240,14 @@ def compile_case(root, suite, name, defaults=None, *, environment=None, bindings
                     or not isinstance(case["image_recipe"], str)
                     or not re.fullmatch("[0-9a-f]{40}", case["image_recipe"])):
                 raise ValueError("Invalid vLLM-Ascend image recipe revision")
+    # Compare the effective profile, after both binding and site defaults. A site
+    # can supply a missing checkpoint directory, but cannot relabel one in the case.
+    for key, declared in spec.items():
+        actual = case[key]
+        if key == "checkpoint" and isinstance(declared, dict):
+            actual = {k: actual[k] for k in declared}
+        if digest(actual) != digest(declared):
+            raise ValueError(f"Profile conflicts with explicit case {key}")
     for key in ("image", "model", "model_type", "dataset", "scenario"):
         if not isinstance(case[key], str) or not NAME.fullmatch(case[key]):
             raise ValueError(f"Invalid {key}")
@@ -362,12 +408,13 @@ def site_config(overrides, *, tolerant=False):
     if not env_path.is_file():
         raise ValueError(f"缺少 {env_path}。请核对 environment 字段")
     env = read(env_path)
-    keys(env, {"model_root", "models", "checkpoints", "mooncake", "resources", "images", "profiles", "engines"},
+    keys(env, {"model_root", "models", "checkpoints", "mooncake", "resources", "images", "profiles", "engines",
+               "require_bound_profiles"},
          "environment")
     engines = env.get("engines", {})
     keys(engines, set(ENGINES), "environment engines")
-    if not isinstance(env.get("profiles", {}), dict):
-        raise ValueError("Invalid environment profiles")
+    if type(env.get("require_bound_profiles", False)) is not bool:
+        raise ValueError("Expected a boolean require_bound_profiles")
     resources = {**env["resources"], **cfg.get("resources", {})}
     if "launch_env" in env["resources"] and "launch_env" in cfg.get("resources", {}):
         npu_policy.validate_launch(env["resources"]["launch_env"])
@@ -419,6 +466,7 @@ def site_config(overrides, *, tolerant=False):
             profile = compile_case(root, suite, name, suite_defaults[suite], environment=cfg["environment"],
                                    bindings=bindings, env=env)
             tuning = profile.pop("resource_profile", {})
+            profile_source = profile.pop("resource_profile_source", None)
             engine = profile["engine"]
             defaults = engines.get(engine, {})
             keys(defaults, {"base_image", "launch_env"}, f"engines.{engine}")
@@ -430,6 +478,8 @@ def site_config(overrides, *, tolerant=False):
             model_path, source = checkpoints.locate(profile, model_root, cfg, env)
             row = dict(image=profile.pop("image"), model=model_path, model_source=source, **local,
                        variant=profile.get("variant", "default"), profile=profile, **profile.get("runtime", {}))
+            if profile_source:
+                row["resource_profile_source"] = profile_source
             count = profile.get("npu_count", profile.get("tensor_parallel_size"))
             if count:
                 pool = resources["devices"]

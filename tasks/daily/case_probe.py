@@ -1,7 +1,6 @@
 """Execute the configured daily cache assertions, one workflow step at a time."""
 import json
 import os
-import re
 import sys
 import time
 from pathlib import Path
@@ -12,11 +11,8 @@ from criteria import valid_report
 from scenarios import invocation
 import reference_data
 from reference_data import answer_matches
-from cache_evidence import LAYERWISE_CONNECTOR, READ, WRITE, ERRORS
-
-
-class Incomplete(Exception):
-    pass
+from cache_evidence import (LAYERWISE_CONNECTOR, READ, WRITE, ERRORS, Incomplete,
+                            counters, difference, evaluate_minimums)
 
 
 def write_json(path, data):
@@ -25,38 +21,6 @@ def write_json(path, data):
 
 def make_payload(profile):
     return reference_data.payload(profile, profile["prompt"])
-
-
-def counters(raw, extra=()):
-    result = {}
-    accepted = (*WRITE, *READ, *ERRORS, *evidence.METRICS, *extra)
-    for line in raw.splitlines():
-        match = re.fullmatch(r"([\w:]+)(\{.*\})?\s+(\S+)(?:\s+\d+)?", line)
-        if match and match[1] in accepted:
-            value = float(match[3])
-            if not 0 <= value < float("inf"):
-                raise Incomplete(f"Invalid metric for {match[1]}")
-            result[match[1] + (match[2] or "")] = value
-    return result
-
-
-def difference(before, after):
-    if any(key not in after or after[key] < value for key, value in before.items()):
-        raise Incomplete("Counter disappeared or reset during the request")
-    deltas = {}
-    for key, value in after.items():
-        name = key.split("{", 1)[0]
-        deltas[name] = deltas.get(name, 0) + value - before.get(key, 0)
-    return deltas
-
-
-def evaluate_minimums(minimums, deltas, checks, missing, mapping=None):
-    for name, minimum in minimums.items():
-        counter = (mapping or {}).get(name, name)
-        if counter not in deltas:
-            missing.append(name)
-        else:
-            checks["minimum:" + name] = deltas[counter] >= minimum
 
 
 def cache_files(cache):
@@ -97,9 +61,6 @@ def finish(profile, node, out, checks, *, sample=None, ids=None):
 def probe(profile, node, out, cache, session, request):
     phase = node.action
     prompt = profile["prompt"]
-    minimums = profile.get("minimum_deltas", {}).get(phase, {})
-    mapping = evidence.contract(profile).metrics(phase) if phase != "request" else {}
-    tracked = set(mapping.values()) | {mapping.get(k, k) for k in minimums}
 
     def snapshot(label):
         raw = request("/metrics")
@@ -127,6 +88,7 @@ def probe(profile, node, out, cache, session, request):
         write_json(out / "io.json", {})
         write_json(out / "observations.json", {"checks": checks})
         return finish(profile, node, out, checks, sample=prompt.get("id"))
+    mapping, minimums, tracked = evidence.tracked_metrics(profile, phase)
     before, files_before = snapshot("before")
     native_ranges = evidence.contract(profile).collector == "ranges"
     events = session / (node.engine_log + ".log" if native_ranges else "callbacks.log")
@@ -135,8 +97,7 @@ def probe(profile, node, out, cache, session, request):
     if phase == "readback":
         keys = set(json.loads((directory / "files-after.json").read_text()))
         keys -= set(json.loads((directory / "files-before.json").read_text()))
-        if not keys or not keys.issubset(files_before):
-            raise Incomplete("Cold write objects missing before readback")
+        evidence.require_written_objects(keys, files_before)
     watch = evidence.FileReads(cache, keys)
     try:
         reply = json.loads(request("/v1/chat/completions", payload))

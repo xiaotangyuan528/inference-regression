@@ -20,6 +20,7 @@ import engine_adapters
 import fake_store
 import images
 import matrix
+import npu_policy
 import plans
 import run_options
 import toolchain
@@ -78,10 +79,9 @@ class DeepSeekA5(unittest.TestCase):
         self.assertEqual(env["UCM_SHM_SIZE"], "512g")
         self.assertEqual(env["HCCL_OP_EXPANSION_MODE"], "CCU_SCHED")
         self.assertEqual(env["HCCL_BUFFSIZE"], "1600")
-        docker = (ROOT / "scripts/run-a2-docker-daily.sh").read_text()
         for key, value in self.row["launch_env"].items():
             self.assertEqual(env[key], value)
-            self.assertIn(key, docker)
+            self.assertIn(key, npu_policy.LAUNCH_ENV)
         self.assertEqual(config(shm_size="128g")["cases"]["TC-01"]["shm_size"], "128g")
         self.assertIn("TC-01", config(devices="0,1,2,3,4,5,6")["errors"])
 

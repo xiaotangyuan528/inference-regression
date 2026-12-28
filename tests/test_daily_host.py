@@ -11,6 +11,8 @@ import unittest
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tasks/daily"))
+import npu_policy
 
 
 @unittest.skipUnless(sys.platform.startswith("linux"), "Docker host uses Linux locks and /proc")
@@ -62,6 +64,7 @@ exit 125
         return record
 
     def test_image_entrypoint_preserves_command_order_and_selected_strategy(self):
+        self.env.update(HCCL_BUFFSIZE="1597", UCM_UNLISTED_TUNING="unlisted-value")
         for mode in ("script", "dsh"):
             for init in ("image", "0", "1"):
                 with self.subTest(mode=mode, init=init):
@@ -69,6 +72,13 @@ exit 125
                     self.invoke(125, mode)
                     self.index.unlink()
                     args = (self.root / "args").read_text()
+                    tokens = args.splitlines()
+                    forwarded = [tokens[i+1] for i, token in enumerate(tokens) if token == "-e"]
+                    for key in npu_policy.LAUNCH_ENV:
+                        self.assertEqual(forwarded.count(key), 1, key)
+                    self.assertEqual("UCM_DSH_API_KEY" in forwarded, mode == "dsh")
+                    self.assertNotIn("UCM_UNLISTED_TUNING", args)
+                    self.assertNotIn("HCCL_BUFFSIZE=1597", forwarded)
                     image = self.env["UCM_DAILY_IMAGE"]
                     if init == "image":
                         self.assertNotIn("--entrypoint", args)
@@ -82,6 +92,17 @@ exit 125
         self.env["UCM_ASCEND_INIT"] = "bad"
         self.invoke(2)
         self.assertFalse((self.root / "args").exists())
+
+    def test_launch_policy_error_or_invalid_name_never_starts_docker(self):
+        for reply in ("echo HCCL_BUFFSIZE; exit 1", "exit 0", "echo HCCL_BUFFSIZE=bad; exit 0"):
+            with self.subTest(reply=reply):
+                self.stub("python3", f"""
+if [[ "$*" == *"/npu_policy.py"* ]]; then {reply}; fi
+exec "{sys.executable}" "$@"
+""")
+                self.invoke(2)
+                self.index.unlink()
+                self.assertFalse((self.root / "args").exists())
 
     def test_build_context_is_limited_and_cli_test_is_offline(self):
         self.stub("docker", """

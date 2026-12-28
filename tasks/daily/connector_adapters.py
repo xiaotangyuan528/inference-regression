@@ -167,22 +167,15 @@ def prepare(case, session, env):
 
 
 def vllm_transfer(case, session, transfer, env):
-    moon = case["connector"] == "mooncake"
-    if moon:
-        transfer = {"kv_connector": "AscendStoreConnector", "kv_role": "kv_both",
-                    "kv_connector_extra_config": {"backend": "mooncake", "use_layerwise": case["layerwise"]}}
-        if contract(case).collector == "ranges":
-            # v0.30 checks the original connector name while configuring hybrid KV.
-            # Collect the store's own transfer results instead of replacing the connector.
-            env["VLLM_ASCEND_KVPOOL_RANGE_DEBUG"] = "1"
-            transfer["kv_connector_extra_config"]["load_async"] = False
-            return ["--kv-transfer-config", json.dumps(transfer)]
-    if not native_layerwise(case):
+    collector = contract(case).collector
+    if collector == "ranges":
+        # v0.30 checks the original connector name while configuring hybrid KV.
+        env["VLLM_ASCEND_KVPOOL_RANGE_DEBUG"] = "1"
+    elif collector != "native_layers":
         env["DAILY_CONNECTOR_BACKEND"] = case["connector"]
-        transfer = dict(transfer, kv_connector="DailyConnector", kv_connector_module_path="daily_connector")
         env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(Path(__file__).parent), env.get("PYTHONPATH")]))
         env["DAILY_IO_EVENTS"] = str(session / "callbacks.log")
-    return ["--kv-transfer-config", json.dumps(transfer)]
+    return transfer_arguments(case, transfer)
 
 
 def direct_linker(case, extra):
@@ -196,20 +189,43 @@ def direct_linker(case, extra):
             "linker_extra_config": extra}
 
 
-def sglang_transfer(case, session, transfer, env):
+def transfer_options(case, transfer):
+    """Typed transport settings shared by the argv renderer and the independent archive parser."""
+    collector = contract(case).collector
+    if collector in ("native_layers", "block", "layer", "ranges"):
+        if collector in ("layer", "ranges"):
+            extra = {"backend": "mooncake", "use_layerwise": True}
+            if collector == "ranges":
+                extra["load_async"] = False
+            transfer = {"kv_connector": "AscendStoreConnector", "kv_role": "kv_both",
+                        "kv_connector_extra_config": extra}
+        if collector in ("layer", "block"):
+            transfer = dict(transfer, kv_connector="DailyConnector", kv_connector_module_path="daily_connector")
+        return {"--kv-transfer-config": transfer}
+    if collector in ("direct", "direct_prefetch"):
+        extra = {} if collector == "direct_prefetch" else transfer["kv_connector_extra_config"]
+        return {"--enable-unified-cache-external-linker": None,
+                "--unified-cache-external-linker-backend": "dynamic",
+                "--unified-cache-external-linker-config": direct_linker(case, extra)}
+    if collector == "hicache":
+        return {"--enable-hierarchical-cache": None, "--hicache-mem-layout": "page_first",
+                "--hicache-write-policy": "write_through", "--hicache-storage-prefetch-policy": "wait_complete",
+                "--hicache-storage-backend": "mooncake"}
+    raise ValueError("Unsupported transfer collector")
+
+
+def transfer_arguments(case, transfer):
     args = []
-    moon = case["connector"] == "mooncake"
-    if not moon or case.get("transfer_mode") == "direct_prefetch":
-        if not moon and case.get("transfer_mode") != "direct_batch_write_layer_load":
-            raise ValueError("Missing SGLang UCM Direct Linker profile")
-        env["ENABLE_UCM_PATCH"] = "0" if moon else "1"
+    for flag, value in transfer_options(case, transfer).items():
+        args.append(flag)
+        if value is not None:
+            args.append(json.dumps(value) if isinstance(value, dict) else value)
+    return args
+
+
+def sglang_transfer(case, session, transfer, env):
+    if contract(case).collector in ("direct", "direct_prefetch"):
+        env["ENABLE_UCM_PATCH"] = "0" if case["connector"] == "mooncake" else "1"
         env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(Path(__file__).resolve().parent), env.get("PYTHONPATH")]))
         env["DAILY_IO_EVENTS"] = str(session / "callbacks.log")
-        linker = direct_linker(case, {} if moon else transfer["kv_connector_extra_config"])
-        return args + ["--enable-unified-cache-external-linker",
-                       "--unified-cache-external-linker-backend", "dynamic",
-                       "--unified-cache-external-linker-config", json.dumps(linker)]
-    args.extend(["--enable-hierarchical-cache", "--hicache-mem-layout", "page_first",
-                 "--hicache-write-policy", "write_through", "--hicache-storage-prefetch-policy", "wait_complete",
-                 "--hicache-storage-backend", "mooncake"])
-    return args
+    return transfer_arguments(case, transfer)
