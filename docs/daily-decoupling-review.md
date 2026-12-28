@@ -282,6 +282,7 @@ bash scripts/check-daily-offline.sh --dsh
 | 替换用例 | 对比保留原编号与换新编号，核对模型、引擎、连接器、制品、断言及顺序。如何区分新旧证据、避免沿用错误缓存并回退？ |
 | A5 → A2 → A3 | 保持用例和模式不变，逐站点核对调度、制品目标与兼容性、驱动和镜像、模型路径及量化、卡型和并行配置、资源预算。区分配置差异、缺失能力和待实测项。[A3 目前为部署模板](../environments/a3.yaml)。 |
 | Script → DSH | 固定站点、用例和制品，追踪 `mode` 与指派 `strategy` 的生效规则，核对 DSH 可执行文件、模型网关、凭据和超时。对照脚本顺序与 DSH 逐步决策、依赖、重试及失败处理。网关不可用应记录未完成，核对两种模式使用相同的业务判据。 |
+| FAKE → 真实盘框 | 固定用例、硬件和编排模式，按[存储后端解耦方案](#存储后端解耦)核对制品能力、站点配置、容器挂载、实际读写和归档复核。 |
 
 **后续交付**　每次只改变一个条件，按“场景、执行阶段、实际修改的文件和字段、修改原因、可复用部分、验收证据、回退方式”列出对照表。区分离线预览、模拟验证和真机通过。先评审变更范围，再决定是否重构。
 
@@ -292,3 +293,31 @@ bash scripts/check-daily-offline.sh --dsh
 **原因与影响**　A5 主机当时快约 8 小时。[补偿调度器](../deploy/daily/beijing_schedule.py)在启动原定时器前依赖 GitHub 的 HTTPS 响应核对北京时间。校时失败后 systemd 每隔 60 秒尝试重启补偿服务。若整个 5 分钟窗口内都无法确认时间，恢复后会等待次日。此时 `kvclient-daily.service` 尚未启动，制品等待、用例执行和批次归档均未开始，仅查最近一份报告可能误读上次结果。
 
 **后续评审**　评估校准主机后使用原生定时器，以及仍需时间补偿的站点如何处理断网。明确错过窗口后是否补跑、如何防止重复触发和跨日取错包。验收覆盖窗口内恢复、窗口后恢复和服务重启，确保每个计划时段都能查到执行结果或未触发原因，能区分调度失败、取包失败与用例失败。
+
+### 存储后端解耦
+
+**2026-12-28 · 待评审，未实施，待真实盘框验证。** 目标是同一用例按站点选择 FAKE 或真实盘框，复用写入、引擎重启和回读流程。硬件环境（A2、A3、A5）、编排模式（Script、DSH）和存储后端分别配置，按实际组合验证支持范围。[A5 正式清单](../config/sites/a5-daily.json)继续按 TC-01 → TC-02 → TC-03 → TC-04 运行 Script＋FAKE。
+
+**配置边界**　用例定义模型、引擎、连接器、读写方式和业务断言。站点选择后端并提供依赖。例如，拟用 `storage.backend` 选择 `fake` 或 `hccp_kv_over_roce`，用 `storage.config_file` 和 `storage.operator_library` 指定配套配置与算子库。**这些是拟议字段，当前不能写入 `nightly.json`。** 已有 FAKE 配置和历史报告保持兼容。切换已支持的后端无需复制用例或按用例编号修改 Workflow。
+
+先向存储侧确认接口。[HCCP KV-over-RoCE](kvclient-wheel-backends.md) 走 ASU 传输层，需配套的 `libhccp_kv_over_roce.so`。独立的 [NIDS 客户端](kvclient-nids-storage.md#后端选在哪一层)走 `asu_backend=nids` 和 `librdma.so`。若现场提供 AICPU 或 AIV 服务，按对应实现另行核对。UCM 的 `store_pipeline: ASU` 只表明使用 ASUStore，无法据此判定数据已写入盘框。
+
+| 环节 | 当前约束 | 拟议改动与验收要求 |
+|---|---|---|
+| 用例组装 | [套件](../testcases/kvclient/suite.yaml)默认 FAKE，[计划校验](../tasks/daily/plans.py)只接受 FAKE | 每组生成一份生效配置。按目标平台、引擎、连接器、制品和后端检查兼容性。显式选择真实后端后，缺依赖或不支持就报告该组未完成，禁止静默退回 FAKE。 |
+| 每日构建与取包 | [Nightly 校验](../tasks/daily/nightly_contract.py)和[制品缓存](../scripts/daily/artifact_cache.py)固定 FAKE | 沿用[同包双后端决定](kvclient-wheel-backends.md#1-当前决定)。HCCP 合入官方 `develop` 并核实能力后，同一源码、构建目标和 ABI 共用一份 Wheel，算子库单独交付。按清单和摘要校验后复用，旧清单仅按 FAKE 处理。独立试验包不得替换正式候选。 |
+| 容器与启动 | [启动任务](../tasks/daily/managed-task.sh)创建 FAKE 目录并调用 [fake_store.py](../tasks/daily/fake_store.py)。[Mooncake 适配器](../tasks/daily/connector_adapters.py)另写 FAKE 配置 | 由后端适配器生成配置。[Docker 入口](../scripts/run-a2-docker-daily.sh)只读挂载所需配置和库，预检版本、ABI、设备映射、链路和测试空间权限。多卡按进程核对逻辑设备。使用 `asu_config_path` 时以外部配置为准。地址和凭据仅留在站点。 |
+| 业务断言与取证 | 部分用例直接要求 `new_fake_objects`，[缓存取证](../tasks/daily/cache_evidence.py)依赖本地文件事件 | 用例要求本轮写入成功、重启后读到本轮对象。由后端适配器提供证据。FAKE 继续检查新增文件和读取事件，真实盘框核对实际收发完成记录。保留[公共回读判据](../tasks/daily/criteria.py) `written_objects_read`。 |
+| 归档复核 | [宿主机复核](../scripts/daily/case_evidence.py)对指定命名空间的 UCM 配置调用 FAKE 校验 | 报告分列制品编入的能力、站点选择、实际后端和验证结论，关联运行 ID、制品与算子摘要。复核时比对计划、实际加载信息和脱敏读写记录，后端不一致不得通过。 |
+
+**真实盘框的通过条件**
+
+1. 使用授权的测试命名空间。每批、每组使用独立键前缀或等效隔离方式。同组写入与重启回读保持一致，排除历史命中。只回收本轮创建的对象，或按约定到期回收，禁止清空共享空间。
+2. 留存实际后端初始化、写入完成、重启后外部命中及读取完成的证据。用请求标识和对象键摘要关联两阶段。保留回答正确、无缓存错误及逐层等待等用例断言。仅有建链成功、HTTP 200 或全局命中数增长均不足以通过。
+3. 缺少可复核证据记为 `incomplete`，已执行的业务断言不通过记为 `failed`。模拟缺库、接口不匹配、盘框不可达及超时，核对失败归属和资源释放。仅阻断受影响的组，资源可安全复用时继续其他就绪组，整批保留失败结论。
+
+**建议联调顺序**
+
+1. 先按[现场接口](kvclient-nids-storage.md#先向盘框侧确认接口)选择匹配的工具。ASU 传输路径使用配套的 `kv-test`，独立 NIDS 路径使用 `kvcTestTool`。单卡验证建链、内存注册、写入、存在性检查和读回内容一致。
+2. 独立试跑 [TC-02](../testcases/kvclient/TC-02/case.yaml) 的 MiniMax-M2.7 W8A8 八卡逐层读写，再验证 [TC-01](../testcases/kvclient/TC-01/case.yaml) 的 DeepSeek-V4.1-Flash 整块读写。逐组核对重启回读、归档复核及切回 FAKE 的回归结果。
+3. TC-03、TC-04 单独核对 Mooncake 插件链接的 KV Client SDK、后端配置和缓冲区注册。更新 Wheel 不会更新插件。TC-05 的 SGLang＋UCM 适配另行验证。仅将通过独立验收的组合提请加入正式清单，Script 结果不能代替 DSH 验收。
