@@ -92,6 +92,7 @@ class Site(unittest.TestCase):
             self.assertEqual(path.read_text(), original)
             check.side_effect = None
             site.github_dispatch(path, "operator")
+            check.assert_called_with(self.folder, "secret-1", chip="A5")
             self.assertIn("UCM_DAILY_NIGHTLY_DISPATCH='1'", path.read_text())
             self.assertIn(str(token), path.read_text())
             self.assertEqual(token.stat().st_mode & 0o777, 0o600)
@@ -104,7 +105,11 @@ class Site(unittest.TestCase):
             self.assertNotIn("DISPATCH", path.read_text())
             self.assertIn("github-nightly-read.token", path.read_text())
             config.write_bytes((ROOT / "config/a2-site.json").read_bytes())
-            with self.assertRaisesRegex(ValueError, "A5"):
+            site.github_dispatch(path, "operator")
+            check.assert_called_with(self.folder, "secret-1", chip="A2")
+            self.assertIn("UCM_DAILY_NIGHTLY_DISPATCH='1'", path.read_text())
+            with patch.object(site.plans, "load", return_value=dict(environment="a2", build_wait_seconds=0)), \
+                    self.assertRaisesRegex(ValueError, "等包窗口"):
                 site.github_dispatch(path, "operator")
 
     @unittest.skipUnless(os.name == "posix", "Linux file owner and modes")

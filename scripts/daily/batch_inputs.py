@@ -83,6 +83,8 @@ class Preparation:
                 choice = self.prepare(policies, self.polling(groups))
             except Exception as exc:
                 merge(result, unavailable(policies, exc))
+                # The only source failed before the case runner could aggregate its verdict.
+                result["caseStatus"] = "incomplete"
                 raise
             merge(result, choice)
             yield available
@@ -136,8 +138,10 @@ class Preparation:
 
 
 def unavailable(policies, error):
-    return dict(repositories={kind: dict(status="incomplete", phase="selection", error=describe(error))
-                              for kind in policies})
+    detail = dict(status="incomplete", phase="selection", error=describe(error))
+    if getattr(error, "snapshot", None):
+        detail["nightly"] = error.snapshot
+    return dict(repositories={kind: detail.copy() for kind in policies})
 
 
 def merge(report, choice):

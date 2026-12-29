@@ -74,7 +74,7 @@ class Mixed(unittest.TestCase):
                     "https_proxy": "https://example.invalid", "GITHUB_TOKEN": "host-only"}
         self.start = time.time()
         self.day = nightly_contract.business_date(self.start)
-        self.feed = Feed()
+        self.feed = Feed(self)
         self.feed.add(2, self.day)
         self.sdk = "a" * 40
         self.site = dict(version=2, environment="a2", enabled_cases=NAMES.copy(), mode="script",
@@ -130,7 +130,7 @@ class Mixed(unittest.TestCase):
         self.host.release.return_value.update(self.host.hardware)
         self.files.enter_context(patch("trial_budget.subprocess.check_output",
                                        side_effect=[npu_info([value] * 8) for value in free]))
-        self.feed = Feed()
+        self.feed = Feed(self)
         self.feed.add(2, self.day, a5=True, bundle=wheel)
         self.wheel = nightly_wheel.resolve(self.day, "a5", get=self.feed.get)["candidates"]["wheel"]
         self.host.plan["candidates"]["wheel"] = self.wheel
@@ -437,6 +437,31 @@ class Mixed(unittest.TestCase):
                     self.assertEqual(result["cases"][name]["phase"], "release-selection")
                 self.assertEqual(result["cases"]["TC-03"]["status"], "passed")
                 self.assertNotIn("wheel", result["candidates"])
+
+    def test_failed_newer_build_preserves_assigned_mooncake_cases_and_failure_receipt(self):
+        names = ["TC-01", "TC-02", "TC-03", "TC-04"]
+        self.env.update(UCM_SHARED_HBM_RESERVE_GIB="8", INVOCATION_ID="f"*32, TRIGGER_UNIT="kvclient-daily.timer",
+                        TRIGGER_TIMER_REALTIME_USEC=str(int(self.start * 1e6)))
+        self.a5_site(names=names, free=[121000] * 15)
+        self.site["execution_order"] = "assigned"
+        state = self.feed.inventory(None, chip="A5", day=self.day)
+        state.update(status="failed", latest_build=dict(run_id=3103, sequence=3, status="failed", phase="publish",
+                     chip="A5", business_date=self.day, url="https://example.invalid/run/3103"))
+        self.feed.status.side_effect = None
+        self.feed.status.return_value = state
+        with patch.object(nightly_wheel.nightly_dispatch, "request") as request:
+            report = self.launch(2)
+        request.assert_not_called()
+        self.assertEqual(self.calls, names[2:])
+        self.assertNotIn("wheel", report["candidates"])
+        self.assertEqual(report["repositories"]["wheel"]["nightly"], state)
+        for name in names[:2]:
+            self.assertEqual(report["cases"][name]["phase"], "release-selection")
+            self.assertIn("3103", report["cases"][name]["error"])
+        review = batch_view.review(self.folder, report)
+        self.assertEqual((review["status"], review["caseStatus"], review["serviceExitCode"]),
+                         ("verified", "incomplete", 2))
+        self.assertEqual(review["functionalEvidence"], names[2:])
 
     def test_third_case_runs_while_the_wheel_source_is_waiting(self):
         from threading import Event

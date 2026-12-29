@@ -27,7 +27,7 @@
 [本次出包工作流](https://github.com/xiaotangyuan528/unified-cache-management/blob/1ec4d331126f4f7521dd69a85cd02a628b813da0/.github/workflows/kvclient-wheel.yml)读取 UCM 官方 `develop`，在个人 Fork 构建和发布。该版本为两种机型分别声明了定时入口，实际触发与发布仍需查运行记录。两种包均为 Linux ARM64、CPython 3.12、FAKE，构建基线 CANN 9.1.0。UCM 均开启 PIN，KV Client 在 A2 开启、A5 关闭。[取包规则](../tasks/daily/nightly_contract.py)分别匹配 `+develop` 与 `+develop.a5`。
 
 - **历史包可核验。** [12 月 23 日 A2 第 2 版](https://github.com/xiaotangyuan528/unified-cache-management/releases/tag/kvclient-nightly/develop-20261223-2)由[手动工作流](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51230180636)生成。重新核对标签、构建成功记录、三份附件、摘要和 Wheel 内 425 个条目均通过，未安装。12 月 25 日的 [A2 preview](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/51773403060) 不属于 Nightly。
-- **选包时点。** 12 月 28 日早先的 20 条公开记录快照里，12 月 24 至 28 日均未选到 A2 包。本次手动构建完成后，[选包器](../scripts/daily/nightly_wheel.py)已选到当天 A2 第 2 版。A2 看护仅查询、等待及校验，不自行触发出包或回退旧包。若 Wheel 超时，[指定顺序](../scripts/daily/batch_inputs.py)下前两组记为未完成，固定插件就绪的后两组仍可执行。
+- **选包时点。** 12 月 28 日早先的 20 条公开记录快照里，12 月 24 至 28 日均未选到 A2 包。本次手动构建完成后，[选包器](../scripts/daily/nightly_wheel.py)已选到当天 A2 第 2 版。该次 A2 验证只查询、等待及校验。12 月 29 日新增[可选的双机型定时补包](nightly-wheel.md#双机型定时补包)，仍禁止回退旧包。若 Wheel 超时，[指定顺序](../scripts/daily/batch_inputs.py)下前两组记为未完成，固定插件就绪的后两组仍可执行。
 
 ### 四组模拟批次
 

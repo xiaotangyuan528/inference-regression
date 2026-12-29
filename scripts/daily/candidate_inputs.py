@@ -65,7 +65,7 @@ def select(options, kinds, env, folder, cfg, check, pins, *, started=None, timed
         wait = cfg.get("build_wait_seconds", 3000) if timed and not check and not options.trial else 0
         interval = max(300, cfg.get("build_poll_seconds", 300))
         dispatch = {}
-        if (environment == "a5" and wait > 0 and env.get("UCM_DAILY_DRILL") != "1"
+        if (wait > 0 and env.get("UCM_DAILY_DRILL") != "1"
                 and env.get(nightly_github.DISPATCH) == "1"):
             dispatch["dispatch_receipt"] = folder / "nightly-dispatch.json"
         return nightly_wheel.select(time.time() if started is None else started, environment,

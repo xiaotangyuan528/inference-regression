@@ -1,4 +1,4 @@
-"""Select a verified daily Wheel. Only an opted-in A5 timer may request a missing build."""
+"""Lock the latest verified Nightly for a Beijing day and a single hardware target."""
 import hashlib
 import os
 from pathlib import Path
@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 from datetime import datetime
+from functools import lru_cache
 from http.client import IncompleteRead, HTTPException
 from email.utils import parsedate_to_datetime
 from urllib.request import Request, urlopen
@@ -25,12 +26,18 @@ CHANNEL = "UCM_DAILY_WHEEL_CHANNEL"
 PAGE_SIZE = 100
 
 
-class NotReady(ValueError):
+class InventoryError(ValueError):
+    def __init__(self, message="", snapshot=None):
+        super().__init__(message)
+        self.snapshot = snapshot
+
+
+class NotReady(InventoryError):
     """Only absence and an in-progress producer can be retried."""
 
 
 class MissingNightly(NotReady):
-    """The full Release inventory was read successfully and no matching tag exists."""
+    """The producer and the complete Release inventory both confirmed an empty day."""
 
 
 def trial_timestamp(env):
@@ -129,7 +136,7 @@ def latest(day, get, environment="a2"):
     else:
         raise ValueError("Nightly 列表过长，尚未核对全部 Release")
     if not matches:
-        raise MissingNightly(f"北京时间 {day} 暂无公开的 KV Client Nightly，未改用旧版或 RC")
+        return None
     n = max(matches)
     row = matches[n]
     require(row.get("draft") is False and row.get("prerelease") is True, "最新 Nightly 发布类型不匹配")
@@ -202,12 +209,74 @@ def verify_run(row, data, get):
     return dict(event=run["event"], published_attempt=run["run_attempt"])
 
 
-def resolve(day, environment, *, get=None, metadata=None):
+def publication(day, environment, metadata, directory):
+    """Only a complete, empty snapshot permits a request. Never select an older public build."""
+    chip = contract.target(environment)["chip"]
+
+    def read(path):
+        # Preserve transport failures for the timer's bounded retry policy.
+        try:
+            return api(path, metadata)
+        except (TimeoutError, HTTPException) as exc:
+            raise ConnectionError("Nightly 状态查询中断") from exc
+
+    state = nightly_dispatch.inventory(read, chip=chip, day=day, directory=directory)
+    require(isinstance(state, dict) and {"latest_build", "latest_published"} <= state.keys(),
+            "Nightly 缺少构建或发布状态")
+    status = state.get("status")
+    build, public = state.get("latest_build"), state.get("latest_published")
+    identity = f"{chip} {day}"
+    require(state.get("chip") == chip and state.get("business_date") == day,
+            "出包状态机型或日期与看护计划不符")
+    require(all(row is None or (isinstance(row, dict) and row.get("chip") == chip
+                                and row.get("business_date") == day) for row in (build, public)),
+            "构建或发布记录与看护计划不一致")
+    if state.get("complete") is not True:
+        status = "unknown"
+    print(f"NIGHTLY_STATUS={status} TARGET={chip} DATE={day} "
+          f"RUN={(build or {}).get('run_id', '-')} PUBLISHED={(public or {}).get('version', '-')}", flush=True)
+    if status == "unknown":
+        raise InventoryError(f"{identity} 出包状态未知，禁止补包和选包。{state.get('reason') or ''}", state)
+    if status == "ready":
+        require(build is None and public is None and latest(day, metadata, environment) is None,
+                "缺包状态与实际构建或发布记录矛盾")
+        raise MissingNightly(f"{identity} 暂无公开的 KV Client Nightly，未改用旧版或 RC", state)
+    require(build is not None and build.get("status") == ("success" if status == "already_published" else status),
+            "出包状态与最新构建记录不一致")
+    run = f"{identity} {build.get('phase')} {status} {build.get('url')}"
+    if status == "in_progress":
+        raise NotReady(f"{run}，等待本次构建结束", state)
+    if status in ("failed", "cancelled"):
+        last = f"，已发布的 {public.get('version', '-')} 只作诊断" if public else ""
+        raise InventoryError(f"{run}，最新构建未通过{last}，请核对出包任务", state)
+    require(status == "already_published" and build == public and build.get("phase") == "published",
+            "最新构建与已发布版本不匹配")
+    selected = latest(day, metadata, environment)
+    require(selected is not None, "出包状态与公开 Release 列表矛盾")
+    return selected[0], selected[1], public
+
+
+def verify_publication(proof, data, lock):
+    record = proof["publication"]
+    expected = {key: data[key] for key in ("chip", "business_date", "version", "tag", "sequence", "source_sha",
+                                          "workflow_sha", "run_id", "run_attempt")}
+    expected.update(release_id=proof["release_id"], attempt=proof["published_attempt"],
+                    published_attempt=proof["published_attempt"], wheel_sha256=data["sha256"],
+                    manifest_sha256=lock, status="success", phase="published",
+                    url=f"https://github.com/{contract.repository()}/actions/runs/{data['run_id']}")
+    require(isinstance(record, dict) and type(record.get("artifact_id")) is int and record["artifact_id"] > 0
+            and record.get("evidence_level") in ("legacy", "manifest")
+            and all(type(record.get(k)) is type(v) and record.get(k) == v for k, v in expected.items()),
+            "Nightly 构建、发布和下载制品的身份或摘要不一致")
+
+
+def resolve(day, environment, *, get=None, metadata=None, helper_dir=None):
     public = PublicReads() if get is None and metadata is None else None
     get = get or public or download.fetch
-    metadata = metadata or get
-    contract.target(environment)
-    n, row = latest(day, metadata, environment)
+    # Share the same responses with the producer and the independent consumer checks.
+    # Discard them on every new poll, including after a dispatch.
+    metadata = lru_cache(maxsize=None)(metadata or get)
+    n, row, record = publication(day, environment, metadata, helper_dir)
     tag, version = contract.identity(day, n, environment)
     directory = contract.base(tag)
     assets = assets_for(row, contract.WHEEL.filename.format(version=version))
@@ -231,9 +300,12 @@ def resolve(day, environment, *, get=None, metadata=None):
     candidate.update(base=directory, lock=lock,
                      nightly=dict(release_id=row["id"], environment=environment, assets=assets,
                                   tag=tag, business_date=day, sequence=n, run_id=data["run_id"],
-                                  run_attempt=data["run_attempt"], workflow_sha=data["workflow_sha"], **proof))
+                                  run_attempt=data["run_attempt"], workflow_sha=data["workflow_sha"],
+                                  publication=record, **proof))
+    verify_publication(candidate["nightly"], data, lock)
     print(f"NIGHTLY={tag} VERSION={version} SOURCE={data['source_sha']} "
-          f"RELEASE_ID={row['id']} BUILD_RUN={data['run_id']} SHA256={data['sha256']}", flush=True)
+          f"RELEASE_ID={row['id']} BUILD_RUN={data['run_id']} SHA256={data['sha256']} "
+          f"EVIDENCE={record['evidence_level']}", flush=True)
     result = dict(source=data["source_sha"], candidates={"wheel": candidate},
                   repositories={"wheel": dict(status="ready", phase="nightly", version=version)})
     if public and not public.verified:
@@ -256,9 +328,11 @@ def select(started, environment, *, wait=0, interval=300, env=None, dispatch_rec
             raise ValueError("批次取消，停止等包")
 
     reader = None
+    chip = contract.target(environment)["chip"]
+    directory = Path(env[nightly_github.TOKEN_FILE]).parent if env and env.get(nightly_github.TOKEN_FILE) else None
     if dispatch_receipt is not None:
-        require(environment == "a5" and wait > 0 and env and env.get(nightly_github.DISPATCH) == "1",
-                "补包只适用于明确启用的 A5 Nightly 定时任务")
+        require(chip in ("A2", "A5") and wait > 0 and env and env.get(nightly_github.DISPATCH) == "1"
+                and env.get("UCM_DAILY_DRILL") != "1", "补包只适用于明确启用的 A2/A5 Nightly 定时任务")
         token = nightly_github.service_token(env)
         require(token, "自动补包需要站点 GitHub 令牌，请使用 tc02.sh github-dispatch 配置")
     if env is not None:
@@ -273,26 +347,27 @@ def select(started, environment, *, wait=0, interval=300, env=None, dispatch_rec
                 else:
                     reader = nightly_github.metadata_reader(env[nightly_github.USER], contract.repository(), token=token)
             if reader is None:
+                require(dispatch_receipt is None, "自动补包需要已认证的状态查询")
                 return resolve(day, environment)
             try:
-                return resolve(day, environment, metadata=reader)
+                return resolve(day, environment, metadata=reader, helper_dir=directory)
             except MissingNightly:
                 if dispatch_receipt is not None and time.monotonic() < deadline:
-                    status = nightly_dispatch.request(Path(env[nightly_github.TOKEN_FILE]).parent,
-                                                      token, day, dispatch_receipt)
+                    status = nightly_dispatch.request(directory, token, day, dispatch_receipt, chip=chip,
+                                                      deadline=deadline, cancel=cancel)
                     dispatch_receipt = None
                     if status == "already_published":
                         continue
                 raise
             except NotReady:
-                # A release already exists. Wait for its workflow, even if the tag disappears.
+                # Once a build was observed, a later empty poll cannot authorize a dispatch.
                 dispatch_receipt = None
                 raise
         except NotReady as exc:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 if wait:
-                    raise NotReady(f"{exc}，等包窗口 {wait} 秒已结束，未启动用例") from None
+                    raise NotReady(f"{exc}，等包窗口 {wait} 秒已结束，未启动用例", exc.snapshot) from None
                 raise
             seconds = min(interval, remaining)
             print(f"{exc}，{seconds:.0f} 秒后再查，剩余窗口 {remaining:.0f} 秒。", flush=True)
@@ -337,6 +412,8 @@ def verify_candidate(item, data):
             and proof["event"] in ("schedule", "workflow_dispatch")
             and proof["published_attempt"] >= data["run_attempt"],
             "归档记录与锁定的 Nightly 不匹配")
+    if "publication" in proof:  # Historical reports predate the Actions inventory.
+        verify_publication(proof, data, item["lock"])
 
 
 def stage(item, output, source):

@@ -1119,7 +1119,7 @@ class Nightly(unittest.TestCase):
     def check_nightly_acceptance(self, mode):
         from importlib.metadata import Distribution
         from test_nightly_wheel import Feed, contract, provider
-        feed = Feed()
+        feed = Feed(self)
         day = contract.business_date(time.time())
         feed.add(10, day)
         self.fetcher.side_effect = feed.get

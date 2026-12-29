@@ -450,8 +450,9 @@ def github_read(target, login, *, dispatch=False):
         raise ValueError("请先在本站启用 Nightly 只读取包")
     cfg = plans.load(target.with_name("nightly.json"))
     nightly_wheel.check_policy(os.environ, cfg.get("environment"))
-    if dispatch and (cfg.get("environment") != "a5" or cfg.get("build_wait_seconds", 3000) <= 0):
-        raise ValueError("补包仅支持已开启等包窗口的 A5 Nightly 站点")
+    chip = nightly_wheel.contract.target(cfg["environment"])["chip"]
+    if dispatch and cfg.get("build_wait_seconds", 3000) <= 0:
+        raise ValueError("补包需要开启 Nightly 等包窗口")
     check_ca(os.environ)
     if os.getenv("UCM_CA_BUNDLE"):
         os.environ["SSL_CERT_FILE"] = os.environ["UCM_CA_BUNDLE"]
@@ -463,7 +464,7 @@ def github_read(target, login, *, dispatch=False):
     with warnings.catch_warnings():
         warnings.simplefilter("error", getpass.GetPassWarning)
         try:
-            scope = "A5 补包" if dispatch else "只读"
+            scope = f"{chip} 补包" if dispatch else "只读"
             token = getpass.getpass(f"GitHub {scope} Token（隐藏输入） ").strip()
         except (getpass.GetPassWarning, EOFError, KeyboardInterrupt):
             raise ValueError("没有安全取得令牌，保留原配置") from None
@@ -473,7 +474,7 @@ def github_read(target, login, *, dispatch=False):
         raise ValueError("GitHub Release 列表无效，保留原配置")
     values = {user: login, key: str(path)}
     if dispatch:
-        nightly_dispatch.configure(target.parent, token)
+        nightly_dispatch.configure(target.parent, token, chip=chip)
         values[switch] = "1"
     # Secret bytes only ever live in a private file in the site's own directory.
     with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as output:
@@ -495,7 +496,7 @@ def github_read(target, login, *, dispatch=False):
             path.write_bytes(previous)
         raise
     if dispatch:
-        print("GITHUB_DISPATCH=ready 下次 A5 定时任务缺包时生效。未测试写权限，未修改定时器。")
+        print(f"GITHUB_DISPATCH=ready 下次 {chip} 定时任务缺包时生效。未测试写权限，未修改定时器。")
     else:
         print("GITHUB_READ=ready 已验证账号和出包仓 Release 列表。下次取包生效，未启动推理或修改定时器。")
 

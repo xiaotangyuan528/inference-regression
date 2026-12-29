@@ -100,17 +100,23 @@ class SiteLogin(unittest.TestCase):
 
 class OperatorLogin(unittest.TestCase):
     def test_only_selected_github_endpoints_are_allowed(self):
-        replies = [io.BytesIO(b'{"login":"Operator"}')] + [io.BytesIO(b'{}') for _ in range(3)]
+        listing = ("/actions/workflows/kvclient-wheel.yml/runs?branch=develop&created="
+                   "2026-12-28T16%3A00%3A00Z..2026-12-29T15%3A59%3A59Z&per_page=100&page=1")
+        replies = [io.BytesIO(b'{"login":"Operator"}')] + [io.BytesIO(b'{}') for _ in range(6)]
         with patch.object(reader, "_credential", return_value="test-secret"), \
                 patch.object(reader, "build_opener") as builder:
             builder.return_value.open.side_effect = replies
             get = reader.metadata_reader("operator", REPO)
             for path in ("/releases?per_page=100&page=2", "/git/ref/tags/kvclient-nightly/develop-20261223-2",
-                         "/actions/runs/123"):
+                         "/actions/runs/123", listing, "/actions/runs/123/artifacts?per_page=100&page=2",
+                         "/actions/runs/123/attempts/2/jobs?per_page=100&page=1"):
                 self.assertEqual(get(BASE + path, limit=30), b"{}")
             for url in ("https://github.com/" + REPO + "/releases/download/v1/file",
                         "https://api.github.com.evil.invalid/repos/" + REPO + "/actions/runs/1",
                         "https://api.github.com/repos/other/name/actions/runs/1",
+                        BASE + listing + "&redirect=bad", BASE + listing.replace("develop", "main"),
+                        BASE + "/actions/runs/123/artifacts/1/zip", BASE + "/actions/workflows/foo.yml/runs",
+                        BASE + "/actions/runs/123/attempts/2/jobs?per_page=100&page=0",
                         BASE + "/actions/runs/1/rerun", BASE + "/releases/123/assets",
                         BASE + "/git/ref/tags/../../other", BASE + "/actions/runs/1?redirect=bad"):
                 with self.subTest(url=url), self.assertRaises(ValueError):
@@ -118,7 +124,7 @@ class OperatorLogin(unittest.TestCase):
             self.assertIsNone(builder.call_args.args[0].redirect_request(None, None, 302, "", {}, ""))
             requests = [c.args[0] for c in builder.return_value.open.call_args_list]
             self.assertEqual(requests[0].full_url, "https://api.github.com/user")
-            self.assertEqual(len(requests), 4)
+            self.assertEqual(len(requests), 7)
             for req in requests:
                 self.assertEqual(req.get_method(), "GET")
                 self.assertNotIn("Authorization", req.headers)

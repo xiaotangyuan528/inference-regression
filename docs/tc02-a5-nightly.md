@@ -241,7 +241,7 @@ systemctl list-timers --all kvclient-daily.timer --no-pager
 
 - 检查使用站点的可信 HTTPS 对比 GitHub 时间。时差超过 120 秒时停止。由管理员恢复时间同步后可重试。暂不方便校准整机时钟时，可用[北京时间补偿服务](beijing-schedule.md)先预览，再按检查结果操作。
 - 启用前备份原定时器、站点路径记录及已失效的本项目单次倒计时。遇到其他覆盖配置、正在执行的服务或仍在等待的旧定时器时停止，保留现场。启用失败会尝试恢复原文件和启用状态。需要暂停后续定时执行时可用 `systemctl disable --now kvclient-daily.timer`，该命令不停止运行中的服务。
-- `NIGHTLY_TIMER=waiting` 仅表明已排期。若当天 A5 包尚未公开或关联构建仍在运行，定时批次按站点 `build_wait_seconds` 等待，未配置时等待 3,000 秒，轮询间隔至少 300 秒。A5 双用例站点可[设置等待 5 小时、每 10 分钟查询一次](nightly-wheel.md#a5-缺包处理)。超时、摘要不符或可用显存不足均不能按成功计入，禁止回退到旧包。定时器不补跑关机期间的任务。
+- `NIGHTLY_TIMER=waiting` 仅表明已排期。若当天 A5 包尚未公开或关联构建仍在运行，定时批次按站点 `build_wait_seconds` 等待，未配置时等待 3,000 秒，轮询间隔至少 300 秒。A5 双用例站点可[设置等待 5 小时、每 10 分钟查询一次](nightly-wheel.md#等包窗口)。超时、摘要不符或可用显存不足均不能按成功计入，禁止回退到旧包。定时器不补跑关机期间的任务。
 - 次日核对 `journalctl -u kvclient-daily.service -n 100 --no-pager -o cat` 和 `python3 /opt/inference-regression/daily.py report --verify --service`。同一批次需能关联定时器触发时间、服务调用、A5 版 Nightly、TC-02 写入 4 项和回读 6 项检查、资源清理和归档。共享卡及关闭通知的运行只适合功能联调，不能直接用于 RC 放行。
 
 ## 实现索引

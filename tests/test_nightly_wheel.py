@@ -68,8 +68,26 @@ def pack(version, edit=None):
 
 
 class Feed:
-    def __init__(self):
+    def __init__(self, test):
         self.rows, self.replies, self.calls = [], {}, []
+        self.records = {}
+        mock = patch.object(provider.nightly_dispatch, "inventory", side_effect=self.inventory)
+        self.status = mock.start()
+        test.addCleanup(mock.stop)
+
+    def inventory(self, read, *, chip, day, directory=None):
+        # Synthetic producer response, independent of edits to the consumer-facing attachments.
+        records = [self.records[row["tag_name"]] for row in self.rows
+                   if isinstance(row, dict) and not row.get("draft") and isinstance(row.get("tag_name"), str)
+                   and row["tag_name"] in self.records]
+        public = max((r for r in records if r["chip"] == chip and r["business_date"] == day),
+                     key=lambda r: r["sequence"], default=None)
+        if public:
+            attempt = self.replies[API + "/actions/runs/" + str(public["run_id"])]["run_attempt"]
+            public = dict(public, attempt=attempt, published_attempt=attempt)
+        return dict(chip=chip, business_date=day, complete=True, reason=None,
+                    status="already_published" if public else "ready",
+                    latest_build=deepcopy(public), latest_published=public)
 
     def add(self, n=1, day=DAY, *, change=None, edit=None, bundle=None, a5=False):
         if bundle is None:
@@ -104,6 +122,13 @@ class Feed:
             row["assets"].append(dict(browser_download_url=url, state="uploaded", name=name, id=5*n+i,
                                       size=len(content), digest="sha256:" + digest(content)))
             self.replies[url] = content
+        self.records[tag] = dict(chip=data["chip"], business_date=day, version=data["version"], tag=tag,
+                                 sequence=data["sequence"], status="success", phase="published",
+                                 workflow_sha=data["workflow_sha"], source_sha=data["source_sha"],
+                                 run_id=data["run_id"], run_attempt=data["run_attempt"], release_id=row["id"],
+                                 url=f"https://github.com/{OWNER}/actions/runs/{data['run_id']}", artifact_id=900+n,
+                                 manifest_sha256=digest(blobs["wheel-result.json"]), wheel_sha256=data["sha256"],
+                                 evidence_level="legacy")
         self.rows.append(row)
         self.ref = dict(ref="refs/tags/" + tag, object=dict(sha=data["workflow_sha"], type="commit"))
         self.run = dict(id=data["run_id"], head_sha=data["workflow_sha"], head_branch="develop",
@@ -137,7 +162,7 @@ class NightlyTests(unittest.TestCase):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        self.feed = Feed()
+        self.feed = Feed(self)
         for manager in (redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()),
                         patch.object(download, "fetch", side_effect=self.feed.get)):
             manager.__enter__()
@@ -257,6 +282,112 @@ class NightlyTests(unittest.TestCase):
         changed["nightly"]["assets"]["SHA256SUMS"]["id"] = item["nightly"]["assets"][item["filename"]]["id"]
         with self.assertRaises(ValueError):
             releases.verify_local("wheel", changed, host)
+
+    def test_last_published_cannot_hide_a_newer_failed_cancelled_or_unknown_run(self):
+        self.feed.add()
+        original = self.feed.inventory(None, chip="A2", day=DAY)
+        failed = dict(chip="A2", business_date=DAY, run_id=3102, phase="build",
+                      url=f"https://github.com/{OWNER}/actions/runs/3102", sequence=2)
+        for status in ("failed", "cancelled", "unknown"):
+            self.feed.status.side_effect = None
+            state = dict(original, status=status, latest_build=dict(failed, status=status),
+                         complete=status != "unknown", reason="test")
+            self.feed.status.return_value = state
+            with self.subTest(status=status), patch.object(provider.time, "sleep") as sleep, \
+                    patch.object(provider.nightly_dispatch, "request") as request, \
+                    self.assertRaises(provider.InventoryError) as fault:
+                provider.select(1797868800, "a2", env=ENV, wait=300)
+            self.assertNotIsInstance(fault.exception, provider.NotReady)
+            self.assertEqual(fault.exception.snapshot["latest_build"]["run_id"], 3102)
+            self.assertEqual(fault.exception.snapshot["latest_published"]["sequence"], 1)
+            sleep.assert_not_called()
+            request.assert_not_called()
+        self.assertEqual(self.feed.calls, [])
+
+    def test_dispatch_requires_positive_empty_inventory_even_with_credentials(self):
+        auth = {**ENV, nightly_github.DISPATCH: "1", nightly_github.USER: "operator",
+                nightly_github.TOKEN_FILE: str(self.root / "secret")}
+        empty = self.feed.inventory(None, chip="A2", day=DAY)
+        self.feed.add()
+        published = self.feed.inventory(None, chip="A2", day=DAY)
+        self.feed.status.side_effect = None
+        for state in (empty, dict(empty, complete=False), dict(empty, status="unknown"),
+                      dict(empty, chip="A5"), dict(empty, business_date="20261221"),
+                      dict(empty, latest_build=published["latest_build"]),
+                      dict(published, latest_build=None), dict(published, latest_published=None),
+                      dict(published, status="failed"), dict(published, status="cancelled")):
+            self.feed.status.return_value = state
+            with self.subTest(state=state), patch.object(nightly_github, "service_token", return_value="test"), \
+                    patch.object(nightly_github, "metadata_reader", return_value=self.feed.get), \
+                    patch.object(provider.nightly_dispatch, "request") as request, \
+                    patch.object(provider.time, "sleep") as sleep, self.assertRaises(ValueError):
+                provider.select(1797868800, "a2", wait=600, env=auth, dispatch_receipt=self.root / "receipt")
+            request.assert_not_called()
+            sleep.assert_not_called()
+
+    def test_authenticated_timer_submits_only_from_ready_then_waits_for_matching_publication(self):
+        auth = {**ENV, nightly_github.DISPATCH: "1", nightly_github.USER: "operator",
+                nightly_github.TOKEN_FILE: str(self.root / "secret")}
+        for environment in ("a2", "a5"):
+            chip = environment.upper()
+            other = environment == "a2"
+            self.feed.rows.clear()
+            self.feed.add(9, a5=other)
+            self.feed.add(3, day="20261221", a5=not other)
+            polls = []
+
+            def lookup(*args, **kwargs):
+                polls.append((kwargs["chip"], kwargs["day"]))
+                if len(polls) == 3:
+                    self.feed.add(a5=not other)
+                snap = self.feed.inventory(*args, **kwargs)
+                if len(polls) == 2:
+                    snap.update(status="in_progress", latest_build=dict(chip=chip, business_date=DAY,
+                                phase="build", status="in_progress", run_id=3101))
+                return snap
+
+            self.feed.status.side_effect = lookup
+            with self.subTest(chip=chip), patch.object(nightly_github, "service_token", return_value="test"), \
+                    patch.object(nightly_github, "metadata_reader", return_value=self.feed.get), \
+                    patch.object(provider.nightly_dispatch, "request", return_value="unconfirmed") as request, \
+                    patch.object(provider.time, "sleep") as sleep:
+                selection = provider.select(1797868800, environment, wait=900, env=auth,
+                                            dispatch_receipt=self.root / "receipt")
+            self.assertEqual(polls, [(chip, DAY)]*3)
+            request.assert_called_once()
+            self.assertEqual(request.call_args.kwargs["chip"], chip)
+            self.assertEqual(request.call_args.args[2], DAY)
+            self.assertEqual(sleep.call_count, 2)
+            self.assertEqual(selection["candidates"]["wheel"]["nightly"]["publication"]["chip"], chip)
+
+    def test_manifest_binding_and_legacy_archive_survive_publish_retry(self):
+        self.feed.add()
+        self.feed.run["run_attempt"] = 2
+        state = self.feed.inventory(None, chip="A2", day=DAY)
+        record = dict(state["latest_published"], evidence_level="manifest")
+        self.feed.status.side_effect = None
+        self.feed.status.return_value = dict(state, latest_build=record, latest_published=record)
+        item = self.choose()
+        proof = item["nightly"]
+        self.assertEqual((proof["run_attempt"], proof["published_attempt"]), (1, 2))
+        output = self.root / "staged"
+        releases.stage("wheel", item, output, SOURCE, "")
+        old = deepcopy(item)
+        del old["nightly"]["publication"]
+        releases.verify_local("wheel", old, output)
+        for k, v in [("run_id", 3105), ("manifest_sha256", "1"*64), ("wheel_sha256", "2"*64),
+                     ("chip", "A5"), ("business_date", "20261221"), ("source_sha", BUILD),
+                     ("workflow_sha", SOURCE), ("release_id", 999), ("artifact_id", True),
+                     ("attempt", 1), ("run_attempt", 2), ("published_attempt", 1),
+                     ("sequence", True), ("evidence_level", "invalid")]:
+            changed = dict(record, **{k: v})
+            self.feed.status.return_value = dict(state, latest_build=changed, latest_published=changed)
+            with self.subTest(field=k), self.assertRaises(ValueError):
+                self.choose()
+            tampered = deepcopy(item)
+            tampered["nightly"]["publication"] = changed
+            with self.assertRaises(ValueError):
+                releases.verify_local("wheel", tampered, output)
 
     def test_absence_never_falls_back_to_yesterday_or_rc(self):
         self.feed.add(day="20261221")
@@ -625,6 +756,8 @@ class NightlyTests(unittest.TestCase):
         self.assertEqual(rc, 2)
         self.assertEqual(data["status"], "incomplete")
         self.assertEqual(data["phase"], "release-selection")
+        self.assertEqual(data["caseStatus"], "incomplete")
+        self.assertEqual(data["repositories"]["wheel"]["nightly"]["status"], "ready")
         self.assertIn("暂无公开", data["error"])
         legacy.assert_not_called()
         execute.assert_not_called()

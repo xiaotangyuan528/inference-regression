@@ -6,7 +6,7 @@
 
 **A5 三用例独立联调**　[一键试跑与查看结果](docs/a5-assembly-trial.md) · [组装与隔离设计](docs/daily-harness-design.md#制品组装与用例隔离方案)。TC-02、TC-01 复用当天 Nightly Wheel，TC-03 独立取固定 Mooncake 插件。按北京时间和批次归档，正式站点的指派和排期保持不变。
 
-**MiniMax-M2.7 每日看护**　[在 A5 上运行 TC-02](docs/tc02-a5-nightly.md) · [出包与取包规则](docs/nightly-wheel.md) · [下载 install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261226.3/install.py)。使用 `python3 install.py --verify-nightly --environment a5` 在本机检查当日 A5 包。A2 使用 `--environment a2`。预检和手动执行遇到缺包时，对应制品的使用方直接报未完成。正式定时服务可按配置等待，启用补包的 A5 站点还会核对是否需要触发一次构建。
+**MiniMax-M2.7 每日看护**　[在 A5 上运行 TC-02](docs/tc02-a5-nightly.md) · [出包与取包规则](docs/nightly-wheel.md) · [下载 install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261226.3/install.py)。使用 `python3 install.py --verify-nightly --environment a5` 在本机检查当日 A5 包。A2 使用 `--environment a2`。预检和手动执行遇到缺包时，对应制品的使用方直接报未完成。正式定时服务可按配置等待，本仓库的 A2、A5 正式站点可分别启用[缺包补构建](docs/nightly-wheel.md#双机型定时补包)。
 
 **A5 首次安装**　使用下载并核对过的 Release 安装器，执行 `python3 install.py --nightly --environment a5 --mode script --notify off --import-https-proxy-if-set`。新装、升级共用同一份归档和框架提交，默认不启用定时器。历史 rc13 已在 A5 手动验证写入 4/4、回读 6/6，参见[问题复盘与证据](docs/tc02-a5-trial.md)。
 
@@ -16,7 +16,7 @@
 
 **A2 首次部署**　[下载 install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261226.3/install.py)，在 A2 宿主机以 root 运行 `python3 install.py --mode script`。新安装默认用脚本编排，不需要 DSH 网关。预检通过后执行 `python3 /opt/inference-regression/daily.py run`。只需转移文件时，用 `python3 install.py --download-only` 生成目录，到 A2 后运行同一安装命令。首次部署默认检查 `/data/models/MiniMax-M2.7-w8a8-QuaRot`，权重直接存放在 `/data/models` 也支持。先检查可运行 `python3 install.py --check --image 本机基础镜像`，已有站点使用 `python3 install.py --check`。不会自动启用定时器。
 
-[A5 / A2 手动试跑](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261226.3/manual-tc02.sh) · [TC-02 安装包和 SHA-256](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261226.3) · [下载、安装与定时验收](docs/tc02-download.md)。普通取包只需读取权限。A5 若要主动补包，须另行[配置专用令牌](docs/nightly-wheel.md#a5-定时补包)。
+[A5 / A2 手动试跑](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261226.3/manual-tc02.sh) · [TC-02 安装包和 SHA-256](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261226.3) · [下载、安装与定时验收](docs/tc02-download.md)。普通取包只需读取权限。上方 12 月 26 日安装包仅支持 A5 补包。A2 补包需使用已接入 `5c4d910` 的看护版本，并[配置专用令牌](docs/nightly-wheel.md#双机型定时补包)。
 
 控制层按 Workflow 协调环境和任务，支持确定性编排与受约束的 Agent 决策。
 每日看护使用固定 Docker 镜像，支持脚本和 DSH。首次部署只启用 TC-02，普通每日任务按上游 develop 提交选包，显式固定版本时按清单复验。其余四组独立验证后逐组加入。部分用例通过不会触发周级 RC。GitHub 写入默认关闭，A2 定时全流程待验收。

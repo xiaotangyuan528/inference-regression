@@ -1,12 +1,12 @@
 # KV Client Nightly 出包审查与每日看护
 
-**适用范围**　Linux ARM64、CPython 3.12、UCM Connector、KV Client FAKE。通用套件默认启用 TC-02，A5 双用例站点按 TC-02、TC-01 顺序串行执行。同一批次只取一次对应机型的当日包。
+**适用范围**　Linux ARM64、CPython 3.12、UCM Connector、KV Client FAKE。通用套件默认启用 TC-02，[A5 正式清单](../config/sites/a5-daily.json)按 TC-01、TC-02、TC-03、TC-04 顺序执行，前两组用 Wheel，后两组用固定 Mooncake 插件。同一批次只取一次对应机型的当日包。
 
-**A5 进度**　[两组用例已通过 A5 正式服务的同批验证](a5-ucm-daily.md#北京时间调度现场记录)。已安装的站点可以选择[只读查询](#定时服务使用只读账号)或[定时补包](#a5-定时补包)。两种方式都只在配置或轮换令牌时需要人工输入。配置前先确认部署版本的 `tc02.sh` 支持相应命令。
+**A5 进度**　[两组用例已通过 A5 正式服务的同批验证](a5-ucm-daily.md#北京时间调度现场记录)。已安装的站点可以选择[只读查询](#定时服务使用只读账号)或[定时补包](#双机型定时补包)。两种方式都只在配置或轮换令牌时需要人工输入。配置前先确认部署版本的 `tc02.sh` 支持相应命令。
 
 ## 最短操作路径
 
-从[看护框架下载页](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261226.3)取得 [install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261226.3/install.py) ，新装与升级共用同一入口。按可信摘要校验后使用。
+从[看护框架下载页](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261226.3)取得 [install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261226.3/install.py) ，新装与升级共用同一入口。按可信摘要校验后使用。该历史安装包仅有 A5 补包。验证下文的双机型逻辑请使用已接入出包脚本 `5c4d910` 的看护源码或对应新版部署包。
 
 ### 先验证取包
 
@@ -20,13 +20,13 @@ python3 install.py --verify-nightly --environment a5
 
 [GitHub 匿名额度](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api)按出口 IP 计算。共用代理的站点可单独配置细粒度 Token，使用账号的 REST API 额度。在出包 Fork 的所有者账号下[创建 Token](https://github.com/settings/personal-access-tokens/new)，设置有效期，选择 Only select repositories，仅勾选出包仓 `unified-cache-management`。将 [Contents](https://docs.github.com/en/rest/releases/releases#list-releases) 和 [Actions](https://docs.github.com/en/rest/actions/workflow-runs#get-a-workflow-run) 设为 Read-only，保留默认 Metadata 读取权限。不要复用构建和发布令牌。
 
-升级至支持 `github-read` 的版本后，用 root 在 A5 宿主机的交互终端执行以下命令。仅在隐藏输入提示出现后粘贴令牌。以下以当前 Fork 所有者为例。
+升级至支持 `github-read` 的版本后，用 root 在站点宿主机的交互终端执行以下命令。仅在隐藏输入提示出现后粘贴令牌。以下以当前 Fork 所有者为例。
 
 ```bash
 bash /opt/inference-regression/deploy/daily/tc02.sh github-read xiaotangyuan528
 ```
 
-命令沿用站点代理和 CA，核对账号并查询出包仓 Release 列表，成功时输出 `NIGHTLY_API=authenticated` 和 `GITHUB_READ=ready`。令牌单独存放在站点目录的 `github-nightly-read.token`，权限为 0600。`daily.env` 只写入 `UCM_DAILY_GITHUB_USER` 和 `UCM_DAILY_GITHUB_TOKEN_FILE`。下次启动服务时生效，不会修改定时器或启动推理。认证仅用于 GitHub API 的账号、Release 列表、标签及构建记录，附件继续公开下载并校验，Docker 和用例进程均无需令牌。
+命令沿用站点代理和 CA，核对账号并查询出包仓 Release 列表，成功时输出 `NIGHTLY_API=authenticated` 和 `GITHUB_READ=ready`。令牌单独存放在站点目录的 `github-nightly-read.token`，权限为 0600。`daily.env` 只写入 `UCM_DAILY_GITHUB_USER` 和 `UCM_DAILY_GITHUB_TOKEN_FILE`。下次启动服务时生效，不会修改定时器或启动推理。认证仅用于 GitHub API 的账号、Release 列表、标签、工作流运行记录、构建制品元数据和必要的任务明细，附件继续公开下载并校验，Docker 和用例进程均无需令牌。
 
 以下命令只验证当天 A5 取包。主机时钟偏差导致本机已跨日时，先核对业务日期。
 
@@ -36,9 +36,11 @@ systemd-run --wait --pipe --quiet -p EnvironmentFile=/etc/ucm-daily/daily.env -p
 
 轮换时重新执行 `github-read 登录名`。令牌失效、账号不符或无权限时会停止取包。执行 `bash /opt/inference-regression/deploy/daily/tc02.sh github-read --disable` 可恢复匿名查询。此操作保留令牌文件，退役时还应在 GitHub 撤销令牌。
 
-### A5 定时补包
+### 双机型定时补包
 
-使用支持 `github-dispatch` 的更新包升级已装 A5 站点。管理员只需在首次配置时执行以下两条命令。无需再执行 `github-read`。第一条备份并更新等包窗口，第二条在交互终端提示输入专用令牌。配置时只发 GET 请求，不启动推理或修改现有定时器。
+默认只读。先确认站点已启用 Nightly 且 `nightly.json` 的 `environment` 与机器一致。看护从[目标配置](../config/nightly-wheel.json)读取 A2 或 A5，禁止用空日期或另一机型补包。仅完整定时批次、等包窗口大于零且显式开启 `github-dispatch` 时允许提交。手动执行、验包、预检、指定用例、共享试跑及演练只读。
+
+以下第一条命令可选，将等包窗口设为 5 小时，每 10 分钟查询一次，修改前会备份配置。第二条命令在交互终端隐藏输入专用令牌，配置时只做 GET 检查，不启动推理、不修改定时器。已有 A5 补包授权继续有效。
 
 ```bash
 bash /opt/inference-regression/deploy/daily/tc02.sh nightly-window 18000 600
@@ -49,7 +51,17 @@ bash /opt/inference-regression/deploy/daily/tc02.sh github-dispatch xiaotangyuan
 
 看到 `NIGHTLY_API=authenticated`、`NIGHTLY_DISPATCH_CHECK` 和 `GITHUB_DISPATCH=ready` 表示账号与只读检查通过。实际派发才能验证 Actions 写权限。令牌保存在 `/etc/ucm-daily/github-nightly-dispatch.token`，由 root 持有，权限 0600。`daily.env` 只增加账号、令牌文件路径和 `UCM_DAILY_NIGHTLY_DISPATCH=1`。服务每次启动从文件读取，不从控制台读取。令牌失效时任务报告错误，绝不会等待人工输入。到期前再次运行第二条命令轮换，确认新令牌有效后撤销旧令牌。
 
-正式定时选包先读取完整 Release 列表，只有当天 A5 包确实缺失时才执行出包仓 [dispatch_nightly.py 的派发逻辑](https://github.com/xiaotangyuan528/unified-cache-management/blob/1dc3d5763b3322e43687be36c51406c9931fba5a/.github/kvclient/dispatch_nightly.py#L196-L262)。脚本在配置时按固定提交下载，执行前复核 SHA-256。它再次检查发布和在建任务。发起构建前还要核对 GitHub 服务端的北京日期与本批日期。每批最多发送一次 POST。手动、预检、联调、演练和 A2 都不会发起补包。
+所有 Nightly 选包都先调用固定版本的 [nightly_status](https://github.com/xiaotangyuan528/unified-cache-management/blob/5c4d91000f3597267ccf687d24be6ec47127cc6a/.github/kvclient/dispatch_nightly.py#L625-L657)。[宿主机桥接脚本](../scripts/daily/nightly_dispatch.py)优先读取令牌目录下的同版本文件，缺少时匿名访问 `raw.githubusercontent.com`，执行前按固定 SHA-256 校验。旧脚本不会被加载。配置补包时会保存新脚本，既有站点也可以重新执行配置命令将脚本保存在本地。
+
+| `NIGHTLY_STATUS` | 看护如何处理 |
+| --- | --- |
+| `ready` | 当日该机型既无构建也无公开包。已授权的正式定时任务会复查仓库、工作流、日期和状态，在同一窗口最多提交一次 |
+| `in_progress` | 已有任务，只查询。即使 001 已发布，也要等更新的构建有结论 |
+| `already_published` | 最新成功构建与最高编号的发布相符，继续核对 Run、标签和三份附件 |
+| `failed`、`cancelled` | 不再提交。假如 002 失败，001 只供排查，依赖 Wheel 的用例记为未完成 |
+| `unknown`、查询不完整或记录相互矛盾 | 停止选包和补包，检查运行记录、证据是否过期及读取权限。明确的限流和临时网络故障按等待窗口处理 |
+
+[提交前复查](https://github.com/xiaotangyuan528/unified-cache-management/blob/5c4d91000f3597267ccf687d24be6ec47127cc6a/.github/kvclient/dispatch_nightly.py#L664-L764)使用 GitHub 响应时间核对北京时间。批次跨日后保留原业务日，仅允许查询原日的发布。写请求前先在该批目录保存 `unconfirmed`，无回执、重启后读取同一回执或已见在建任务时均禁止重复派发。
 
 | 日志 | 后续动作 |
 | --- | --- |
@@ -63,12 +75,12 @@ bash /opt/inference-regression/deploy/daily/tc02.sh github-dispatch xiaotangyuan
 
 ### 验证最近一批是否用了站点令牌
 
-在 A5 上查正式服务日志。以下命令只保留最近一次 `BATCH_REPORT` 之后的关键行，不请求 GitHub，也不读取令牌文件。
+在站点宿主机查正式服务日志。以下命令只保留最近一次 `BATCH_REPORT` 之后的关键行，不请求 GitHub，也不读取令牌文件。
 
 ```bash
 journalctl -u kvclient-daily.service --no-pager -o cat | awk '
   /^BATCH_REPORT=/ { batch=$0 ORS; next }
-  batch && /^(NIGHTLY_QUERY=|NIGHTLY_API=|NIGHTLY_API_HTTP=|NIGHTLY_DISPATCH=|NIGHTLY=|Running TC-|RUN_ID=|批次未完成|DAILY_STATUS=)/ { batch=batch $0 ORS }
+  batch && /^(NIGHTLY_QUERY=|NIGHTLY_API=|NIGHTLY_API_HTTP=|NIGHTLY_STATUS=|NIGHTLY_DISPATCH=|NIGHTLY=|Running TC-|RUN_ID=|批次未完成|DAILY_STATUS=)/ { batch=batch $0 ORS }
   END { printf "%s", batch }'
 ```
 
@@ -81,9 +93,9 @@ journalctl -u kvclient-daily.service --no-pager -o cat | awk '
 | `NIGHTLY_QUERY=… AUTH=anonymous` | 未配置令牌文件。账号和文件均未配置时使用匿名查询，配置残缺会报错 |
 | 仅有定时器等待、安装检查或下载成功记录 | 无法确认本批使用了哪种身份 |
 
-令牌失效或账号不匹配会停止选包。公开附件单独下载并校验，不携带令牌。当日包已发布时直接取包，不会为验证写权限触发构建。
+令牌失效或账号不匹配会停止选包。公开附件单独下载并校验，不携带令牌。不会为验证写权限触发构建。
 
-### A5 缺包处理
+### 等包窗口
 
 只有正式定时批次会等待。遇到 GitHub API 限流时，使用响应中的 `Retry-After` 或 GitHub 的 `Date` 与 `X-RateLimit-Reset` 计算剩余时间。恢复时间超出等待窗口时，批次记为未完成。身份验证、版本或摘要错误不会触发换包。
 
@@ -99,7 +111,7 @@ bash /opt/inference-regression/deploy/daily/tc02.sh nightly-window 18000 600
 
 定时选择只认本批开始时的北京时间日期和指定机型。包未发布、发布任务尚在运行、临时网络故障或有明确恢复时间的限流都在同一窗口内重试。认证失败、权限不足、证书或摘要不符直接停止。若窗口结束仍未拿到合格包，依赖这份 Wheel 的用例记为 `incomplete`，不回退旧包。取到当天最高序号并验证后，同批 Wheel 用例共用这一份制品。混合批次的 Mooncake 用例仍可独立执行，详见 [A5 正式四用例](a5-ucm-daily.md#正式四用例站点)。
 
-出包方仍可独立使用 `dispatch_nightly.py --run`。A5 无需另设定时器。手动 Nightly 留空 `daily_date` 会允许另发一版，仅用于明确要求重建的情况。A5 只读账号不需要出包权限。
+出包方仍可单独维护 GitHub 定时构建，站点沿用原定时器。手动 Nightly 留空 `daily_date` 会允许另发一版，仅用于明确要求重建的情况。只读站点不需要出包权限。
 
 ### A5 新站点与已有站点
 
@@ -152,8 +164,8 @@ python3 daily.py check && python3 daily.py run
 
 ## 看护端如何验收
 
-1. [取包器](../scripts/daily/nightly_wheel.py)按[来源配置](../config/sources.json)和[目标配置](../config/nightly-wheel.json)分页查找当日公开的最大整数序号。核对预发布标志、标签所指提交、出包仓、Workflow 文件、默认分支、事件、构建轮次和最终成功状态。最高编号异常时停止。构建期间上游又有提交，不改变本批已选源码。
-2. 只接受同一个 Release 的 Wheel、`wheel-result.json` 和 `SHA256SUMS`。将 Release 和附件 ID、下载链接、业务日期、构建与发布轮次、源码与 Workflow SHA、文件长度和摘要写入 `batch.*/summary.json`。主机一次暂存，按只读目录挂载到容器。清单与校验文件在选包和下载阶段都要一致。
+1. [取包器](../scripts/daily/nightly_wheel.py)按[来源配置](../config/sources.json)和[目标配置](../config/nightly-wheel.json)核对当日最新构建与公开的最大整数序号。核对预发布标志、标签所指提交、出包仓、Workflow 文件、默认分支、事件、构建轮次和最终成功状态。最高编号异常时停止。构建期间上游又有提交，不改变本批已选源码。
+2. 只接受同一个 Release 的 Wheel、`wheel-result.json` 和 `SHA256SUMS`。将 Release 和附件 ID、下载链接、业务日期、构建与发布轮次、源码与 Workflow SHA、文件长度和摘要写入批次 `summary.json`。`candidates.wheel.nightly.publication` 保存选包时的构建和发布证据。`run_attempt` 对应原始构建轮次，`published_attempt` 对应发布轮次，允许只重试发布。`legacy` 表示旧版 Actions 证据，`manifest` 表示产品名另有清单摘要可交叉核对。失败时查看 `repositories.wheel.nightly` 的 `latest_build` 和 `latest_published`。历史归档复核只使用当批快照。主机一次暂存，按只读目录挂载到容器。清单与校验文件在选包和下载阶段都要一致。
 3. [容器下载任务](../tasks/daily/download.py)复查已锁定的暂存内容。[安装任务](../tasks/daily/install.sh)核对实际导入的 UCM、版本和原生库，在 `output/runtime/nightly-install.json` 留证。归档复验重新从 Wheel 提取预期摘要逐项核对。缺证据时不能通过。
 4. TC-02 写入检查包含回答正确、无相关错误、KV Client 写入、逐层写入。回读检查包含回答正确、无相关错误、外部命中、KV Client 加载、逐层等待完成、读到本轮写入对象。两轮检查和实际运行记录必须属于同一批次。单有 HTTP 200 或命中率不能证明通过。
 5. 用 `python3 /opt/inference-regression/daily.py report --verify` 复核归档。定时验收另查定时器、服务日志、资源释放、故障后恢复和通知回执。手动触发不证明定时执行。共享卡、关闭通知的功能回归与正式验收分开记录。Nightly 渠道没有 RC 写权限。
@@ -207,5 +219,5 @@ TC-02 使用 `vLLM-Ascend → UCMConnector → UcmPipelineStore → ASUStore →
 ## 真实联调还缺哪些证据
 
 - A5 的两组用例已通过[同批试跑](a5-ucm-daily.md#两分钟倒计时双用例同批通过)。正式服务的验收另查[定时现场记录](a5-ucm-daily.md#北京时间调度现场记录)。
-- A5 站点账号查询已实测。后续还需在当日确实缺包时核对派发回执、[定时构建](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)与补包去重、发布后的选包结果，并观察多日运行和异常恢复。
+- 旧版 A5 [定时补包与去重已实测](a5-ucm-daily.md#2026-年-12-月-26-日自动补包与去重)。新接口仍需在 A2、A5 当日确实缺包时核对派发回执、[定时构建](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)与补包去重、发布后的选包结果，并观察多日运行和异常恢复。
 - 出包侧声明 `providers.compiled=["FAKE"]` 与 `providers.validated=[]`。真机结果写入测试报告。真实 ASU 接入另见[同包双后端方案](kvclient-wheel-backends.md)。

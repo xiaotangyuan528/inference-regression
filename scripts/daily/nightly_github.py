@@ -161,7 +161,11 @@ def metadata_reader(login, repository, *, token=None):
 
     def get(url, *, limit):
         if not url.startswith(base + "/") or not re.fullmatch(
-                r"/(?:releases\?per_page=100&page=[0-9]+|git/ref/tags/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+|actions/runs/[0-9]+)",
+                r"/(?:releases\?per_page=100&page=[1-9][0-9]*|git/ref/tags/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+"
+                r"|actions/runs/[1-9][0-9]*(?:/(?:artifacts|attempts/[1-9][0-9]*/jobs)\?per_page=100&page=[1-9][0-9]*)?"
+                r"|actions/workflows/kvclient-wheel\.yml/runs\?branch=develop&created="
+                r"[0-9]{4}-[0-9]{2}-[0-9]{2}T16%3A00%3A00Z\.\.[0-9]{4}-[0-9]{2}-[0-9]{2}T15%3A59%3A59Z"
+                r"&per_page=100&page=[1-9][0-9]*)",
                 url[len(base):]):
             raise ValueError("登录查询仅允许访问指定仓库的版本列表、标签和运行记录")
         return read(url, limit=limit)
