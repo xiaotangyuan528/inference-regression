@@ -1,7 +1,22 @@
 model_root: /data/models
 models: {}
+required_bindings:
+  MiniMax-M2.7: {engine: vllm_ascend, variant: w8a8, tensor_parallel_size: 8, profile: minimax-w8a8-tp8}
+# Opt-in trial only. The existing MiniMax binding is shared with the default site.
+profile_sets:
+  modelslim-w4a8:
+    trial_only: true
+    weight_format: modelslim_w4a8
+    bindings:
+      DeepSeek-V4.1-Flash:
+        - {engine: vllm_ascend, connector: ucm, profile: deepseek-v41-ucm-w4a8, evidence_path: block, cpu_offload: true}
+        - {engine: sglang, connector: mooncake, profile: deepseek-v41-mooncake-w4a8, evidence_path: direct_prefetch, checkpoint_id: deepseek-v41-sglang-w4a8}
+      GLM-5.3-Flash: {engine: vllm_ascend, connector: mooncake, profile: glm-flash-mooncake-w4a8, evidence_path: ranges}
 profiles:
   minimax-w8a8-tp8: profile.minimax-w8a8-tp8.yaml
+  deepseek-v41-ucm-w4a8: profile.deepseek-v41-ucm-w4a8.yaml
+  deepseek-v41-mooncake-w4a8: profile.deepseek-v41-mooncake-w4a8.yaml
+  glm-flash-mooncake-w4a8: profile.glm-flash-mooncake-w4a8.yaml
 mooncake: /etc/ucm-daily/mooncake.json
 resources:
   exclusive: true

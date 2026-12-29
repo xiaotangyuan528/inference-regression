@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 import re
 
+from safetensor_files import check_numbered_shards, checked_size
+
 ROOTS = ("/mnt/model", "/data/models", "/models", "/mnt/euleros-home/zsx/models")
 PROFILES = {
     "glm52": ("GLM-5.2-w4a8c8", "glm_moe_dsa", 78, "W4A8", 8),
@@ -71,50 +73,6 @@ def metadata(folder, profile):
     check_numbered_shards(files)
     return dict(model=str(folder), modelType=expected_type, layers=layers, quantization=kinds,
                 tensorParallel=PROFILES[profile][4], metadataSHA256=hashes), files
-
-
-def check_numbered_shards(files):
-    """Check numbered sequences independently of auxiliary files such as rot.safetensors."""
-    groups = {}
-    for path in files:
-        match = re.fullmatch(r"(.*)-(\d+)-of-(\d+)\.safetensors", path)
-        if match:
-            group = groups.setdefault((match[1], int(match[3])), set())
-            group.add(int(match[2]))
-    for (_, total), indices in groups.items():
-        if len(indices) != total or min(indices) != 1 or max(indices) != total:
-            raise ValueError("索引中的编号权重分片不连续")
-
-
-def checked_size(path):
-    """Reject truncated downloads without reading the whole tensor payload."""
-    size = path.stat().st_size
-    if not path.is_file() or size < 10:
-        raise ValueError(f"权重文件无效 {path.name}")
-    with path.open("rb") as stream:
-        count = int.from_bytes(stream.read(8), "little")
-        if not 0 < count <= min(size - 8, 100_000_000):
-            raise ValueError(f"权重文件头长度异常 {path.name}")
-        header = json.loads(stream.read(count))
-    if not isinstance(header, dict):
-        raise ValueError(f"权重文件头无效 {path.name}")
-    ranges = []
-    for key, tensor in header.items():
-        if key == "__metadata__":
-            continue
-        offsets = tensor.get("data_offsets") if isinstance(tensor, dict) else None
-        if not (isinstance(offsets, list) and len(offsets) == 2
-                and all(type(x) is int for x in offsets) and 0 <= offsets[0] <= offsets[1]):
-            raise ValueError(f"权重偏移无效 {path.name}")
-        ranges.append(tuple(offsets))
-    end = 0
-    for begin, finish in sorted(ranges):
-        if begin != end:
-            raise ValueError(f"权重文件中存在空洞或重叠 {path.name}")
-        end = finish
-    if not end or size != 8 + count + end:
-        raise ValueError(f"权重分片实际大小与头部不一致 {path.name}")
-    return size
 
 
 def checkpoint(folder, profile):

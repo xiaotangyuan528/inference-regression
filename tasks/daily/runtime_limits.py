@@ -16,6 +16,10 @@ def resolve(row):
         raise ValueError("defaults.port 必须在 1 至 65535 之间")
     if not re.fullmatch("[1-9][0-9]*[gGmM]", row["shm_size"]):
         raise ValueError("请核对 resources.shm_size")
+    if "min_shm_gib" in row:
+        shm = row["shm_size"].lower()
+        if int(shm[:-1]) * (1024 if shm.endswith("g") else 1) < row["min_shm_gib"] * 1024:
+            raise ValueError(f"容器 shm_size 至少需要 {row['min_shm_gib']} GiB")
     if values["ready_seconds"] >= values["step_seconds"]:
         raise ValueError("defaults.ready_seconds 须小于 defaults.step_seconds，启动任务需要收尾时间")
     starts = len(engine_logs(row.get("profile", {})))

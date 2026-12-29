@@ -382,6 +382,8 @@ class Nightly(unittest.TestCase):
         profile = nightly.resolve_case(name, env["UCM_MODEL"], env["UCM_TEST_NPU"],
                                        variant=env["UCM_DAILY_MODEL_VARIANT"], profile=case)
         profile["model_path"] = "/models/daily"
+        if "min_shm_gib" in profile.get("host_limits", {}):
+            profile["shm_capacity_bytes"] = 32 * 2**30
         nightly.save(session / "case.json", profile)
         probes = case.get("performance", {}).get("functional", "performance" not in case)
         for task in (("write", "readback") if probes else ()):

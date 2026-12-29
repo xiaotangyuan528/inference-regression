@@ -4,7 +4,8 @@ import re
 from engine_adapters import ENGINES
 
 BUDGETS = {name: engine.memory for name, engine in ENGINES.items()}
-FIELDS = {"exclusive", "launch_env", *(field for field, _ in BUDGETS.values())}
+HOST_LIMITS = {"min_host_available_gib", "min_shm_gib"}
+FIELDS = {"exclusive", "launch_env", *HOST_LIMITS, *(field for field, _ in BUDGETS.values())}
 LAUNCH_ENV = {
     # 0 keeps the direct shell, 1 sources the legacy toolkit, image delegates to the vendor ENTRYPOINT.
     "UCM_ASCEND_INIT": r"[01]|image",
@@ -30,7 +31,7 @@ LAUNCH_ENV = {
 def settings(engine, tuning, resources, overrides, *, engine_defaults=None):
     """A case can request a higher HBM floor, never relax site isolation or inject commands."""
     field, _ = BUDGETS[engine]
-    if not isinstance(tuning, dict) or set(tuning) - {field, "min_free_hbm_mb", "launch_env", "shm_size"}:
+    if not isinstance(tuning, dict) or set(tuning) - {field, "min_free_hbm_mb", "launch_env", "shm_size", *HOST_LIMITS}:
         raise ValueError("Invalid per-engine resource profile")
     validate(tuning)
     selected = {}
@@ -38,6 +39,8 @@ def settings(engine, tuning, resources, overrides, *, engine_defaults=None):
         selected[field] = overrides.get(field, tuning[field])
     if "shm_size" in tuning:
         selected["shm_size"] = overrides.get("shm_size", tuning["shm_size"])
+    for key in HOST_LIMITS & tuning.keys():
+        selected[key] = max(resources.get(key, 0), tuning[key])
     if "min_free_hbm_mb" in tuning:
         floors = (resources["min_free_hbm_mb"], tuning["min_free_hbm_mb"])
         if any(type(v) is not int or v <= 0 for v in floors):
@@ -66,6 +69,9 @@ def validate_launch(values):
 
 def validate(resources):
     validate_launch(resources.get("launch_env", {}))
+    for key in HOST_LIMITS & resources.keys():
+        if type(resources[key]) is not int or resources[key] <= 0:
+            raise ValueError(f"resources.{key} 需填写正整数")
     exclusive = resources.get("exclusive", True)
     if type(exclusive) is not bool:
         raise ValueError("resources.exclusive 只能填写 true 或 false")
@@ -84,7 +90,19 @@ def bind(profile, resources):
     exclusive = resources.get("exclusive", True)
     if not exclusive or field in resources:
         profile = dict(profile, npu_policy={"exclusive": exclusive, field: resources.get(field, 0.80)})
+    if HOST_LIMITS & resources.keys():
+        profile = dict(profile, host_limits={k: resources[k] for k in HOST_LIMITS if k in resources})
     return profile
+
+
+def verify_host_limits(expected, actual, resources):
+    limits = expected.get("host_limits", {})
+    if limits != actual.get("host_limits", {}):
+        raise ValueError("Host memory policy differs from the plan")
+    for key, value, label in (("min_host_available_gib", resources.get("hostAvailableBytes"), "MemAvailable"),
+                              ("min_shm_gib", actual.get("shm_capacity_bytes"), "/dev/shm")):
+        if key in limits and (type(value) is not int or value < limits[key] * 2**30):
+            raise ValueError(f"Missing or insufficient {label} evidence")
 
 
 def arguments(profile):

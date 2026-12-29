@@ -1,10 +1,67 @@
-# 除 TC-02 外四组用例的 A2 单机权重选择
+# A2 单机权重选择与试跑
 
-2026-12-21 · [回到设计和进展](daily-harness-design.md) · [首批用例](../testcases/kvclient/suite.yaml) · [模型独立探测](a2-model-probe.md)
+2026-12-29 · [回到设计和进展](daily-harness-design.md) · [首批用例](../testcases/kvclient/suite.yaml) · [模型独立探测](a2-model-probe.md)
 
-**建议在 TC-02 后先验证 TC-03，再评估 TC-01。** TC-04 与 TC-05 都用 SGLang，要单独核对引擎、权重格式和 KV Client 路径。现有证据不足以把这四组直接加入定时任务。每日清单仍只打开 TC-02。
+**A2 默认每日清单仍只启用 TC-02。** 新的[四组试跑清单](../config/trials/a2-modelslim.json)沿用同一套用例、原模型和 FAKE 断言，按 TC-01 → TC-02 → TC-03 → TC-04 串行联调。建议到机后先单独验收 TC-02、TC-03，再按卸载能力分别验证 TC-01、TC-04。TC-05 未加入。
 
-## 选择与依据
+## 四组候选配置
+
+用户提供的《昇腾 A2 单机运行 GLM-5.2 真实权重》记录了 8 张 910B3，单卡可见 60.96 GiB。该次验证使用 GLM-5.2 W4A8C8，TP8、专家并行，显存比例 0.91，每卡权重约 46.89 GiB。试跑仍要按本轮启动参数测量最紧张的卡。不能把先前的 7.85 GiB KV Cache 余量外推到其他模型。
+
+| 用例 | 绑定与验收要求 | 需要在 A2 实测的内容 |
+|---|---|---|
+| TC-01 | [vLLM-Ascend 与 UCM](../environments/profiles/a2/profile.deepseek-v41-ucm-w4a8.yaml)，DeepSeek-V4.1-Flash 混合 W4A8，TP8、DP1、专家并行，整块写入与重启回读 | 目标镜像支持 Engram CPU 卸载。主机 `MemAvailable` 暂定至少 192 GiB，Docker 配置和容器内 `/dev/shm` 容量均至少 32 GiB。两项是试跑下限，仍需实测宿主机加载峰值 |
+| TC-02 | [原 MiniMax-M2.7 W8A8 QuaRot](../environments/profiles/a2/profile.minimax-w8a8-tp8.yaml)，TP8、逐层读写 | 保留 58000 MiB 空闲门槛和 0.85 显存比例。新候选的主机内存要求不影响本组 |
+| TC-03 | [vLLM-Ascend 与 Mooncake](../environments/profiles/a2/profile.glm-flash-mooncake-w4a8.yaml)，GLM-5.3-Flash 混合 W4A8，TP4、专家并行、上下文 16384 | 验证逐层传输、外部命中和回读。仅有 bulk 的结果不能验收这一组 |
+| TC-04 | [SGLang 与 Mooncake](../environments/profiles/a2/profile.deepseek-v41-mooncake-w4a8.yaml)，同一 DeepSeek 模型，单独指定镜像和权重，保留 External Linker 的 `direct_prefetch` | 先确认镜像原生支持此导出、Engram 的放置、注意力后端和预取证据。A5 FP8 的通过记录不覆盖 A2 W4A8。未引入 vLLM 专用卸载参数或 HiCache 回退 |
+
+TC-03 参考上传材料中另一台机器 TP4、专家并行、每卡约 40.42 GiB 的 bulk 结果选择卡数。[vLLM-Ascend 混合注意力指南](https://docs.vllm.ai/projects/ascend/en/v0.30.0/user_guide/feature_guide/mooncake_hybrid_attention.html)规定使用 MambaSpec 时需要 align。[GLM-5.3-Flash 指南](https://docs.vllm.ai/projects/ascend/en/v0.34.0rc/tutorials/models/GLM5.3-Flash.html)说明了该模型线性注意力状态的要求。A2 试跑显式启用前缀缓存、分块预填充及 `--mamba-cache-mode align`，核验 Mooncake 逐层范围读写、提交及外部命中。目标镜像仍需验证混合分组和 range/session API。
+
+在[环境文件](../environments/a2.yaml)中，`profile_sets.modelslim-w4a8` 按模型、引擎与连接器选择配置。未指定配置集的站点继续用原绑定。指定后，未声明的组合、冲突的证据路径和缺少独立镜像别名只影响对应的用例。TC-02 复用已有的必选绑定。
+
+在仓库根目录执行以下两条命令。第一条只预览，第二条需权重已就位，仅读取已启用的四组。`--enabled` 与批次预检都要求挂载目录直接包含 `config.json`。若权重位于 `vendor/revision-1`，请把路径配置到该子目录。省略 `--enabled` 时按整个套件盘点，允许在默认路径下发现快照，并包含尚未选入的 TC-05。
+
+```bash
+python3 scripts/daily/manual_batch.py config/trials/a2-modelslim.json --plan
+python3 scripts/daily/inspect_models.py a2 --site config/trials/a2-modelslim.json --enabled
+```
+
+模板没有预填镜像 ID。联调时在 `config/trials/` 下准备本机副本，按预览结果填入 `images` 的完整镜像 ID。前三组可通过 `models` 指定路径，TC-04 单独使用 `checkpoints.deepseek-v41-sglang-w4a8`。主机端和容器内分别检查模型。正式安装、定时器启用和定时执行均拒绝这份试跑配置。共享八卡和试跑身份分开判断。试跑不补包、不发布、不发通知。
+
+## 公开文件核对
+
+2026-12-29 读取公开仓库的配置、量化描述、索引、所有索引分片和独立 QuaRot 文件的文件头。按文件清单及 HTTP 返回长度核对物理大小。逻辑大小按索引指定的张量数据区求和，同名权重只计一次。两种口径均不包含索引外的 QuaRot 辅助文件。
+
+| 候选 | 索引文件数 | 索引张量数 | 文件合计 | 逻辑张量合计 |
+|---|---:|---:|---:|---:|
+| [macdoor GLM-5.3-Flash-w4a8](https://modelscope.cn/models/macdoor/GLM-5.3-Flash-w4a8) | 48 | 150,505 | 168.09 GiB | 168.07 GiB |
+| [Eco-Tech DeepSeek-V4.1-Flash-1017-w4a8](https://modelscope.cn/models/Eco-Tech/DeepSeek-V4.1-Flash-1017-w4a8) | 85 | 187,076 | 492.36 GiB | 491.75 GiB |
+| [gpuworks DeepSeek-V4.1-Flash-1214-w4a8-Ascend](https://modelscope.cn/models/gpuworks/DeepSeek-V4.1-Flash-1214-w4a8-Ascend) | 85 | 187,076 | 492.36 GiB | 491.75 GiB |
+
+三份导出的量化摘要都写着 `W8A8_DYNAMIC`。实际主模型的路由专家使用 `W4A8_DYNAMIC`。框架按语言模型的层、专家及投影逐一核对，检查索引、张量类型、形状、字节范围和附属文件。可用索引 SHA-256 区分本次样本。
+
+- GLM 的索引摘要为 `9fa69fc16df89e1cd1028eb8547f64d628d3a5cfa0caf09a24069adeb9738603`。
+- DeepSeek 1017 的索引摘要为 `112d49737a0ef33105626ffbc47fbc48cf38f463b51ac28cef4bf21f34a75795`。
+- DeepSeek 1214 的索引摘要为 `a836cb581dcaa78b9b8e47ab9c14ab134c4931b35a3e1abfb7ffb81dfa7198c4`。
+
+DeepSeek 索引里的 `metadata.total_size` 折算为 302.92 GiB，恰好缺少两个 INT8 Engram 嵌入及缩放表的 188.83 GiB。若这些张量都常驻 HBM，491.75 GiB 已超过参考机器可见的 487.68 GiB。只把其余部分均摊到八卡约 37.86 GiB/卡，尚未计入通信、激活、复制、量化转换和 KV Cache。TC-01 的 CPU 卸载策略和 TC-04 的原生加载能力必须分别验证。存储文件与引擎实际驻留量可有较大差异。
+
+先核对已有 1017 目录。公开的 [1017 文件清单](https://modelscope.cn/api/v1/models/Eco-Tech/DeepSeek-V4.1-Flash-1017-w4a8/repo/files?Revision=4fbbf8c78aeed000add9765003bd842099844006&Recursive=true) 共 95 个文件、528,805,292,902 字节，与上传材料的文件数和总字节数相符。该材料记录的是双机预检，未证明单机能启动，也未提供全量文件摘要供逐一比对。1017 和 [1214](https://modelscope.cn/api/v1/models/gpuworks/DeepSeek-V4.1-Flash-1214-w4a8-Ascend/repo/files?Revision=a1a25d6c0b574e6ee637a89576059fc7ae786219&Recursive=true) 的模型配置与量化描述相同，分片索引不同。应在各自目录内独立验收，不可混用分片。
+
+两份 DeepSeek 导出的第 1、14 层各有三个 Engram 张量同时出现在编号分片和独立分片中。每份都按独立文件的头和偏移，从各自的编号分片读取对应的 629,309,440 字节，重建两个独立分片。所得 SHA-256 均与对应的发布清单一致。复核使用真实元数据与重复区间，其他数据区按文件长度稀疏占位，没有下载或检验全部权重内容。
+
+| 版本 | 文件 | 核对得到的 SHA-256 |
+|---|---|---|
+| 1017 | `quant_model_weights-engram-extra-1.safetensors` | `526196f66ed5c2f661daa42f6a011dc04acb87f89afa3e24376a5493aab6dffd` |
+| 1017 | `quant_model_weights-engram-extra-14.safetensors` | `966d5ac542d642bb00c9de71c49d5d33fac0c256cbe0e1efd24c77cc967459c1` |
+| 1214 | `quant_model_weights-engram-extra-1.safetensors` | `3523fc563a15e0f73494886facc650aa2aec5440c21212fad36977dc94e9405f` |
+| 1214 | `quant_model_weights-engram-extra-14.safetensors` | `85d8bf6bcafa376f4b3f14c0c9df2c25631451767b9bf62e24c2976e5f547107` |
+
+新格式明确允许校验冗余副本。[分片检查](../tasks/daily/safetensor_files.py)要求每个索引键在指定文件中存在。碰到同名副本时，逐个核对类型、形状、长度和全部内容，每次最多比较 1 MiB。未知张量、重复 JSON 键、校验中分片变化、短读或内容不同均会阻断该用例。归档保存比对明细及摘要。普通张量只核对描述、索引和文件头，部署时仍需按可信来源校验整包。该检查不能证明引擎会正确处理相同张量的多次加载。
+
+## 2026-12-21 的其他候选
+
+以下是历史调研，未选入本次试跑。尤其要区分根目录和单独导出 Engram 的两种打包方式。
 
 基准为单机 8 张 910B3，每卡标称 64 GiB，总计 512 GiB。下表按相同模型比较公开候选，未改用小模型、草稿权重或其他引擎。文件体积取自 ModelScope 文件清单，按字节数除以 2³⁰ 计量。配方作者报告的 GB 单独保留。仅核对公开配置、文件清单与部署说明，未下载完整权重。
 
@@ -15,7 +72,7 @@
 | [TC-04](../testcases/kvclient/TC-04/case.yaml) · SGLang、Mooncake、DeepSeek-V4.1-Flash、整 Block | 先评估 TC-01 的同一基础模型与权重格式 | [SGLang 昇腾指南](https://docs.sglang.io/docs/hardware-platforms/ascend-npus/model-deployment/tutorials/deepseek_v4.1_flash)给出 A3 十六卡和 950PR/DT 八卡环境。不能从 vLLM 的单机案例推断 SGLang 兼容 | 先确认目标 SGLang 能加载该量化格式、Engram 与注意力后端，再安排 A2 试跑。若硬件受限，优先在 950 系列做 SGLang 预研 |
 | [TC-05](../testcases/kvclient/TC-05/case.yaml) · SGLang、UCM、GLM-5.3、集中写入及逐层加载 | [W4A8C8 量化配方](https://gitcode.com/zainlau/glm-5.3-w4a8c8-recipe)作者报告产物 360.65 GB | 前者为 910B3 八卡上的 vLLM-Ascend 配方。另有 [W4A8](https://modelscope.cn/models/Apsara-Stack/GLM-5.3-W4A8) 根目录张量约 363.60 GiB，配置标记 `mixed_precision_w4`，不能直接按 ModelSlim 使用 | 先确认 SGLang 能识别选定的量化格式及 KV 数据布局。GLM-5.2 的运行结果单独留存，不能替代本组 |
 
-## 哪些文件影响判断
+### 这些历史候选的注意事项
 
 - **GLM-5.3-Flash**　[Eco-Tech W8A8](https://modelscope.cn/models/Eco-Tech/GLM-5.3-Flash-w8a8) 的[文件清单](https://modelscope.cn/api/v1/models/Eco-Tech/GLM-5.3-Flash-w8a8/repo/files?Revision=master&Recursive=true)有索引和量化描述，根目录张量约 308.88 GiB。这个版本可以先用[现有 flash8 探测器](a2-model-probe.md)检查。模型卡采用 A3，[官方 v0.30.0 示例](https://docs.vllm.ai/projects/ascend/zh-cn/v0.30.0/tutorials/models/GLM5.3-Flash.html)在 A2 使用双机。单机能力仍需验证。
 - **DeepSeek-V4.1-Flash**　[1214 版文件清单](https://modelscope.cn/api/v1/models/x0ken0/DeepSeek-V4.1-Flash-1214-w4a8-Ascend/repo/files?Revision=master&Recursive=true)中包含两组共 12 个 Engram 分片，合计 183.11 GiB，另有两张缩放表约 22.89 GiB。全部文件约 489.68 GiB。若在原目录重组并保留原分片，需再预留约 183.11 GiB 和临时空间。不能把根目录体积当作整包体积，也不能假定全部文件常驻 HBM。
@@ -28,4 +85,4 @@
 3. 复用同一引擎配置接入对应的 Connector、KV Client 和 FAKE。冷启动与重启回读分别校验回答，核对本轮写入、外部命中、实际读取和加载完成。逐层模式按用例补齐证据。
 4. 已有适配能力可由用例目录配置。对新量化格式，先补[权重校验](../tasks/daily/checkpoints.py)、[引擎参数](../tasks/daily/engine_adapters.py)及回归，禁止只改目录名或跳过索引检查。逐组通过后才修改每日清单。
 
-本次调查只追加候选和风险记录，不自动下载模型、不变更正式任务。ModelScope 的 master 清单会变化，部署时应重新核实实际文件。
+以上历史候选保留作对照。模型仓库的 master 清单会变化，部署时应按选定修订重新核实文件。

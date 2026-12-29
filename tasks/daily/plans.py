@@ -124,10 +124,51 @@ def dataset(path):
     return reference_data.validate(read(path))
 
 
-def launch_binding(case, bindings, env):
+def profile_rule(case, required, *, explicit=False):
+    """Resolve one consumer. Two engines may use different exports of the same model."""
+    if not isinstance(required, dict):
+        raise ValueError("Invalid required_bindings")
+    if case["model"] not in required:
+        return None
+    entries = required[case["model"]]
+    selected = None
+    for rule in entries if isinstance(entries, list) else [entries]:
+        if not isinstance(rule, dict):
+            raise ValueError("Invalid required profile for " + case["model"])
+        # A broken row with an identifiable connector must not affect other consumers.
+        connector = rule.get("connector")
+        if explicit and isinstance(connector, str) and connector in ARTIFACT and connector != case["connector"]:
+            continue
+        if not isinstance(rule.get("engine"), str) or rule["engine"] not in ENGINES:
+            raise ValueError("Invalid required profile for " + case["model"])
+        if case["engine"] != rule["engine"]:
+            continue
+        if "connector" in rule:
+            if not isinstance(connector, str) or connector not in ARTIFACT:
+                raise ValueError("Invalid required profile connector")
+            if case["connector"] != rule["connector"]:
+                continue
+        fields = {"engine", "connector", "variant", "tensor_parallel_size", "profile"}
+        if explicit:
+            fields.update({"evidence_path", "checkpoint_id", "cpu_offload"})
+            if not rule.get("connector") or not rule.get("evidence_path"):
+                raise ValueError("profile_set requires connector and evidence_path")
+        keys(rule, fields, "required_bindings")
+        if (not isinstance(rule.get("profile"), str) or not NAME.fullmatch(rule["profile"])
+                or not isinstance(rule.get("variant", "default"), str)
+                or not NAME.fullmatch(rule.get("variant", "default"))
+                or type(rule.get("tensor_parallel_size", 1)) is not int or rule.get("tensor_parallel_size", 1) < 1):
+            raise ValueError("Invalid required profile for " + case["model"])
+        if (case.get("variant", "default") == rule.get("variant", "default")
+                and ("tensor_parallel_size" not in rule or case.get("tensor_parallel_size") == rule["tensor_parallel_size"])):
+            if selected:
+                raise ValueError("Ambiguous required profile for " + case["model"])
+            selected = rule
+    return selected
+
+
+def default_binding(case, engine):
     """A new case inherits the launch profile of the same engine, weights and TP layout."""
-    engine = bindings.get(case["engine"], {})
-    keys(engine, {"image", "variants"}, "engine bindings")
     variants = engine.get("variants", [])
     if not isinstance(variants, list):
         raise ValueError("Invalid engine variants")
@@ -161,28 +202,52 @@ def launch_binding(case, bindings, env):
             if selected is not None:
                 raise ValueError("Ambiguous environment binding")
             selected = entry
+    return selected
+
+
+def launch_binding(case, bindings, env):
+    engine = bindings.get(case["engine"], {})
+    keys(engine, {"image", "variants"}, "engine bindings")
+    base = profile_rule(case, env.get("required_bindings", {}))
+    override = None
+    if "selected_profiles" in env:
+        # Opt-in sets are closed. Keep mandatory legacy bindings, never silently
+        # substitute an unbound engine or a different cache path for a missing row.
+        override = profile_rule(case, env["selected_profiles"]["bindings"], explicit=True)
+        if bool(override) == bool(base):
+            raise ValueError(f"Missing or conflicting profile_set binding for {case['model']} / {case['engine']}")
+    selected = override or default_binding(case, engine)
+    if base and (not selected or selected.get("profile") != base["profile"]):
+        raise ValueError(f"Missing required profile binding for {case['model']}: {base['profile']}")
     if selected is not None and env.get("require_bound_profiles", False) and "profile" not in selected:
         raise ValueError(f"Missing required profile in binding for {case['model']}")
     selected = selected or {}
-    case.setdefault("image", selected.get("image", engine.get("image")))
+    if not override:
+        case.setdefault("image", selected.get("image", engine.get("image")))
     if "expert_parallel" in selected:
         case["expert_parallel"] = selected["expert_parallel"]
     if "profile" not in selected:
-        return None
+        return None, None
     profile = selected["profile"]
     profiles = env.get("profiles", {})
     if not isinstance(profile, str) or not NAME.fullmatch(profile) or not isinstance(profiles, dict):
         raise ValueError("Invalid environment profile binding")
     if profile not in profiles:
-        if env.get("require_bound_profiles", False):
+        if base or override or env.get("require_bound_profiles", False):
             raise ValueError(f"Missing required environment profile: {profile}")
-        return None
+        return None, None
     if not profiles[profile]:
         raise ValueError(f"Empty environment profile: {profile}")
-    return profiles[profile]
+    return profiles[profile], override
 
 
-def compile_case(root, suite, name, defaults=None, *, environment=None, bindings=None, env=None):
+# Preserve the declared scenario when an opt-in deployment supplies launch parameters.
+PROFILE_INPUTS = {"npu_count", "tensor_parallel_size", "quantization", "reasoning_parser",
+                  "weight_format", "transfer_mode", "checkpoint", "max_model_len"}
+
+
+def compile_case(root, suite, name, defaults=None, *, environment=None, bindings=None, env=None,
+                 declared_inputs=None):
     """Resolve shared defaults, scenario and data, without reading sibling cases."""
     folder = beneath(root, suite, name)
     spec = read(beneath(folder, "case.yaml"))
@@ -204,7 +269,12 @@ def compile_case(root, suite, name, defaults=None, *, environment=None, bindings
         bindings = read(ROOT / "environments/bindings.yaml")
     if env is None:
         env = read(beneath(ROOT / "environments", environment + ".yaml")) if environment else {}
-    binding = launch_binding(case, bindings, env)
+    binding, override = launch_binding(case, bindings, env)
+    if override and declared_inputs is not None:
+        declared_inputs[name] = {k: case[k] for k in PROFILE_INPUTS if k in case}
+        declared_inputs[name].setdefault("quantization", None)
+    if "selected_profiles" in env and environment in files:
+        raise ValueError("profile_set conflicts with case-local resource_profiles")
     tuning = files.get(environment, binding)
     if "transfer_mode" in case and not isinstance(case["transfer_mode"], str):
         raise ValueError("Invalid transfer_mode")
@@ -220,6 +290,8 @@ def compile_case(root, suite, name, defaults=None, *, environment=None, bindings
         settings = case["resource_profile"]
         if not settings:
             raise ValueError(f"Empty resource profile: {tuning}")
+        if override and (not isinstance(settings, dict) or not settings.get("image")):
+            raise ValueError(f"Explicit profile_set binding requires its own image: {tuning}")
         if "transfer_mode" in settings and not isinstance(settings["transfer_mode"], str):
             raise ValueError("Invalid profile transfer_mode")
         if isinstance(settings, dict):
@@ -266,6 +338,15 @@ def compile_case(root, suite, name, defaults=None, *, environment=None, bindings
     checkpoints.validate(case, NAME)
     validate_launch(case)
     validate_connector(case)
+    if override:
+        offload = case.get("engine_options", {}).get("engram_config", {}).get("cpu_offload", False)
+        if (case.get("weight_format") != env["selected_profiles"]["weight_format"]
+                or case.get("checkpoint", {}).get("id") != override.get("checkpoint_id")
+                or offload is not override.get("cpu_offload", False)
+                or connector_adapters.contract(case).collector != override["evidence_path"]):
+            raise ValueError("Runtime profile conflicts with the selected profile_set")
+        if offload and not npu_policy.HOST_LIMITS <= case["resource_profile"].keys():
+            raise ValueError("CPU offload requires host memory and shared memory limits")
     keys(case.get("runtime", {}), TIMINGS, "case runtime")
     if any(type(v) is not int or v <= 0 for v in case.get("runtime", {}).values()):
         raise ValueError("Runtime settings must be positive integers")
@@ -373,11 +454,34 @@ def merged_setting(overrides, key, base=None):
     return {**base.get(key, {}), **overrides.get(key, {})}
 
 
+def profile_set(cfg, env=None):
+    """The environment owns the allowed combinations and their rollout status."""
+    if "profile_set" not in cfg:
+        return None
+    environment = cfg["environment"] if "environment" in cfg else read(DEFAULT)["environment"]
+    if not isinstance(environment, str) or not NAME.fullmatch(environment):
+        raise ValueError("Expected a named environment")
+    if env is None:
+        env = read(beneath(ROOT, "environments", environment + ".yaml"))
+    selected = cfg["profile_set"]
+    sets = env.get("profile_sets", {})
+    if (not isinstance(selected, str) or not NAME.fullmatch(selected) or not isinstance(sets, dict)
+            or not isinstance(sets.get(selected), dict)):
+        raise ValueError("Unknown profile_set for " + environment)
+    data = sets[selected]
+    keys(data, {"trial_only", "weight_format", "bindings"}, "profile_set")
+    if (type(data.get("trial_only")) is not bool or not isinstance(data.get("weight_format"), str)
+            or data["weight_format"] not in checkpoints.WEIGHT_FORMATS
+            or not isinstance(data.get("bindings"), dict) or not data["bindings"]):
+        raise ValueError("Invalid profile_set for " + environment)
+    return data
+
+
 def site_config(overrides, *, tolerant=False):
     """Bind machine resources separately from the suite. Never accept an action or command here."""
     keys(overrides, {"version", "mode", "test_root", "suites", "environment", "build_wait_seconds",
                      "mooncake_sha", "build_poll_seconds", "defaults", "resources", "model_root", "models", "images",
-                     "mooncake", "checkpoints", "assignments", "assignments_file", "station",
+                     "mooncake", "checkpoints", "assignments", "assignments_file", "station", "profile_set",
                      "enabled_cases", "artifacts", "workspace", "execution_order", "tests"}, "nightly or site configuration")
     base = read(DEFAULT)
     cfg = {**base, **overrides}
@@ -409,8 +513,10 @@ def site_config(overrides, *, tolerant=False):
         raise ValueError(f"缺少 {env_path}。请核对 environment 字段")
     env = read(env_path)
     keys(env, {"model_root", "models", "checkpoints", "mooncake", "resources", "images", "profiles", "engines",
-               "require_bound_profiles"},
+               "require_bound_profiles", "required_bindings", "profile_sets"},
          "environment")
+    if "profile_set" in cfg:
+        env["selected_profiles"] = profile_set(cfg, env)
     engines = env.get("engines", {})
     keys(engines, set(ENGINES), "environment engines")
     if type(env.get("require_bound_profiles", False)) is not bool:
@@ -456,15 +562,16 @@ def site_config(overrides, *, tolerant=False):
                   build_wait_seconds=cfg["build_wait_seconds"], build_poll_seconds=cfg["build_poll_seconds"],
                   enabled_cases=list(assigned.cases),
                   cases={}, catalog=catalog, errors={})
-    for key in ("artifacts", "workspace", "execution_order"):
+    for key in ("artifacts", "workspace", "execution_order", "profile_set"):
         if key in cfg:
             result[key] = cfg[key]
+    declared = {}
     for name, suite in catalog.items():
         try:
             if suite is None:
                 raise ValueError("指派的用例不在当前套件中或缺少 case.yaml")
             profile = compile_case(root, suite, name, suite_defaults[suite], environment=cfg["environment"],
-                                   bindings=bindings, env=env)
+                                   bindings=bindings, env=env, declared_inputs=declared)
             tuning = profile.pop("resource_profile", {})
             profile_source = profile.pop("resource_profile_source", None)
             engine = profile["engine"]
@@ -502,6 +609,8 @@ def site_config(overrides, *, tolerant=False):
             if not tolerant:
                 raise
             result["errors"][name] = f"用例组装失败 ({type(exc).__name__})"
+    if declared:
+        result["declared_inputs"] = declared
     if "tests" in cfg:
         import perf_plan
         perf_plan.configure_site(result, cfg["tests"], tolerant=tolerant)
@@ -548,17 +657,26 @@ def identities(cfg, raw):
             case_hashes[name] = None
             continue
         profile = row["profile"]
-        deployment_fields = {"npu_policy", "runtime", "image_recipe", "image", "expert_parallel",
+        deployment_fields = {"npu_policy", "host_limits", "runtime", "image_recipe", "image", "expert_parallel",
                              "engine_options", "base_image", "kv_ns_ids", "data_parallel_size"}
-        case_hashes[name] = digest({k: v for k, v in profile.items() if k not in deployment_fields})
+        definition = {k: v for k, v in profile.items() if k not in deployment_fields}
+        resolved = {}
+        if name in cfg.get("declared_inputs", {}):
+            resolved = {k: definition.pop(k) for k in PROFILE_INPUTS if k in definition}
+            definition.update(cfg["declared_inputs"][name])
+        case_hashes[name] = digest(definition)
         launch = {**cfg["defaults"], **row}
         spec = connector_adapters.artifact(profile)
         service = connector_adapters.for_case(profile).master
         placement = {k: launch.get(k) for k in (
             "model", "variant", "devices", "min_disk_gib", "min_free_hbm_mb", "shm_size",
             "card_model", "launch_env", "exclusive", *sorted(TIMINGS))}
+        if resolved:
+            placement["profileInputs"] = resolved
+            placement["imageAlias"] = row["image"]
         if "card_family" in launch:
             placement["card_family"] = launch["card_family"]
+        placement.update({k: launch[k] for k in npu_policy.HOST_LIMITS if k in launch})
         placement.update(image=cfg["images"].get(row["image"]), npuPolicy=profile.get("npu_policy"),
                          expertParallel=profile["expert_parallel"], engineOptions=profile.get("engine_options"))
         if profile.get("image_recipe"):
@@ -575,7 +693,7 @@ def identities(cfg, raw):
         placements[name] = placement
     deployment = dict(environment=cfg["environment"], cases=placements,
                       build_wait_seconds=cfg["build_wait_seconds"], build_poll_seconds=cfg["build_poll_seconds"])
-    for key in ("workspace", "execution_order"):
+    for key in ("workspace", "execution_order", "profile_set"):
         if key in cfg:
             deployment[key] = cfg[key]
     if cfg.get("assignment", {}).get("station"):

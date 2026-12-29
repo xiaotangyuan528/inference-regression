@@ -1,0 +1,18 @@
+# Candidate only. SGLang must support this export natively in the selected image.
+image: sglang-mooncake-w4a8
+checkpoint:
+  id: deepseek-v41-sglang-w4a8
+  directory: DeepSeek-V4.1-Flash-sglang-w4a8
+  text_model_type: deepseek_v41_text
+  num_hidden_layers: 40
+  hidden_size: 5120
+weight_format: modelslim_w4a8
+transfer_mode: direct_prefetch
+npu_count: 8
+tensor_parallel_size: 8
+engine_options:
+  language_model_only: true
+  attention_backend: dsv4
+  page_size: 128
+launch_env:
+  UCM_ASCEND_INIT: image

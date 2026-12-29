@@ -107,10 +107,24 @@ def verify_transfer(args, profile, phase, output=Path(".")):
 
 
 def verify_layout(args, checks, phase):
-    """Only the canonical parallel flags from the plan may set the launch layout."""
+    """Only canonical plan flags may set the parallel layout, context and quantization."""
     declared = {group[0] for group, _ in checks}
     for token in args:
+        if not token.startswith("-"):
+            continue
         flag = token.partition("=")[0].replace("_", "-")
+        # vLLM accepts underscore aliases and dotted updates to nested JSON options.
+        # One canonical argument must be the only source of each recorded setting.
+        root = flag.partition(".")[0]
+        if ((root in declared and token != root)
+                or (root.startswith("--no-") and "--" + root[5:] in declared)
+                or (root.startswith("--") and "--no-" + root[2:] in declared)):
+            raise ValueError(f"{phase} 引擎参数冲突 {flag}")
+        if flag in {"--max-model-len", "--context-length", "--context-len", "--quantization", "-q"} and token not in declared:
+            raise ValueError(f"{phase} 未声明的上下文或量化参数 {flag}")
+        if (flag in {"--mamba-cache-mode", "--enable-chunked-prefill", "--no-enable-chunked-prefill"}
+                and token not in declared):
+            raise ValueError(f"{phase} 未声明的缓存或分块预填充参数 {flag}")
         if (flag in {"--tensor-parallel-size", "--data-parallel-size", "--pipeline-parallel-size",
                      "--expert-parallel-size", "--attn-dp-size", "--enable-expert-parallel",
                      "--no-enable-expert-parallel", "--enable-dp-lm-head", "--no-enable-dp-lm-head"}
@@ -134,6 +148,15 @@ def verify_engine_args(run, profile):
         args = json.loads((run / "output" / (phase + "-argv.json")).read_text())
         if not isinstance(args, list) or not all(isinstance(x, str) for x in args):
             raise ValueError(f"{phase} 启动参数无效")
+        if checkpoints.indexed(profile):
+            paths = [a for a in args if a.partition("=")[0].replace("_", "-") in {"--model", "--model-path"}]
+            if profile["engine"] == "sglang":
+                mounted = paths == ["--model-path"] and args[1:5] == [
+                    "-m", "sglang.launch_server", "--model-path", "/models/daily"]
+            else:
+                mounted = not paths and args[:3] == ["vllm", "serve", "/models/daily"]
+            if not mounted:
+                raise ValueError(f"{phase} 引擎未使用已核对的模型挂载")
         if audit_transfer:
             verify_transfer(args, profile, phase, run / "output")
         if (profile.get("expert_parallel") is False
@@ -144,11 +167,14 @@ def verify_engine_args(run, profile):
         for expected, label in checks:
             flag = expected[0]
             if flag in ("--enable-prefix-caching", "--no-enable-prefix-caching") and sum(
-                    arg.split("=", 1)[0] in ("--enable-prefix-caching", "--no-enable-prefix-caching")
+                    arg.split("=", 1)[0].replace("_", "-") in ("--enable-prefix-caching", "--no-enable-prefix-caching")
                     for arg in args) != 1:
                 raise ValueError(f"{phase} 本地前缀缓存参数冲突")
-            if (args.count(flag) != 1 or any(x.startswith(flag + "=") for x in args)
-                    or args[args.index(flag):args.index(flag) + len(expected)] != expected):
+            if args.count(flag) != 1 or any(x.startswith(flag + "=") for x in args):
+                raise ValueError(f"{phase} {label}参数缺失或冲突")
+            start = args.index(flag)
+            end = start + len(expected)
+            if args[start:end] != expected or (len(expected) == 1 and end < len(args) and not args[end].startswith("-")):
                 raise ValueError(f"{phase} {label}参数与站点配置不符")
 
 
@@ -203,8 +229,8 @@ def verify_case(folder, name, row, candidate, *, kind, mode, partial=False):
             or detail["status"] != ("passed", "failed", "incomplete")[code]
             or (code == 0 and detail["phase"] != "passed")
             or profile["id"] != name or profile["connector"] != expected["connector"]
-            or any(profile.get(key) != expected.get(key)
-                   for key in ("engine", "model", "layerwise", "transfer_mode", "workflow", "acceptance",
+            or any(plans.digest(profile.get(key)) != plans.digest(expected.get(key))
+                   for key in ("engine", "model", "layerwise", "expert_parallel", "transfer_mode", "workflow", "acceptance",
                                "prompt", "performance", "max_num_seqs", "report_version", "verifier_sha256", "suite", "npu_policy", "checkpoint", "image_recipe",
                                "minimum_deltas", "max_model_len", "max_answer_tokens", "reasoning_parser",
                                "engine_options", "backend", "data_parallel_size", "kv_ns_ids", "base_image", "weight_format"))
@@ -213,19 +239,19 @@ def verify_case(folder, name, row, candidate, *, kind, mode, partial=False):
         raise ValueError("Case or pinned image mismatch")
     checkpoints.verify(expected, profile)
     resources = row["resources"]
-    if expected.get("weight_format") and (
-            "modelConfigSha256" not in resources or
-            resources.get("quantizationDescriptionSha256") != profile.get("quantization_description_sha256")):
-        raise ValueError("Host and container checkpoint descriptor mismatch")
+    checkpoints.verify_host(expected, profile, resources)
+    npu_policy.verify_host_limits(expected, profile, resources)
+    if checkpoints.indexed(expected) and (profile.get("model_path") != "/models/daily"
+                                          or profile.get("model_type") != expected["model_type"]):
+        raise ValueError("Unexpected model mount or type")
     if ("modelConfigSha256" in resources and
             (not re.fullmatch("[0-9a-f]{64}", resources["modelConfigSha256"])
              or resources["modelConfigSha256"] != profile.get("model_config_sha256")
              or resources.get("checkpointQuantization") != profile.get("checkpoint_quantization")
              or resources.get("imageRecipe") != profile.get("image_recipe"))):
         raise ValueError("Host and container checkpoint or image recipe mismatch")
-    if (("tensor_parallel_size" in expected and
-            profile.get("tensor_parallel_size") != expected["tensor_parallel_size"])
-            or profile.get("expert_parallel") != expected.get("expert_parallel")):
+    if ("tensor_parallel_size" in expected and
+            profile.get("tensor_parallel_size") != expected["tensor_parallel_size"]):
         raise ValueError("Engine parallelism mismatch")
     run = session / identifier
     if "tpSize" in resources and profile.get("tensor_parallel_size") != resources["tpSize"]:

@@ -18,7 +18,7 @@ import matrix
 import plans
 import run_options
 import engine_adapters
-import transfer_fixture
+import fake_store
 
 
 class SuiteCopy(unittest.TestCase):
@@ -431,11 +431,14 @@ class SuiteCopy(unittest.TestCase):
         out.mkdir()
         for name, flag in (("TC-01","--tensor-parallel-size"),("TC-05","--tp-size")):
             plan = dict(plans.definition(name), tensor_parallel_size=8)
-            transfer = transfer_fixture.transfer_args(plan, out)
-            for stage in ("write","readback"):
-                (out/(stage+"-engine-argv.json")).write_text(json.dumps([flag,"8", *transfer]))
+            launch = engine_adapters.ENGINES[plan["engine"]].command
+            args = launch(dict(plan, model_path="/models/daily"), out, [],
+                          fake_store.transfer_config(out / "ucm.yaml"), {})
+            for stage in ("write", "readback"):
+                (out / (stage + "-engine-argv.json")).write_text(json.dumps(args))
             case_evidence.verify_engine_args(self.tmp, plan)
-            (out/"readback-engine-argv.json").write_text(json.dumps([flag,"4", *transfer]))
+            args[args.index(flag) + 1] = "4"
+            (out / "readback-engine-argv.json").write_text(json.dumps(args))
             with self.assertRaisesRegex(ValueError,"并行"):
                 case_evidence.verify_engine_args(self.tmp, plan)
 

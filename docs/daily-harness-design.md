@@ -1,9 +1,10 @@
 # 核心功能每日构建守护 Harness 方案与进展
 
-更新于 2026-12-29 · [用例清单与接入规范](../testcases/README.md) · [A2 部署与验收](nightly.md) · [A5 联调记录](tc02-a5-trial.md) · [其余四组的 A2 权重选择](a2-model-feasibility.md) · [历史验证记录](daily-evidence-history.md) · [框架解耦审查与实施清单](daily-decoupling-review.md)
+更新于 2026-12-29 · [用例清单与接入规范](../testcases/README.md) · [A2 部署与验收](nightly.md) · [A5 联调记录](tc02-a5-trial.md) · [A2 权重选择与试跑](a2-model-feasibility.md) · [历史验证记录](daily-evidence-history.md) · [框架解耦审查与实施清单](daily-decoupling-review.md)
 
 ## 01 目标与当前进展
 
+2026-12-29 新增 [A2 四组候选配置](a2-model-feasibility.md#四组候选配置)。TC-01、TC-03、TC-04 沿用原模型，新增环境侧 ModelSlim 混合 W4A8 配置。TC-02 复用既有 W8A8 配置。A2 默认每日仍只启用 TC-02。候选仅供联调，未固定 A2 镜像，未验收 NPU 推理。
 | 项目 | 汇报内容 |
 |---|---|
 | **目标** | 1. 每日使用最新源码对应的候选包验证 KV Client 核心功能，失败时可定位到版本、请求和步骤。<br>2. 在已有执行能力内，新增、停用或删除用例只改测试目录。不同环境复用同一套调度、执行、验收和归档机制。 |
@@ -455,6 +456,11 @@ python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 - **发布操作**按现有策略在周五检查。绿区关闭自动出包和发布写入。后续启用前需在授权环境演练。部署包的 GitHub 预发布页仅用于传递框架和工具，与待测 Wheel 的 RC 判定相互独立。
 
 ## 04 阶段性验证与能力边界
+
+### 2026-12-29　A2 配置与权重核对
+
+- [试跑配置](../config/trials/a2-modelslim.json)按[环境绑定](../environments/a2.yaml)为现有模型挑选权重格式和运行参数。TC-03 采用 TP4、EP 和逐层范围传输。其余三组采用八卡。默认 A2 清单继续只启用 TC-02。
+- 试跑入口保留 Script 工作流、功能断言和归档复核。新配置禁止安装为正式站点，不能参与补包、通知和发布。硬件、镜像与模型限制见[权重核对记录](a2-model-feasibility.md)。
 
 ### 2026-12-22　组装与验收回归
 

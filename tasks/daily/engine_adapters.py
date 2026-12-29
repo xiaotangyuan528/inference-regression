@@ -13,6 +13,7 @@ class Engine:
     memory: tuple
     command: Callable
     tp_flag: str
+    context_flag: str
     variants: tuple = ("default",)
     quantizations: tuple = (None,)
     expert_flag: str = ""
@@ -102,6 +103,12 @@ def option_groups(case):
         elif key == "prefix_caching" and type(value) is bool:
             yield ["--enable-prefix-caching" if value else "--no-enable-prefix-caching"]
             continue
+        elif key == "enable_chunked_prefill" and value is True:
+            yield ["--enable-chunked-prefill"]
+            continue
+        elif (key == "mamba_cache_mode" and value == "align"
+              and options.get("prefix_caching") is True):
+            pass
         elif key in ("block_size", "max_num_batched_tokens") and type(value) is int and value > 0:
             value = str(value)
         elif key == "kv_cache_dtype" and value == "fp8":
@@ -143,19 +150,29 @@ def validate_launch(case):
         raise ValueError(f'{case["engine"]} 无法按声明的权重、量化、专家并行或解析器参数启动，请核对用例')
 
 
+def default_prefix_flags(case):
+    """Use the same implicit prefix policy when building and reviewing a vLLM command."""
+    if case["engine"] == "vllm_ascend" and "prefix_caching" not in case.get("engine_options", {}):
+        return ["--enable-prefix-caching"]
+    return []
+
+
 def required_flags(case):
     """Describe required option/value pairs independently of the generated command."""
     validate_launch(case)
     engine = ENGINES[case["engine"]]
     for group in option_groups(case):
         yield group, "引擎配置"
+    if case.get("report_version") == 2 and (prefix := default_prefix_flags(case)):
+        yield prefix, "本地前缀缓存"
     if "max_num_seqs" in case:
         yield ["--max-num-seqs", str(case["max_num_seqs"])], "序列并发"
-        yield ["--max-model-len", str(case["max_model_len"])], "上下文上限"
     if "data_parallel_size" in case:
         yield ["--data-parallel-size", str(case["data_parallel_size"])], "数据并行度"
     if case.get("tensor_parallel_size"):
         yield [engine.tp_flag, str(case["tensor_parallel_size"])], "并行度"
+    if case.get("report_version") == 2 or "max_num_seqs" in case:
+        yield [engine.context_flag, str(case["max_model_len"])], "上下文长度"
     if case.get("expert_parallel"):
         yield [engine.expert_flag], "专家并行"
     if case.get("quantization") and case.get("model_variant", case.get("variant")) != "fp8":
@@ -173,8 +190,7 @@ def engine_args(case):
         "--max-model-len", str(case["max_model_len"]),
         "--max-num-seqs", str(case.get("max_num_seqs", 1)),
     ]
-    if "prefix_caching" not in case.get("engine_options", {}):
-        args.append("--enable-prefix-caching")
+    args.extend(default_prefix_flags(case))
     args.append("--enforce-eager")
     if "data_parallel_size" in case:
         args.extend(("--data-parallel-size", str(case["data_parallel_size"])))
@@ -209,9 +225,9 @@ def sglang(case, session, address, transfer, env):
 ENGINES = {
     "vllm_ascend": Engine(
         ("vllm", "vllm_ascend"), ("gpu_memory_utilization", "--gpu-memory-utilization"),
-        vllm, "--tensor-parallel-size", variants=("default", "fp8", "w8a8"),
+        vllm, "--tensor-parallel-size", "--max-model-len", variants=("default", "fp8", "w8a8"),
         quantizations=(None, "ascend", "deepseek_v4_fp8"), expert_flag="--enable-expert-parallel",
         parser_flag="--reasoning-parser", quant_flag="--quantization"),
-    "sglang": Engine(("sglang",), ("mem_fraction_static", "--mem-fraction-static"), sglang, "--tp-size",
+    "sglang": Engine(("sglang",), ("mem_fraction_static", "--mem-fraction-static"), sglang, "--tp-size", "--context-length",
                      device_imports=("sglang.launch_server", "sglang.srt.model_loader", "sgl_kernel_npu")),
 }

@@ -237,7 +237,8 @@ def main():
                       UCM_DAILY_WHEEL_CHANNEL="nightly", UCM_NOTIFY_WHEN="off",
                       UCM_AUTO_BUILD="0", UCM_RC_PUBLISH="0", UCM_INSTALL_WORK_ROOT=str(layout.work))
     defaults = plans.read(ROOT / "config/install-defaults.json")[args.environment]
-    os.environ["UCM_SHARED_HBM_RESERVE_GIB"] = str(defaults["shared_hbm_reserve_gib"])
+    if "shared_hbm_reserve_gib" in defaults:
+        os.environ["UCM_SHARED_HBM_RESERVE_GIB"] = str(defaults["shared_hbm_reserve_gib"])
     spec = site.site_template("--shared")
     name, cfg, row = site.bootstrap_case(spec)
     profile = row["profile"]

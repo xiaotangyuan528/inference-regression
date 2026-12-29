@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tasks/daily"))
 from case_config import resolve
-from a2_weights import check_numbered_shards, checked_size
+from safetensor_files import check_numbered_shards, checked_size
 # Keep the public diagnostic functions used by the existing A2 probe.
 from ascend_devices import cards, card_models, device_snapshot, release_state, snapshot
 import checkpoints
@@ -93,10 +93,15 @@ def check_model(row, name, hint):
     except (OSError, ValueError, TypeError, RuntimeError) as exc:
         reason = str(exc) if isinstance(exc, ValueError) else "无法读取配置"
         issues.append(f"{path}/config.json 或量化描述校验失败（{reason}）。{hint}")
-    try:
-        size = check_weights(root, check_headers=checkpoints.FORMATS[row.get("variant", "default")].inspect_headers)
-    except (OSError, ValueError, RuntimeError) as exc:
-        issues.append(f"{path} 权重检查失败（{exc}）。{hint}")
+    if checkpoints.indexed(row.get("profile") or {}):
+        # resolve() already matched every header to the index, just as it does at the Docker mount.
+        if not issues:
+            size = case["indexed_weight_bytes"]
+    else:
+        try:
+            size = check_weights(root, check_headers=checkpoints.inspect_headers(row))
+        except (OSError, ValueError, RuntimeError) as exc:
+            issues.append(f"{path} 权重检查失败（{exc}）。{hint}")
     try:
         if not any(readable_file(root / file, root) for file in
                    ("tokenizer.json", "tokenizer.model", "tokenizer.model.v3", "spiece.model",
@@ -115,10 +120,29 @@ def master(path):
         pass
 
 
+def available_host_bytes():
+    # Docker's --shm-size is a limit on a private tmpfs. Host /dev/shm is unrelated.
+    for line in Path("/proc/meminfo").read_text(encoding="ascii").splitlines():
+        match = re.fullmatch(r"MemAvailable:\s+([0-9]+)\s+kB\s*", line)
+        if match:
+            return int(match[1]) * 1024
+    raise ValueError("缺少 MemAvailable")
+
+
 def hardware(row, archive):
     issues = []
     site = row.get("site", SITE)
     keys = "defaults" if row.get("legacy") else "resources"
+    host = {}
+    if "min_host_available_gib" in row:
+        minimum = row["min_host_available_gib"]
+        try:
+            available = available_host_bytes()
+            if available < minimum * 2**30:
+                issues.append(f"主机可用内存 {available / 2**30:.2f} GiB，需要至少 {minimum} GiB")
+            host.update(hostAvailableBytes=available, minHostAvailableGiB=minimum)
+        except (OSError, ValueError):
+            issues.append("无法从 /proc/meminfo 核对主机 MemAvailable")
     try:
         check_space(archive, row["min_disk_gib"])
     except (OSError, ValueError) as exc:
@@ -152,7 +176,7 @@ def hardware(row, archive):
         issues.append(f"端口 127.0.0.1:{row['port']} 不可用。检查占用或修改 {site} 的 defaults.port")
     if issues:
         raise Problems(issues)
-    return data
+    return {**data, **host}
 
 
 def inspect(row, name, env, archive, catalog=None):
@@ -194,8 +218,7 @@ def inspect(row, name, env, archive, catalog=None):
         issues.append(f"镜像 {alias} 不可用（{reason}）。{hint}")
     if issues:
         raise Problems(issues)
-    if profile.get("weight_format") in ("modelslim", "w8a8_mxfp8"):
-        device_info["quantizationDescriptionSha256"] = case["quantization_description_sha256"]
+    device_info.update(checkpoints.host_evidence(profile, case))
     return dict(weightBytes=size, modelConfigSha256=case["model_config_sha256"],
                 checkpointQuantization=case["checkpoint_quantization"], imageRecipe=profile.get("image_recipe"),
                 **device_info, engine=case["engine"], image=image,

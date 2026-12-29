@@ -1,6 +1,7 @@
 """Linux Docker batch controller. Each batch uses its configured workflow controller."""
 import workspace
 import argparse
+from dataclasses import replace
 import hashlib
 import json
 import os
@@ -43,6 +44,7 @@ import execution_archive
 from case_config import resolve as resolve_case
 from criteria import phases, required_checks
 import plans
+import checkpoints
 import npu_policy
 import runtime_limits
 import progress
@@ -97,8 +99,14 @@ def verify_runtime(session, name, row, resources=None):
     if (resources and "modelConfigSha256" in resources
             and resources["modelConfigSha256"] != expected["model_config_sha256"]):
         raise ValueError("Model config.json changed after preflight")
+    if resources is not None:
+        checkpoints.verify_host(row.get("profile") or {}, expected, resources)
     expected["model_path"] = "/models/daily"
-    if document(session / "case.json") != expected:
+    actual = plans.read(session / "case.json")
+    npu_policy.verify_host_limits(expected, actual, resources or {})
+    if "min_shm_gib" in expected.get("host_limits", {}):
+        expected["shm_capacity_bytes"] = actual["shm_capacity_bytes"]
+    if plans.digest(actual) != plans.digest(expected):
         raise ValueError("Running model profile differs from the selected case")
     run = session / (session / "run-id").read_text().strip()
     verify_engine_args(run, expected)
@@ -261,6 +269,14 @@ def batch_limits(rows, cfg):
                                 plans.ROOT / "deploy/daily/kvclient-daily.service")
 
 
+def site_options(options, config, raw, env):
+    """Use the same trial identity for preview, workspace, clock and execution."""
+    selected = plans.profile_set(plans.read(config, raw))
+    if selected and selected["trial_only"]:
+        options = replace(options, trial_site=True)
+    return options.site_selection(env)
+
+
 def clock_sample(options, env, check, github):
     started = time.time()
     if github:
@@ -297,13 +313,21 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
         raw = config.read_bytes() if raw is None else raw
         if options.all_cases and not check:
             raise ValueError("--all 仅用于预览和预检，不允许直接执行全部用例")
-        options = options.site_selection(env)
+        options = site_options(options, config, raw, env)
         result.update(trial=options.trial, selection=options.describe())
+        if options.trial_site:
+            result["trialOnly"] = True
+            if result.get("host", {}).get("triggerUnit"):
+                raise ValueError("试跑配置不能用作正式定时任务")
+            env.update(UCM_NOTIFY_WHEN="off", UCM_DAILY_NIGHTLY_DISPATCH="0",
+                       UCM_AUTO_BUILD="0", UCM_RC_PUBLISH="0", UCM_KEEP_DAYS="")
         if options.group:
             result["trialGroup"] = options.group
         cfg = options.configure(config, raw, tolerant=True)
         if cfg.get("disabledTests"):
             result["disabledTests"] = cfg["disabledTests"]
+        if "profile_set" in cfg:
+            result["profileSet"] = cfg["profile_set"]
         use_nightly = input_policy.nightly(cfg, env, options)
         if trial_github_clock and not use_nightly:
             raise ValueError("GitHub 取包日仅适用于共享单用例或多用例 Nightly 试跑")
@@ -496,7 +520,7 @@ def finish_delivery(folder, code, env):
     """Preserve the case verdict. A missing required receipt fails the service separately."""
     path = folder / "summary.json"
     report = document(path)
-    if "performance" in report:
+    if "performance" in report or report.get("trialOnly"):
         env = dict(env, UCM_NOTIFY_WHEN="off")
     report["notificationChannel"] = channels.name(env)
     report["notification"] = {"state": "pending", "policy": env.get("UCM_NOTIFY_WHEN", "failure")}
@@ -541,7 +565,7 @@ def describe_check(folder, env):
 def preview(config, *, shared=False, options=None, env=None):
     raw = config.read_bytes()
     env = env or {}
-    options = (options or run_options.Selection(shared=shared)).site_selection(env)
+    options = site_options(options or run_options.Selection(shared=shared), config, raw, env)
     cfg = options.configure(config, raw, tolerant=True)
     selected = matrix.enabled_cases(cfg)
     layout = workspace.resolved(env, cfg.get("workspace"))
@@ -555,6 +579,8 @@ def preview(config, *, shared=False, options=None, env=None):
     if cfg.get("disabledTests"):
         overview["disabledTests"] = cfg["disabledTests"]
     overview["executionPolicy"] = cfg.get("execution_order", "ready")
+    if "profile_set" in cfg:
+        overview["profileSet"] = cfg["profile_set"]
     overview["artifactPolicies"] = {}
     if input_policy.nightly(cfg, env, options):
         overview["selection"] = dict(source="nightly", businessDate=nightly_contract.business_date(time.time()))
@@ -605,6 +631,9 @@ def preview(config, *, shared=False, options=None, env=None):
                 artifact=matrix.artifact(name, row), steps=[s["id"] for s in profile["workflow"]],
                 checks={p: sorted(required_checks(name, p, profile)) for p in phases(profile)},
                 minimumDeltas=profile.get("minimum_deltas", {}), planSha256=plans.digest(profile))
+            for field, label in (("min_host_available_gib", "minHostAvailableGiB"), ("min_shm_gib", "minShmGiB")):
+                if field in profile.get("host_limits", {}):
+                    overview["cases"][name][label] = profile["host_limits"][field]
             if "performance" in profile:
                 overview["cases"][name]["performance"] = profile["performance"]
         except Exception as exc:
@@ -664,7 +693,7 @@ def main(argv=None, *, verify_completed=False):
         env.update(layout.environment())
         host_paths.check_outputs(env)
         with workspace.reserve(layout):
-            opts = options.site_selection(env)
+            opts = site_options(options, args.config, raw, env)
             clock = clock_sample(opts, env, args.check, args.trial_github_clock)
             kind = workspace.trigger(args.check, opts, service_context(env))
             folder = layout.create(kind, clock.epoch)

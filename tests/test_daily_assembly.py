@@ -18,6 +18,7 @@ sys.path[:0] = [str(ROOT / "scripts/daily"), str(ROOT / "tasks/daily")]
 import test_nightly
 from test_nightly_wheel import Feed
 import ascend_devices
+import assembly
 import batch_cases
 import batch_inputs
 import batch_view
@@ -147,8 +148,11 @@ class Mixed(unittest.TestCase):
         self.attempts.append(name)
         if name in self.failures:
             raise self.failures[name]
-        if self.site["environment"] == "a5":
-            with (patch.object(preflight, "hardware", return_value=self.host.hardware.copy()),
+        if self.site["environment"] == "a5" or "profile_set" in self.site:
+            sample = self.host.hardware.copy()
+            for field in ("cardModels", "freeHBMmb", "totalHBMmb", "devicePids"):
+                sample[field] = {i: sample[field][i] for i in row["devices"].split(",")}
+            with (patch.object(preflight, "hardware", return_value=sample),
                   patch.object(catalog, "prepare"), patch.object(preflight.images, "probe_master")):
                 return self.inspect_site(row, name, env, folder, catalog)
         return dict(self.host.resources, image=row["image"])
@@ -236,6 +240,87 @@ class Mixed(unittest.TestCase):
                 for name in NAMES:
                     self.assertTrue((self.folder / name / "report.json").is_file())
                     self.assertEqual(Path(report["cases"][name]["session"]).parent, self.folder / name / "work")
+
+    def a2_trial(self):
+        from test_a2_modelslim import checkpoint
+        self.site = plans.read(ROOT / "config/trials/a2-modelslim.json")
+        cfg = plans.site_config(self.site)
+        for name in cfg["enabled_cases"]:
+            row = cfg["cases"][name]
+            folder = self.host.root / name
+            self.site["images"][row["image"]] = "sha256:" + digest(name.encode())
+            checkpoints.bind(self.site, row["profile"], str(folder))
+            if checkpoints.indexed(row["profile"]):
+                checkpoint(folder, row["profile"])
+            else:
+                self.host.write_model(row["profile"], folder, row["variant"])
+                (folder / "tokenizer.json").write_text("{}")
+                (folder / "model.safetensors").write_bytes(test_nightly.w8a8_fixture.shard())
+        self.files.enter_context(patch.object(self.host, "write_model", return_value=None))
+        self.host.hardware.update(exclusive=False, hostAvailableBytes=256 * 2**30)
+        self.host.release.side_effect = lambda run, row, before: {
+            **before, "status": "observed", "containerRemoved": True}
+        return run_options.Selection(cases=tuple(cfg["enabled_cases"]), shared=True)
+
+    def test_a2_modelslim_cannot_be_scheduled_or_deliver_notifications(self):
+        self.a2_trial()
+        nightly.save(self.host.path, self.site)
+        self.env.update(INVOCATION_ID="f"*32, TRIGGER_UNIT="kvclient-daily.timer",
+                        TRIGGER_TIMER_REALTIME_USEC=str(int(self.start * 1e6)))
+        self.env.update(UCM_NOTIFY_WHEN="always", UCM_DAILY_NIGHTLY_DISPATCH="1", UCM_RC_PUBLISH="1")
+        folder = self.layout.create("trial", self.start)
+        code = nightly.batch(self.host.path, folder, self.env)
+        self.assertEqual(code, 2)
+        self.assertEqual(nightly.finish_delivery(folder, code, self.env), 2)
+        report = nightly.document(folder / "summary.json")
+        self.assertTrue(report["trial"] and report["trialOnly"])
+        self.assertIn("试跑配置不能用作正式定时任务", report["error"])
+        self.assertEqual(report["notification"], {"policy": "off", "state": "disabled"})
+        self.assertEqual(report["cases"], {})
+        self.assertFalse(self.calls)
+
+    def test_a2_modelslim_replays_mixed_trial_and_rejects_changed_mount_evidence(self):
+        options = self.a2_trial()
+        for mode in ("script", "dsh"):
+            self.site["mode"] = mode
+            self.calls.clear()
+            report = self.launch(options=options)
+            review = batch_view.review(self.folder, report)
+            self.assertEqual((review["status"], review["caseStatus"], review["trial"]), ("verified", "passed", True))
+            self.assertEqual(self.calls, list(options.cases))
+            self.assertEqual(review["functionalEvidence"], self.calls)
+            self.assertEqual(review["resourcesReleased"], self.calls)
+            first = Path(report["cases"]["TC-01"]["session"]) / "case.json"
+            runtime = assembly.expand_case(plans.site_config(self.site), "TC-01")
+            resources = report["cases"]["TC-01"]["resources"]
+            nightly.verify_runtime(first.parent, "TC-01", runtime, resources)
+            original = plans.read(first)
+            modified = plans.read(first)
+            modified["engine_options"]["engram_config"]["cpu_offload"] = 1
+            for altered in (modified, dict(original, expert_parallel=1), dict(original, model_type="other")):
+                nightly.save(first, altered)
+                with self.assertRaisesRegex(ValueError, "Running model profile"):
+                    nightly.verify_runtime(first.parent, "TC-01", runtime, resources)
+                invalid = batch_view.review(self.folder, report)
+                self.assertNotIn("TC-01", invalid["functionalEvidence"])
+                self.assertNotEqual(invalid["status"], "verified")
+            nightly.save(first, original)
+            session = Path(report["cases"]["TC-04"]["session"])
+            mounted = plans.read(session / "case.json")
+            nightly.save(session / "case.json", dict(mounted, weight_index_sha256="f" * 64))
+            self.assertNotIn("TC-04", batch_view.review(self.folder, report)["functionalEvidence"])
+            nightly.save(session / "case.json", mounted)
+            self.assertEqual(batch_view.review(self.folder, report)["status"], "verified")
+
+    def test_a2_invalid_offload_files_do_not_block_the_second_engine_or_other_source(self):
+        options = self.a2_trial()
+        (self.host.root / "TC-01/engram.safetensors").unlink()
+        report = self.launch(2, options=options)
+        self.assertEqual(report["cases"]["TC-01"]["phase"], "preflight")
+        self.assertEqual(self.calls, ["TC-02", "TC-03", "TC-04"])
+        review = batch_view.review(self.folder, report)
+        self.assertEqual(review["caseStatus"], "incomplete")
+        self.assertEqual(review["functionalEvidence"], self.calls)
 
     def test_a5_all_profiles_share_two_inputs_and_keep_five_independent_receipts(self):
         names = [*NAMES, "TC-04", "TC-05"]

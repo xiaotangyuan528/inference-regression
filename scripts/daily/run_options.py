@@ -40,10 +40,11 @@ class Selection:
     group: str = ""
     perf: str = ""
     workload: str = ""
+    trial_site: bool = False
 
     @property
     def trial(self):
-        return bool(self.cases or self.version or self.local or self.shared or self.all_cases or self.group or self.perf)
+        return bool(self.trial_site or self.cases or self.version or self.local or self.shared or self.all_cases or self.group or self.perf)
 
     def validate_performance(self):
         if self.perf and (len(self.cases) != 1 or self.all_cases or self.group):

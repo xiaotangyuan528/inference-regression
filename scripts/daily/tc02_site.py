@@ -139,9 +139,15 @@ def output_defaults(cfg=None):
                 if line.startswith(("UCM_DOCKER_WORK_ROOT=", "UCM_DAILY_ARCHIVE=")))
 
 
+def require_production_site(cfg):
+    if (plans.profile_set(cfg) or {}).get("trial_only"):
+        raise ValueError("试跑配置不能安装为正式站点或启用正式定时任务")
+
+
 def new_site(path):
     """Apply installation defaults only to a new site. Never rewrite an existing deployment."""
     site = plans.read(path)
+    require_production_site(site)
     if site.get("version") != 2 or not ({"mode", "assignments", "assignments_file"} & set(site)):
         raise ValueError("--site 需提供 version=2 及 mode 或任务指派，参考 config/a2-site.json")
     resources = site.setdefault("resources", {})
@@ -291,6 +297,7 @@ def first_network_settings():
 
 
 def verify_install_pins(settings, cfg, *, validate_cases=True):
+    require_production_site(cfg)
     if validate_cases:
         input_policy.validate(cfg, settings)
     if settings.get(public_downloads.SWITCH) == "1":
@@ -307,6 +314,7 @@ def validate_wheel_scope(cfg):
 
 
 def validate_nightly_scope(cfg, env):
+    require_production_site(cfg)
     if not nightly_wheel.enabled(env):
         raise ValueError("请先选择 Nightly 渠道")
     policies = input_policy.validate(cfg, env)
@@ -681,6 +689,9 @@ def site_plan(path, proposed, key, *changes):
         raise ValueError("部署包没有该站点清单")
     plan = plans.read(source)
     site = plans.read(path)
+    require_production_site(plan)
+    if plan.get("profile_set") != site.get("profile_set"):
+        raise ValueError("站点清单不能切换运行配置集")
     if (site.get("version") != 2 or plan.get("version") != 2
             or {"assignments", "assignments_file"} & site.keys()):
         raise ValueError("站点清单只适用于没有指派表的 v2 站点")
@@ -771,7 +782,7 @@ def check_upgrade(path, proposed, *args):
         row = cfg["cases"][name]
         if policies[nightly.matrix.artifact(name, row)]["source"] == "release":
             check_bound_image(catalog, cfg, name, policies)
-        elif not checkpoints.FORMATS[row["variant"]].inspect_headers and name not in updates:
+        elif not checkpoints.inspect_headers(row) and name not in updates:
             continue
         flag = "--model " if len(active) == 1 else f"--case-model {name}="
         hint = f'请给升级命令加 {flag}权重绝对目录，或修改 {path} 的 {checkpoints.hint(row["profile"])}'
@@ -798,7 +809,8 @@ def init_tc02(target, image, model, trial=None, fraction=None, minimum=None):
     row = cfg["cases"][name]
     preflight.resolve(name, model, row.get("devices", cfg["defaults"]["devices"]),
                       variant=row["variant"], profile=row["profile"])
-    preflight.check_weights(model, check_headers=checkpoints.FORMATS[row["variant"]].inspect_headers)
+    if not checkpoints.indexed(row["profile"]):
+        preflight.check_weights(model, check_headers=checkpoints.inspect_headers(row))
     images.prepare_case(cfg, name, images.Catalog())
     with target.open("x", encoding="utf-8") as stream:
         json.dump(site, stream, indent=2)

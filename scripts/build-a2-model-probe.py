@@ -12,6 +12,7 @@ FILES = [
     "scripts/daily/host_paths.py", "scripts/daily/workspace.py", "scripts/daily/site_layout.py", "scripts/daily/notification_channels.py", "scripts/daily/preflight.py", "scripts/daily/ascend_devices.py", "scripts/daily/images.py", "scripts/daily/matrix.py",
     "tasks/daily/artifact_specs.py", "tasks/daily/engine_adapters.py", "tasks/daily/connector_adapters.py", "tasks/daily/scenarios.py",
     "tasks/daily/ascend_checkpoint.py", "tasks/daily/checkpoints.py", "tasks/daily/runtime_limits.py",
+    "tasks/daily/safetensor_files.py",
     "tasks/daily/reference_data.py", "tasks/daily/assignment.py", "tasks/daily/plans.py", "tasks/daily/case_config.py", "tasks/daily/criteria.py", "tasks/daily/npu_policy.py",
 ]
 ENTRY = """import runpy, sys

@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import sys
 from pathlib import Path
 
@@ -11,6 +12,11 @@ import checkpoints
 import connector_adapters
 from engine_adapters import engine_args
 import npu_policy
+
+
+def check_visible(cards, count):
+    if count is not None and count != len(cards):
+        raise ValueError(f"Assigned {len(cards)} NPUs, but the runtime sees {count}")
 
 
 def resolve(case_id, model, devices, visible_count=None, variant=None, profile=None):
@@ -22,8 +28,7 @@ def resolve(case_id, model, devices, visible_count=None, variant=None, profile=N
     cards = devices.split(",")
     case.setdefault("npu_count", len(cards))
     case.setdefault("tensor_parallel_size", len(cards))
-    if visible_count is not None and visible_count != len(cards):
-        raise ValueError(f"Assigned {len(cards)} NPUs, but the runtime sees {visible_count}")
+    check_visible(cards, visible_count)
     if len(set(cards)) != len(cards) or len(cards) != case["npu_count"]:
         raise ValueError(f"{case_id} requires {case['npu_count']} distinct NPUs")
     if case["tensor_parallel_size"] * case.get("data_parallel_size", 1) != len(cards):
@@ -51,12 +56,17 @@ def main(argv):
     if not plan and os.environ.get("UCM_DAILY_NPU_POLICY"):
         profile["npu_policy"] = json.loads(os.environ["UCM_DAILY_NPU_POLICY"])
         npu_policy.arguments(profile)
-    resolve(case_id, model, devices, variant=variant, profile=profile)
+    case = resolve(case_id, model, devices, variant=variant, profile=profile)
+    minimum = case.get("host_limits", {}).get("min_shm_gib")
+    if minimum:
+        case["shm_capacity_bytes"] = shutil.disk_usage("/dev/shm").total
+        if case["shm_capacity_bytes"] < minimum * 2**30:
+            raise ValueError(f"容器 /dev/shm 需要至少 {minimum} GiB")
     os.environ["ASCEND_RT_VISIBLE_DEVICES"] = devices
     import torch
     import torch_npu  # noqa: F401 - registers torch.npu
 
-    case = resolve(case_id, model, devices, torch.npu.device_count(), variant=variant, profile=profile)
+    check_visible(case["visible_devices"], torch.npu.device_count())
     Path(output).write_text(json.dumps(case, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 

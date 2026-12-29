@@ -1,0 +1,19 @@
+# Trial on 8 x 910B3. A packed INT8 Engram export and CPU offload support are required.
+image: deepseek-v41-ucm-w4a8
+checkpoint_directory: DeepSeek-V4.1-Flash-w4a8
+weight_format: modelslim_w4a8
+quantization: ascend
+npu_count: 8
+tensor_parallel_size: 8
+data_parallel_size: 1
+expert_parallel: true
+min_host_available_gib: 192
+min_shm_gib: 32
+kv_ns_ids: {fa: "100", wa: "101"}
+engine_options:
+  block_size: 128
+  max_num_batched_tokens: 4096
+  tokenizer_mode: deepseek_v41
+  engram_config: {cpu_offload: true, dp_shared_memory: false}
+launch_env:
+  UCM_ASCEND_INIT: "1"

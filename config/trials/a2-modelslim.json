@@ -1,0 +1,16 @@
+{
+  "version": 2,
+  "environment": "a2",
+  "profile_set": "modelslim-w4a8",
+  "mode": "script",
+  "resources": {"exclusive": false},
+  "images": {},
+  "models": {},
+  "checkpoints": {},
+  "execution_order": "assigned",
+  "enabled_cases": ["TC-01", "TC-02", "TC-03", "TC-04"],
+  "artifacts": {
+    "wheel": {"source": "nightly", "version": "latest"},
+    "mooncake": {"source": "release", "version": "0.1.0rc4", "master": "managed"}
+  }
+}
