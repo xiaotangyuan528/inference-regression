@@ -15,6 +15,8 @@
 | TC-03 | [vLLM-Ascend 与 Mooncake](../environments/profiles/a2/profile.glm-flash-mooncake-w4a8.yaml)，GLM-5.3-Flash 混合 W4A8，TP4、专家并行、上下文 16384 | 验证逐层传输、外部命中和回读。仅有 bulk 的结果不能验收这一组 |
 | TC-04 | [SGLang 与 Mooncake](../environments/profiles/a2/profile.deepseek-v41-mooncake-w4a8.yaml)，同一 DeepSeek 模型，单独指定镜像和权重，保留 External Linker 的 `direct_prefetch` | 先确认镜像原生支持此导出、Engram 的放置、注意力后端和预取证据。A5 FP8 的通过记录不覆盖 A2 W4A8。未引入 vLLM 专用卸载参数或 HiCache 回退 |
 
+[MiniMax 部署表](https://docs.vllm.ai/projects/ascend/en/v0.27.1rc/tutorials/models/MiniMax-M2.html)列出 MiniMax-M2.7 W8A8 QuaRot 的单台 A2 八卡方案。[DeepSeek 的 vLLM-Ascend 指南](https://docs.vllm.ai/projects/ascend/en/latest/tutorials/models/DeepSeek-V4.1-Flash.html)给出的 A2 配置使用两台服务器，[SGLang 单机指南](https://docs.sglang.io/docs/hardware-platforms/ascend-npus/model-deployment/tutorials/deepseek_v4.1_flash)覆盖 A3 和 A5。TC-01 和 TC-04 的单机配置均为待验证方案。
+
 TC-03 参考上传材料中另一台机器 TP4、专家并行、每卡约 40.42 GiB 的 bulk 结果选择卡数。[vLLM-Ascend 混合注意力指南](https://docs.vllm.ai/projects/ascend/en/v0.30.0/user_guide/feature_guide/mooncake_hybrid_attention.html)规定使用 MambaSpec 时需要 align。[GLM-5.3-Flash 指南](https://docs.vllm.ai/projects/ascend/en/v0.34.0rc/tutorials/models/GLM5.3-Flash.html)说明了该模型线性注意力状态的要求。A2 试跑显式启用前缀缓存、分块预填充及 `--mamba-cache-mode align`，核验 Mooncake 逐层范围读写、提交及外部命中。目标镜像仍需验证混合分组和 range/session API。
 
 在[环境文件](../environments/a2.yaml)中，`profile_sets.modelslim-w4a8` 按模型、引擎与连接器选择配置。未指定配置集的站点继续用原绑定。指定后，未声明的组合、冲突的证据路径和缺少独立镜像别名只影响对应的用例。TC-02 复用已有的必选绑定。
@@ -27,6 +29,26 @@ python3 scripts/daily/inspect_models.py a2 --site config/trials/a2-modelslim.jso
 ```
 
 模板没有预填镜像 ID。联调时在 `config/trials/` 下准备本机副本，按预览结果填入 `images` 的完整镜像 ID。前三组可通过 `models` 指定路径，TC-04 单独使用 `checkpoints.deepseek-v41-sglang-w4a8`。主机端和容器内分别检查模型。正式安装、定时器启用和定时执行均拒绝这份试跑配置。共享八卡和试跑身份分开判断。试跑不补包、不发布、不发通知。
+
+若现场仍有资料中的 `/mnt/model/DeepSeek-V4.1-Flash-1017-w4a8`，先在副本的 `models` 中将 `DeepSeek-V4.1-Flash` 指向该目录并检查 TC-01。TC-04 仅在 SGLang 镜像确认支持该导出时才将自己的 `checkpoints` 路径指向同一目录。可在副本的 `enabled_cases` 中只保留本次需要验证的组，避免重复下载权重。三组 W4A8 均保留原模型，不能以其他型号的单机结果代替本组验收。
+
+## 离线联验
+
+2026-12-29 在代码 `236d3c7` 上完成两份独立复核。两个工作区共 333 个文件的内容和模式一致。下列批次号仅用于定位本次离线证据，现场请以本机 `BATCH_REPORT` 为准。
+
+| 验证入口 | 批次 | 结果 |
+|---|---|---|
+| A2 默认模拟定时 | `batch.4of28ka9` | 只运行 TC-02，写入 4/4、重启回读 6/6 |
+| 候选手动 Script | `batch.q5tv9ana` | 四组按清单顺序，写入和回读共 39/39，四组释放均有记录 |
+| 候选手动 DSH | `batch.hc2t70p9` | 通过控制器显式选择 DSH，逐步完成 28 次决策，四组共 39/39。`manual_batch.py` 仍仅接受 Script |
+| A2 联合配置 | `batch.m6y8p647` | TC-02 的功能、外部缓存及 HBM 两种性能场景均完成，共用一次重启 |
+| 独立复核 | `batch.1l8ara1t`、`batch.qtz7m_zu` | 默认 TC-02 及四组 Script 均符合预期。48 个场景覆盖制品隔离、资源交接、Master 退出、回答错误和误用定时入口 |
+
+第一轮使用 Linux x86_64 隔离容器、真实控制器、Script 与 DSH CLI、本地回环网关和 AISBench 客户端。制品接口回放 A2 Nightly `20261229001`（Run `52423721420`）和 Mooncake `0.1.0rc4`，未触发构建。独立复核另用多版本制品替身。两轮均模拟定时触发、设备、目标容器和推理服务。没有真实 NPU 推理、ARM64 插件执行、生产网关或盘框性能结论。
+
+两次引擎启动分别核对模型挂载、并行度、量化、上下文及缓存开关。四组功能模拟均核对不同进程和同一对象的键及内容摘要。损坏 Wheel 时两组 Mooncake 仍通过，损坏插件时两组 Wheel 仍通过。TC-03 仅有 bulk 或缺少逐层提交、TC-04 缺直接预取证据均未放行。DSH 缺少网关密钥的 `batch.bpyfy8o8` 退出 2，没有执行用例或改走 Script。
+
+`report --verify` 输出 `verified` 表示相应归档校验完成。它允许业务失败，也不覆盖所有原始日志的完整性。正式定时批次另用 `daily.py report --batch <批次号> --verify --service` 核对业务日期、非试跑标识、预期组与运行顺序、`caseStatus=passed`、功能和资源证据、服务退出码及两份日志。通知送达与发布分别核验。
 
 ## 公开文件核对
 
