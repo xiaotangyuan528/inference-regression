@@ -10,7 +10,7 @@
 | **进展** | A5 [正式定时服务](#四用例正式定时结果)已跑通 **4/5 组**。12 月 26 日 13:00 的 Script 批次 `batch.b08b6jzm` 按 TC-01 → TC-02 → TC-03 → TC-04 串行执行。Wheel 和 Mooncake 均命中缓存，四组功能与资源释放复核通过。当天 03:00 的双用例批次 [`batch.cz2vrkrz`](a5-ucm-daily.md#2026-年-12-月-26-日自动补包与去重)还验证了缺包自动补触发与去重。通用套件仍默认仅跑 TC-02。 |
 | **站点状态** | A5 已不可用，保留历史配置和验证记录。最后一次已知排期为[北京时间 09:40](beijing-schedule.md)。12 月 28 日已确认触发并推进至 TC-03，缺少最终结果。外网 A2 尚未到位。TC-05 尚未启用。 |
 | **外网 A2** | 12 月 28 日手动构建并发布 A2 Nightly 第 2 版。[四组模拟批次](a2-external-daily-review.md#四组模拟批次) `batch.d5r26e9e` 实际完成选包、下载、Script 编排和归档复核，24 步、39 项断言通过。定时触发和推理使用模拟环境。连续供包、正式定时和真机读写待验。 |
-| **Nightly** | [双机型补包与构建判断](#双机型补包验证)已接入。12 月 29 日两份真实 Wheel 均已公开验包，补包请求和站点执行采用隔离模拟。 |
+| **Nightly** | [双机型补包与构建判断](#双机型补包验证)已接入。12 月 29 日 A2、A5 的 001 和 002 均通过公开验包。新版补包派发和后续定时去重已离线验证，真实缺包派发待验。 |
 | **待决策** | [A2 与 A5 能否共用一个 Wheel](#a2-与-a5-能否共用一个-wheel)。建议先验证同包兼容性与性能，再决定是否统一。 |
 | **框架解耦** | [从定时触发到验收的变更范围](daily-decoupling-review.md#从定时触发到验收的变更范围)已完成离线审查，含增删替换、环境和编排切换、验收与回退。分支实现 `52b6c69` 统一 NPU 变量名单，隔离绑定错误，复核七条缓存路径的两次启动与证据。Python 643 项、Node 17 项和两种模式的本地回环通过。真机与真实 DSH 网关未验收。 |
 | **待解决** | [外部校时失败导致看护漏跑](daily-decoupling-review.md#外部校时失败导致看护漏跑)。A5 在 12 月 27、28 日凌晨均未生成正式批次。已明确需检查触发记录和业务日期，本轮未调整调度逻辑。 |
@@ -24,8 +24,10 @@
 | 验证层次 | 结果 |
 | --- | --- |
 | Windows 公开取包 | 使用 `python3 install.py --verify-nightly --environment` 分别指定 `a2`、`a5`。[A2 Run 52423721420](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/52423721420) 和 [A5 Run 52424662745](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/52424662745) 均选中当日 001，三份附件校验通过。两者源码均为 `ac6a1bff16be1bfa08791b1a22c861cd4deb7bd8`，使用旧版 `legacy` 证据。 |
-| Linux 隔离回放 | 运行固定出包脚本和正式批次入口，复用上述附件，模拟 GitHub API、定时上下文及 NPU 执行。两种机型各 16 批，覆盖补包、在建、响应丢失、并发发布、限流、跨日、旧版证据、模拟新清单摘要及异常。A2 只跑 TC-02。A5 在 Wheel 被拒绝时仍完成 TC-03 和 TC-04，归档一致、业务未完成、服务退出码 2。 |
-| 回归与待验 | [派发边界](../tests/test_nightly_dispatch.py)、[状态与附件](../tests/test_nightly_wheel.py)、[多源隔离](../tests/test_daily_assembly.py)纳入离线测试。`bash scripts/check-daily-offline.sh --dsh` 通过 650 项 Python、17 项 Node 测试和本地 Script、DSH 回环。实际 Actions 写权限、带新证据的正式发布、真机推理和定时恢复需另验。 |
+| Windows 新版联验 | 看护 `2c8d36d` 识别到 002 在建，未回退到 001。人工重建发布后自动选中 [A2 Run 52473235571](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/52473235571) 和 [A5 Run 52473238788](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/52473238788)。两者源码为 `4e535e464b240e9799c6088e8dd6cfc5a4c5bc74`，各自三份附件校验通过，清单摘要与 Actions 的 `manifest` 证据一致。补包入口复查均返回 `already_published`，未发出 POST。 |
+| Linux 隔离回放 | 运行固定出包脚本和正式批次入口，复用 001 附件，模拟 GitHub API、定时上下文及 NPU 执行。两种机型各 16 批，覆盖补包、在建、响应丢失、并发发布、限流、跨日、旧版证据、模拟新清单摘要及异常。A2 只跑 TC-02。A5 在 Wheel 被拒绝时仍完成 TC-03 和 TC-04，归档一致、业务未完成、服务退出码 2。 |
+| 内存回放 | 互换 A2 和 A5 两份 002 清单的 Run ID 并重算摘要，两边均拒绝。另用模拟制品回放缺包至验包，各机型仅派发一次。随后执行[原工作流](https://github.com/xiaotangyuan528/unified-cache-management/blob/5c4d91000f3597267ccf687d24be6ec47127cc6a/.github/workflows/kvclient-wheel.yml#L316-L333)的定时计划逻辑，两边均返回 `build=false`，看护仍认回原构建。 |
+| 回归与待验 | [派发边界](../tests/test_nightly_dispatch.py)、[状态与附件](../tests/test_nightly_wheel.py)、[多源隔离](../tests/test_daily_assembly.py)纳入离线测试。`bash scripts/check-daily-offline.sh --dsh` 通过 650 项 Python、17 项 Node 测试和本地 Script、DSH 回环。新版实际 Actions 写权限、真实缺包派发及后续定时去重、真机推理和定时恢复需另验。 |
 
 ### P0 官方出包接入前核对
 
