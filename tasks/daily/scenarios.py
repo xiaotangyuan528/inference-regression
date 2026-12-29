@@ -21,6 +21,13 @@ ACTIONS = {
     "readback": Action(report=True),
     "stop": Action(),
     "verify": Action(report=True),
+    "perf_seed": Action(report=True),
+    "perf_measure": Action(report=True),
+}
+PERF_STEPS = {
+    "cold": ("start", "perf_measure"),
+    "hbm": ("start", "perf_seed", "perf_measure"),
+    "external": ("start", "perf_seed", "restart", "perf_measure"),
 }
 MANDATORY = tuple(key for key, spec in ACTIONS.items() if spec.required)
 REPORTS = frozenset(key for key, spec in ACTIONS.items() if spec.report)
@@ -42,7 +49,7 @@ def ordered(steps):
             del pending[ready[0]]
     error = "Missing, unsupported or out-of-order cache scenario step"
     if (not isinstance(steps, list) or len(steps) > MAX_STEPS
-            or not all(isinstance(s, str) and s in ACTIONS for s in steps)
+            or not all(isinstance(s, str) and s in ACTIONS and not s.startswith("perf_") for s in steps)
             or not set(MANDATORY) <= set(steps)):
         raise ValueError(error + f" (at most {MAX_STEPS} actions)")
     active = written = pending_read = read = False
@@ -95,14 +102,61 @@ def engine_log(name):
     return spec.engine_log + name[len(action):] if spec and spec.engine_log else ""
 
 
-def workflow(steps):
+def workflow(steps, *, performance=None):
+    if performance is None:
+        steps = ordered(steps)
+    elif performance not in PERF_STEPS or tuple(steps) != PERF_STEPS[performance]:
+        raise ValueError("Invalid performance workflow")
     graph = []
     counts = Counter()
-    for action in ["download", "install", *ordered(steps)]:
+    for action in ["download", "install", *steps]:
         counts[action] += 1
         step = action if counts[action] == 1 else f"{action}_{counts[action]}"
         reports = [step + "/test-report.json"] if action in REPORTS else []
         graph.append(dict(id=step, needs=[graph[-1]["id"]] if graph else [], reports=reports))
+    return graph
+
+
+def combined(spec):
+    return spec.get("version") == 2
+
+
+def combined_workflow(spec):
+    """Freeze one engine lifecycle. 'after' waits for completion, 'needs' requires success."""
+    functional = spec["functional"]
+    targets = spec["scenarios"]
+    seconds = spec["timeout_seconds"]
+    if (type(functional) is not bool or targets not in (["external"], ["hbm"], ["external", "hbm"])
+            or type(seconds) is not int or not 1 <= seconds <= 3600):
+        raise ValueError("Invalid combined test plan")
+    graph = []
+
+    def add(step, *needs):
+        row = dict(id=step, needs=list(needs), after=[graph[-1]["id"]] if graph else [],
+                   reports=[step + "/test-report.json"] if verb(step) in REPORTS else [])
+        if verb(step) in ("perf_seed", "perf_measure"):
+            row["timeoutMs"] = seconds * 1000
+        graph.append(row)
+
+    add("download")
+    add("install", "download")
+    add("start", "install")
+    if functional:
+        add("write", "start")
+    external = "external" in targets
+    if external:
+        add("perf_seed", "start")
+    if functional or external:
+        add("restart", "perf_seed" if not functional and len(targets) == 1 else "start")
+    if functional:
+        add("readback", "write", "restart")
+    if external:
+        add("perf_measure", "perf_seed", "restart")
+    if "hbm" in targets:
+        suffix = "_2" if external else ""
+        engine = "restart" if functional or external else "start"
+        add("perf_seed" + suffix, engine)
+        add("perf_measure" + suffix, "perf_seed" + suffix, engine)
     return graph
 
 
@@ -123,8 +177,12 @@ class Invocation:
 def invocations(profile):
     """Derive the current engine and the exact producing write from the frozen order."""
     names = action_names(profile)
-    if "workflow" in profile and profile["workflow"] != workflow([verb(k) for k in names[2:]]):
-        raise ValueError("Unexpected action ID, dependency or report path")
+    if "workflow" in profile:
+        spec = profile.get("performance", {})
+        expected = (combined_workflow(spec) if combined(spec) else
+                    workflow([verb(k) for k in names[2:]], performance=spec.get("cache")))
+        if profile["workflow"] != expected:
+            raise ValueError("Unexpected action ID, dependency or report path")
     log = writer = ""
     for step in names:
         action = verb(step)

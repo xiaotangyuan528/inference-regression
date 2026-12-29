@@ -378,7 +378,7 @@ def site_config(overrides, *, tolerant=False):
     keys(overrides, {"version", "mode", "test_root", "suites", "environment", "build_wait_seconds",
                      "mooncake_sha", "build_poll_seconds", "defaults", "resources", "model_root", "models", "images",
                      "mooncake", "checkpoints", "assignments", "assignments_file", "station",
-                     "enabled_cases", "artifacts", "workspace", "execution_order"}, "nightly or site configuration")
+                     "enabled_cases", "artifacts", "workspace", "execution_order", "tests"}, "nightly or site configuration")
     base = read(DEFAULT)
     cfg = {**base, **overrides}
     if cfg.get("execution_order", "ready") not in ("assigned", "ready"):
@@ -502,6 +502,9 @@ def site_config(overrides, *, tolerant=False):
             if not tolerant:
                 raise
             result["errors"][name] = f"用例组装失败 ({type(exc).__name__})"
+    if "tests" in cfg:
+        import perf_plan
+        perf_plan.configure_site(result, cfg["tests"], tolerant=tolerant)
     return result
 
 

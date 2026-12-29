@@ -6,6 +6,7 @@ import re
 import matrix
 import nightly_wheel
 import plans
+import perf_plan
 
 
 def group_cases(cfg, group):
@@ -37,10 +38,18 @@ class Selection:
     wheel_only: bool = False
     all_cases: bool = False
     group: str = ""
+    perf: str = ""
+    workload: str = ""
 
     @property
     def trial(self):
-        return bool(self.cases or self.version or self.local or self.shared or self.all_cases or self.group)
+        return bool(self.cases or self.version or self.local or self.shared or self.all_cases or self.group or self.perf)
+
+    def validate_performance(self):
+        if self.perf and (len(self.cases) != 1 or self.all_cases or self.group):
+            raise ValueError("--perf 必须用 --case 指定一组用例")
+        if self.workload and not self.perf:
+            raise ValueError("--workload 仅用于 --perf")
 
     def site_selection(self, env):
         version = env.get("UCM_DAILY_REPLAY_WHEEL", "")
@@ -56,6 +65,7 @@ class Selection:
         return replace(self, version=version, manifest=pin, wheel_only=True)
 
     def configure(self, config, raw, *, tolerant=False):
+        self.validate_performance()
         cfg = plans.load(config, raw, shared=self.shared, tolerant=tolerant)
         if self.group and (self.cases or self.all_cases):
             raise ValueError("--group 不能与 --case、--all 同用")
@@ -79,6 +89,10 @@ class Selection:
                         cfg["catalog"][name] = None
                         cfg["errors"][name] = "用例不在当前套件中，请核对 --case"
             cfg = dict(cfg, enabled_cases=list(cases))
+        if cfg.get("disabledTests"):
+            cfg["enabled_cases"] = [n for n in cfg["enabled_cases"] if n not in cfg["disabledTests"]]
+            if not cfg["enabled_cases"]:
+                raise ValueError("选中的用例已关闭全部测试")
         if self.local and self.version:
             raise ValueError("本地包与指定版本不能同时选择")
         if self.manifest and (not (self.local or self.version) or not re.fullmatch("[0-9a-f]{64}", self.manifest)):
@@ -92,6 +106,8 @@ class Selection:
                      if name in cfg["cases"]}
             if len(kinds) != 1 or (self.wheel_only and kinds != {"wheel"}):
                 raise ValueError("指定版本或本地包仅适用于一种制品，请用 --case 选择对应的用例")
+        if self.perf:
+            cfg["performance"] = perf_plan.configure(cfg, self.cases[0], self.perf, self.workload or "smoke")
         return cfg
 
     def describe(self):
@@ -103,6 +119,8 @@ class Selection:
 
 
 def arguments(parser, *, allow_all=True):
+    parser.add_argument("--perf", choices=tuple(perf_plan.PERF_STEPS), help="独立 AISBench 性能试跑，需指定一组 --case")
+    parser.add_argument("--workload", help="testcases/common/performance 下的工作负载名，默认 smoke")
     parser.add_argument("--shared", action="store_true", help="本轮允许共享已分配的卡，默认沿用站点策略")
     scope = parser.add_mutually_exclusive_group()
     scope.add_argument("--case", action="append", dest="case_ids", metavar="ID", help="本轮用例，可重复指定")
@@ -120,9 +138,14 @@ def parse(args):
     group = getattr(args, "group", None)
     if group is not None and not group.strip():
         raise ValueError("--group 不能为空")
+    if getattr(args, "workload", None) is not None and not args.workload.strip():
+        raise ValueError("--workload 不能为空")
     for value in (args.version, args.replay_wheel, args.local, args.manifest_sha256):
         if value is not None and not value.strip():
             raise ValueError("候选包选项不能为空")
-    return Selection(tuple(args.case_ids or ()), args.version or args.replay_wheel or "",
+    result = Selection(tuple(args.case_ids or ()), args.version or args.replay_wheel or "",
                      args.local or "", args.manifest_sha256 or "", args.shared, bool(args.replay_wheel),
-                     getattr(args, "all_cases", False), group or "")
+                     getattr(args, "all_cases", False), group or "", getattr(args, "perf", None) or "",
+                     getattr(args, "workload", None) or "")
+    result.validate_performance()
+    return result

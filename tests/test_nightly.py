@@ -383,7 +383,8 @@ class Nightly(unittest.TestCase):
                                        variant=env["UCM_DAILY_MODEL_VARIANT"], profile=case)
         profile["model_path"] = "/models/daily"
         nightly.save(session / "case.json", profile)
-        for task in ("write", "readback"):
+        probes = case.get("performance", {}).get("functional", "performance" not in case)
+        for task in (("write", "readback") if probes else ()):
             checks = dict.fromkeys(required_checks(name, task, case), True)
             (output / task).mkdir()
             folder = output / task
@@ -394,12 +395,15 @@ class Nightly(unittest.TestCase):
             nightly.save(folder / "response-1.json", {"choices": [{"message": {
                 "content": prompt["accepted_answers"][0]}}]})
             transfer_fixture.snapshots(folder, profile, task, checks)
+        if "performance" in case:
+            self.fake_measurement(output, profile)
         for engine in ("write-engine", "readback-engine"):
             transfer = fake_store.transfer_config(output / "ucm.yaml")
             if "kv_ns_ids" in profile:
                 transfer = fake_store.prepare(ROOT / "tasks/daily/fake.yaml", output / (engine + "-ucm.yaml"),
                                               session / "case.json", str(output / "cache"))
-            argv = engine_adapters.ENGINES[profile["engine"]].command(profile, output, [], transfer, {})
+            address = ["--host", "127.0.0.1", "--port", "18081"] if "performance" in case else []
+            argv = engine_adapters.ENGINES[profile["engine"]].command(profile, output, address, transfer, {})
             nightly.save(output / (engine + "-argv.json"), argv)
         nightly.save(session / "daily-result.json", dict(runId=run, mode=mode, exitCode=0,
                                                          status="passed", phase="passed"))

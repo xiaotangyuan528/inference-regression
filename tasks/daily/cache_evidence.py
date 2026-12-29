@@ -1,6 +1,7 @@
 """Collect request-scoped evidence in an exclusive Linux Docker run."""
 from collections import Counter
 import ctypes
+import hashlib
 import json
 import os
 import re
@@ -149,6 +150,40 @@ def complete_direct_load(events, tp_size=1):
             workers.setdefault((rank, count), set()).add(layer)
     return (len(workers) == tp_size and len({count for _, count in workers}) == 1
             and all(len(layers) == count for (_, count), layers in workers.items()))
+
+
+def log_offsets(output, engine):
+    logs = [output / (engine + ".log"), *sorted((output / (engine + "-ucm")).rglob("*.log*"))]
+    return {f.relative_to(output).as_posix(): f.stat().st_size for f in logs if f.is_file()}
+
+
+def log_window(output, engine, start, end=None):
+    """Keep connector identity from startup but attribute errors to just this request window."""
+    files = log_offsets(output, engine)
+    stop = files if end is None else end
+    if not set(start) <= set(stop) <= set(files) or engine + ".log" not in stop:
+        raise Incomplete("Engine log removed or rotated")
+    current, opened, hashes = [], [], {}
+    for key, high in stop.items():
+        low = start.get(key, 0)
+        if type(low) is not int or type(high) is not int or not 0 <= low <= high <= files[key]:
+            raise Incomplete("Invalid engine log interval")
+        with (output / key).open("rb") as stream:
+            raw = stream.read(high)
+        if len(raw) != high:
+            raise Incomplete("Engine log truncated")
+        hashes[key] = hashlib.sha256(raw).hexdigest()
+        opened.append(raw.decode("utf-8", errors="replace"))
+        current.append(raw[low:].decode("utf-8", errors="replace"))
+    return "\n".join(opened), "\n".join(current), dict(start=start, end=stop, sha256=hashes)
+
+
+def check_window(output, engine, span):
+    opened, current, expected = log_window(output, engine, span["start"], span["end"])
+    if expected != span or not clean({}, current):
+        raise Incomplete("Engine errors or changed log window")
+    if not LAYERWISE_CONNECTOR.search(opened) or not fake_configured(opened, output / "cache"):
+        raise Incomplete("Missing layerwise ASU FAKE connector or wrong cache path")
 
 
 def clean(deltas, logs):

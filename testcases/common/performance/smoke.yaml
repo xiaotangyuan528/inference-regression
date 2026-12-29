@@ -1,0 +1,8 @@
+# Each formal request has its own prefix. Preseeding is outside the measured window.
+input_len: 2048
+output_len: 128
+hit_rate: 0.5
+num_request: 4
+concurrency: 2
+random_seed: 42
+block_size: 128

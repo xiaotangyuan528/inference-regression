@@ -20,6 +20,7 @@ from engine_health import MESSAGES, bounded_text, diagnose, failure_code, log_st
 
 from scenarios import engine_log, verb
 LABELS = {"download": "校验候选包", "source": "拉取源码", "build": "构建", "install": "安装",
+          "perf_seed": "预埋独立前缀", "perf_measure": "AISBench 正式测量",
           "start": "首次启动", "write": "缓存写入", "restart": "引擎重启", "readback": "缓存回读",
           "request": "独立推理请求", "stop": "停止引擎", "health": "健康检查", "health_after_restart": "重启后健康检查", "verify": "结果校验"}
 

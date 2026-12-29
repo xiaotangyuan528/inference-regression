@@ -60,6 +60,13 @@ def bind_steps(profile, case):
             inputs = [k + suffix if k in templates["write"]["outputs"] else k for k in inputs]
         if action == "verify":
             inputs = [p for p in report_phases(case) if p != "verify"]
+        if action == "perf_measure":
+            seed = "perf_seed" + name[len(action):]
+            if seed in producers:
+                inputs.append(seed)
+        elif action == "restart" and "perf_seed" in producers and "perf_seed" in next(
+                step["needs"] for step in case["workflow"] if step["id"] == name):
+            inputs.append("perf_seed")
         task["inputs"] = inputs
         task["producers"] = {k: producers[k] for k in inputs if k in producers}
         outputs = []

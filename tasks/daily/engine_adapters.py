@@ -149,6 +149,9 @@ def required_flags(case):
     engine = ENGINES[case["engine"]]
     for group in option_groups(case):
         yield group, "引擎配置"
+    if "max_num_seqs" in case:
+        yield ["--max-num-seqs", str(case["max_num_seqs"])], "序列并发"
+        yield ["--max-model-len", str(case["max_model_len"])], "上下文上限"
     if "data_parallel_size" in case:
         yield ["--data-parallel-size", str(case["data_parallel_size"])], "数据并行度"
     if case.get("tensor_parallel_size"):
@@ -168,7 +171,7 @@ def engine_args(case):
         "--served-model-name", case["model"],
         "--tensor-parallel-size", str(case["tensor_parallel_size"]),
         "--max-model-len", str(case["max_model_len"]),
-        "--max-num-seqs", "1",
+        "--max-num-seqs", str(case.get("max_num_seqs", 1)),
     ]
     if "prefix_caching" not in case.get("engine_options", {}):
         args.append("--enable-prefix-caching")

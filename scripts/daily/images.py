@@ -46,6 +46,11 @@ if version("vllm-ascend").split("+", 1)[0] != "0.30.0":
 """
     # The base probe has no tool layer, device, mount or external network.
     check = 'exec python "$@"'
+    if "performance" in case:
+        import perf_client
+        from perf_plan import CORPUS
+        # Joint runs recheck the client at each actual seed. Keep the base engine available for functional IO.
+        check = perf_client.image_probe(CORPUS, optional=case["performance"].get("functional", False)) + check
     if prepared:
         check = (f'daily_tool_pins="{toolchain.versions()}"\n'
                  + FIXED_TOOLS.read_text(encoding="utf-8") + "\n" + check)
@@ -136,7 +141,8 @@ class Catalog:
                 raise ValueError("Image Mooncake revision mismatch")
         else:
             interface = None
-        key = ("deps", image, case["engine"], case["connector"], interface, recipe)
+        key = ("deps", image, case["engine"], case["connector"], interface, recipe,
+               "performance" in case, case.get("performance", {}).get("functional", False))
         if not local_only:
             self.once(key, dependencies, image, case, interface)
         return image

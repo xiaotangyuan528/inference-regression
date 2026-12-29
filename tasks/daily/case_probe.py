@@ -89,6 +89,10 @@ def probe(profile, node, out, cache, session, request):
         write_json(out / "observations.json", {"checks": checks})
         return finish(profile, node, out, checks, sample=prompt.get("id"))
     mapping, minimums, tracked = evidence.tracked_metrics(profile, phase)
+    isolated = profile.get("performance", {}).get("version") == 2
+    if isolated:
+        pending = session / (node.engine_log + ".pending")
+        offsets = evidence.log_offsets(session, node.engine_log)
     before, files_before = snapshot("before")
     native_ranges = evidence.contract(profile).collector == "ranges"
     events = session / (node.engine_log + ".log" if native_ranges else "callbacks.log")
@@ -100,7 +104,11 @@ def probe(profile, node, out, cache, session, request):
         evidence.require_written_objects(keys, files_before)
     watch = evidence.FileReads(cache, keys)
     try:
+        if isolated:
+            pending.touch(exist_ok=False)
         reply = json.loads(request("/v1/chat/completions", payload))
+        if isolated:
+            pending.unlink()
         # Preserve the engine response even when the separate IO evidence is incomplete.
         write_json(out / "response-1.json", reply)
         accessed = watch.collect()
@@ -112,10 +120,13 @@ def probe(profile, node, out, cache, session, request):
         after, files_after = snapshot("after")
         deltas = difference(before, after)
         log_name = node.engine_log
-        log_files = [session / f"{log_name}.log", *sorted((session / f"{log_name}-ucm").rglob("*.log*"))]
-        logs = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in log_files if p.is_file())
         objects = sorted(set(files_after) - set(files_before)) if phase == "write" else accessed
         callbacks, io = [], {"objects": objects}
+        if isolated:
+            logs, current, io["logs"] = evidence.log_window(session, log_name, offsets)
+        else:
+            log_files = [session / f"{log_name}.log", *sorted((session / f"{log_name}-ucm").rglob("*.log*"))]
+            logs = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in log_files if p.is_file())
         if events.exists():
             with events.open("rb") as stream:
                 stream.seek(offset)
@@ -126,6 +137,8 @@ def probe(profile, node, out, cache, session, request):
                 else:
                     callbacks = raw.decode("ascii").splitlines()
         checks, unavailable = evidence.assess(profile, phase, deltas, logs, callbacks, objects, cache)
+        if isolated:
+            checks["no_cache_errors"] = evidence.clean(deltas, current)
         checks["answer_correct"] = correct
         evaluate_minimums(minimums, deltas, checks, unavailable, mapping)
         write_json(out / "io.json", dict(io, callbacks=callbacks))

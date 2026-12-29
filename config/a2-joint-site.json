@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "environment": "a2",
+  "mode": "script",
+  "enabled_cases": ["TC-02"],
+  "resources": {"exclusive": false},
+  "images": {},
+  "models": {},
+  "tests": {
+    "TC-02": {
+      "functional": true,
+      "performance": {
+        "enabled": true,
+        "scenarios": ["external", "hbm"],
+        "workload": "prefix90"
+      }
+    }
+  }
+}

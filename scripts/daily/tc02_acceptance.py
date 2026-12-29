@@ -188,6 +188,9 @@ def check(root, config, received=(), batch=None):
                 return dict(result, reason="candidate-mismatch", case=name)
             if entry.get("planSha256") != plans.digest(row["profile"]):
                 return dict(result, reason="case-plan-mismatch", case=name)
+            perf = row["profile"].get("performance")
+            if perf is not None and perf.get("functional") is not True:
+                return dict(result, reason="functional-test-disabled", functionalStatus="disabled", case=name)
             identifier = verify_case(folder, name, entry, package, kind=kind, mode=mode)
             commit = nightly.verify_runtime(Path(entry["session"]), name, row)
             if commit != entry["frameworkCommit"] or any(

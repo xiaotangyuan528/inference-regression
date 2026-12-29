@@ -12,7 +12,9 @@
     "answer": "write/response-1.json",
     "readback": "readback/test-report.json",
     "verify": "verify/test-report.json",
-    "write_payload": "write/request.json"
+    "write_payload": "write/request.json",
+    "perf_seed": "perf_seed/test-report.json",
+    "perf_measure": "perf_measure/test-report.json"
   },
   "tasks": {
     "source": {
@@ -147,6 +149,16 @@
       "outputs": [
         "request"
       ]
+    },
+    "perf_seed": {
+      "handler": "engine.sh",
+      "inputs": ["runtime", "checksum", "engine", "commit"],
+      "outputs": ["perf_seed"]
+    },
+    "perf_measure": {
+      "handler": "engine.sh",
+      "inputs": ["runtime", "checksum", "engine", "commit"],
+      "outputs": ["perf_measure"]
     },
     "stop": {
       "handler": "engine.sh",

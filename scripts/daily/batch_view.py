@@ -10,6 +10,7 @@ import progress
 import execution_archive
 import input_evidence
 from case_evidence import verify_case
+from scenarios import combined
 from ascend_devices import verified_session_resources
 
 BATCH = workspace.BATCH
@@ -52,6 +53,8 @@ def find(root, batch=None):
 
 def status(folder, report):
     print(f'BATCH_REPORT={folder / "summary.json"}')
+    if report.get("performance"):
+        print(f'AISBench 性能试跑 {report["performance"]}，仅记录测量，不计功能验收和 RC')
     print(f'{report.get("mode")}  {report.get("phase")}  '
           f'{report.get("status") if "finished" in report else "未结束"}  '
           f'通知={report.get("notification", {}).get("state", "-")}')
@@ -74,6 +77,15 @@ def status(folder, report):
                 phase = progress.snapshot(workspace.index(folder, name), report["mode"], int(time.time()-report["started"]))[1]
         print(name, item.get("version", "-"), phase, entry.get("status", "-"),
               entry.get("runId", ""), entry.get("error", ""))
+        if not entry.get("testStatus"):
+            continue
+        print(" ", "  ".join(f"{k}={v}" for k, v in entry["testStatus"].items()))
+        for tier, measurement in entry.get("performance", {}).items():
+            latency = measurement["latencyMs"]
+            cache = measurement["cache"]
+            print(f'  {tier}  TTFT={latency["TTFT"]["Average"]} ms  TPOT={latency["TPOT"]["Average"]} ms'
+                  f'  输出吞吐={measurement["throughput"]["Output Token Throughput"]} token/s'
+                  f'  HBM={cache["hbmHitRate"]:.2%}  FAKE={cache["ucmHitRate"]:.2%}')
 
 
 def log_paths(folder, report, case=None):
@@ -107,6 +119,7 @@ def review(folder, report):
     """Only use archived inputs. A successful consistency check never authorizes publication."""
     status = execution_archive.verify(folder, report)
     checked, proof, released, executions = [], [], [], {}
+    measurements, components = {}, {}
     cases = report.get("cases")
     if not isinstance(cases, dict):
         status, cases = "incomplete", {}
@@ -128,17 +141,34 @@ def review(folder, report):
             continue
         try:
             plan = plans.verify_snapshot(folder, name, row["planSha256"])
+            joint = combined(plan.get("performance", {}))
+            if joint:
+                if (report.get("mode") != "script" or report.get("environment") != "a2"
+                        or "performance" in report or (row.get("status") == "passed" and not row.get("testStatus"))):
+                    raise ValueError("Invalid combined plan")
+            elif ("performance" in plan or "performance" in report) and (
+                    report.get("trial") is not True or report.get("mode") != "script"
+                    or report.get("triggerKind") != "trial" or report.get("environment") != "a2"
+                    or report.get("enabledCases") != [name] or not report.get("performance")
+                    or plan.get("performance", {}).get("cache") != report["performance"]):
+                raise ValueError("Invalid performance trial")
             checked.append(name)
-            if row.get("status") != "passed":
+            partial = row.get("status") != "passed"
+            if partial and not (joint and row.get("testStatus")):
                 continue
             kind = report["artifacts"][name]
             candidate = input_evidence.verify(report, name, kind)
-            identifier = verify_case(folder, name, row, candidate, kind=kind, mode=report["mode"])
+            identifier = verify_case(folder, name, row, candidate, kind=kind, mode=report["mode"], partial=partial)
             if any(other["runId"] == identifier for other in executions.values()):
                 raise ValueError("Duplicate run ID")
             executions[name] = dict(runId=identifier, version=candidate["version"], source=candidate["source_sha"],
                                     artifact=kind, sha256=candidate["sha256"])
-            proof.append(name)
+            if joint:
+                components[name] = row["testStatus"]
+            if "performance" in plan and "performance" in row:
+                measurements[name] = row["performance"]
+            if "performance" not in plan or (joint and row["testStatus"].get("functional") == "passed"):
+                proof.append(name)
             budget = report.get("sharedHbm", {}).get(name)
             if not verified_session_resources(row, plan, report["exclusive"], budget):
                 raise ValueError("Incomplete resource evidence")
@@ -148,11 +178,16 @@ def review(folder, report):
     receipt = report.get("notification", {})
     if not isinstance(receipt, dict):
         status, receipt = "incomplete", {}
+    if "performance" in report and (receipt.get("state") != "disabled"
+                                   or report.get("rc", {}).get("status") != "not-applicable"):
+        status = "incomplete"
     return dict(status=status, plans=checked, caseStatus=report.get("caseStatus", "unknown"),
                 executionOrder=report.get("executionOrder"), executionPolicy=report.get("executionPolicy"),
                 mode=report.get("mode"), runs=executions, serviceExitCode=report.get("serviceExitCode"),
                 notification=receipt.get("state", "unavailable"),
                 functionalEvidence=proof, resourcesReleased=released,
+                **({"performanceEvidence": measurements} if measurements or "performance" in report else {}),
+                **({"testStatus": components} if components else {}),
                 resourcePolicy="exclusive" if report.get("exclusive") is True else "shared",
                 trial=report.get("trial", True), rc=report.get("rc", {}).get("status", "unavailable"))
 

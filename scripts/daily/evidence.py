@@ -69,6 +69,41 @@ def verify_decisions(run, workflow=None, *, mode="dsh"):
     return count
 
 
+def partial_script(run, workflow, code):
+    """Failed Script runs omit finish and auto-skip blocked nodes without a decision."""
+    manifest = document(run / "manifest.json")
+    result = document(run / "result.json")
+    steps = result["steps"]
+    if (code not in (1, 2) or result["exitCode"] != code or result["status"] != ("failed" if code == 1 else "incomplete")
+            or result["runId"] != run.name or manifest["runId"] != run.name or manifest["mode"] != "script"
+            or manifest["config"].get("adapter") != "process" or manifest["workflow"] != workflow
+            or result["violations"] or result["interrupted"] or result["orchestratorError"]
+            or result["cleanup"]["status"] != "clean" or set(steps) != {s["id"] for s in workflow}
+            or any(run.glob("decision-*.log"))):
+        raise ValueError("Invalid partial Script history")
+    count = 0
+    failures = set()
+    for spec in workflow:
+        key = spec["id"]
+        actual = document(run / (key + ".json"))
+        state = actual["state"]
+        blocked = any(steps[k]["state"] != "succeeded" for k in spec["needs"])
+        if (actual != steps[key] or state not in {"succeeded", "skipped", "failed", "incomplete"}
+                or blocked != (state == "skipped") or (state == "succeeded" and actual["exitCode"] != 0)):
+            raise ValueError("Inconsistent partial task " + key)
+        if blocked:
+            continue
+        if state != "succeeded":
+            failures.add(state)
+        if document(run / f"decision-{count}.json") != {"action": "run", "step": key}:
+            raise ValueError("Unexpected Script decision")
+        count += 1
+    if (not failures or ("incomplete" in failures) != (code == 2)
+            or len(list(run.glob("decision-*.json"))) != count):
+        raise ValueError("Incomplete partial Script history")
+    return {"actionCount": count}, steps
+
+
 def workflow_evidence(run, workflow, mode):
     """Keep the original DSH counter for consumers of historical runs."""
     count = verify_decisions(run, workflow, mode=mode)

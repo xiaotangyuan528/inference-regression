@@ -20,6 +20,9 @@ def required_checks(case_id, phase, profile=None):
     if profile["id"] != case_id:
         raise ValueError("Case does not match the report contract")
     phase = verb(phase)
+    if phase in ("perf_seed", "perf_measure") and "performance" in profile:
+        from perf_plan import CHECKS
+        return CHECKS[phase]
     if phase == "request":
         return {"answer_correct"}
     if phase == "verify" and profile.get("verifier_sha256"):
@@ -41,7 +44,7 @@ def phases(profile):
 
 def valid_report(data, case_id, phase, profile=None):
     if profile and phase != "verify":
-        prompt = profile.get("prompt", {})
+        prompt = {} if verb(phase) in ("perf_seed", "perf_measure") else profile.get("prompt", {})
         if "questions" in prompt and data.get("sampleIds") != [q["id"] for q in prompt["questions"]]:
             return False
         if "id" in prompt and data.get("sampleId") != prompt["id"]:

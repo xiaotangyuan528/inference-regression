@@ -68,9 +68,10 @@ function taskEnvironment(output, runId) {
 const label = runId => 'inference-regression.run=' + runId;
 export async function execute(manifest, step, signal) {
   const { config, output, directory, runId, scenario } = manifest;
+  const timeoutMs = Math.min(config.timeoutMs, step.timeoutMs ?? config.timeoutMs);
   if (config.adapter === 'process') {
     return runLogged(config.taskShell ?? 'sh', [config.taskScript, step.id, scenario], join(directory, step.id + '.log'), {
-      signal, timeoutMs: config.timeoutMs, cwd: config.taskCwd,
+      signal, timeoutMs, cwd: config.taskCwd,
       env: taskEnvironment(output, runId),
     });
   }
@@ -81,7 +82,7 @@ export async function execute(manifest, step, signal) {
     ...config.mounts.flatMap(m => ['--mount', bind(m.source, m.target, m.readOnly !== false)]),
     '-e', 'RUN_OUTPUT=/out', '-e', 'RUN_ID=' + runId,
     config.image, '/task.sh', step.id, scenario,
-  ], config.timeoutMs, signal);
+  ], timeoutMs, signal);
 }
 function bind(source, target, readonly) {
   if ([source, target].some(p => p.includes(',') || p.includes('"'))) throw Error('Unsupported Docker mount path');

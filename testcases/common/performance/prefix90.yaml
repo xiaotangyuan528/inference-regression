@@ -1,0 +1,8 @@
+# Per request, 18 full 128-token blocks are shared with its paired seed.
+input_len: 2560
+output_len: 512
+hit_rate: 0.9
+num_request: 4
+concurrency: 2
+random_seed: 42
+block_size: 128

@@ -10,16 +10,79 @@ import checkpoints
 from engine_adapters import required_flags
 from connector_adapters import transfer_options
 from fake_store import transfer_config
-from scenarios import engine_logs
+from scenarios import engine_logs, combined
 import releases
-from report_checks import resolved_profile, verify_assertions
-from evidence import document, valid_session_name, workflow_evidence
+from report_checks import components, resolved_profile, verify_assertions
+from evidence import document, partial_script, valid_session_name, workflow_evidence
 
 
-def verify_run(run, name, profile, mode):
-    history = workflow_evidence(run, profile["workflow"], mode)
-    verify_assertions(run / "output", name, profile)
+def verify_run(run, name, profile, mode, resources=None, *, partial_code=0):
+    spec = profile.get("performance", {})
+    if spec and mode != "script":
+        raise ValueError("Performance requires the Script controller")
+    if partial_code:
+        if not combined(spec):
+            raise ValueError("Partial results require a combined test plan")
+        history, steps = partial_script(run, profile["workflow"], partial_code)
+    else:
+        history = workflow_evidence(run, profile["workflow"], mode)
+    if combined(spec):
+        if not partial_code:
+            steps = document(run / "result.json")["steps"]
+        history["testStatus"], measurement = components(run / "output", name, profile, steps)
+    else:
+        measurement = verify_assertions(run / "output", name, profile)
+    if measurement:
+        history["performance"] = performance_result(run, profile, measurement, resources)
     return history
+
+
+def performance_result(run, profile, measurement, resources):
+    """Compare realized inputs, including any memory adjustment on a shared host."""
+    from fake_store import check_store
+    session, output = run.parent, run / "output"
+    actual = plans.read(session / "case.json")
+    spec = profile["performance"]
+    if actual.get("performance") != spec:
+        raise ValueError("Performance workload mismatch")
+    cfg = plans.read(output / "ucm.yaml")
+    connector, = cfg["ucm_connectors"]
+    store = connector["ucm_connector_config"]
+    check_store(store)
+    if (cfg.get("use_layerwise") is not True or store.pop("asu_fake_backend_path") != str(output / "cache")
+            or store.get("asu_fake_backend_complete_immediately") is not False):
+        raise ValueError("Unexpected performance store")
+    # The port and UCM_CONFIG_FILE vary by session. verify_transfer checks the entire transfer flag.
+    launches = []
+    for phase in engine_logs(profile):
+        args = json.loads((output / (phase + "-argv.json")).read_bytes())
+        verify_transfer(args, profile, phase, output)
+        args[args.index("--port") + 1] = "<port>"
+        args[args.index("--kv-transfer-config") + 1] = "<ucm.yaml>"
+        launches.append(args)
+    if any(argv != launches[0] for argv in launches):
+        raise ValueError("Engine options changed on restart")
+    machine = {key: resources[key] for key in (
+        "cardModels", "totalHBMmb", "exclusive", "modelPath", "modelVariant", "weightBytes", "launchEnv")}
+    common = dict(machine=machine,
+                  wheel=plans.read(output / "wheel-result.json")["sha256"],
+                  image=(session / "image-id.txt").read_text().strip(),
+                  devices=(session / "physical-npus.txt").read_text().strip(),
+                  framework=(session / "framework-commit.txt").read_text().strip(),
+                  model=actual["model_config_sha256"], quantization=actual.get("quantization_description_sha256"),
+                  argv=launches[0], store=cfg)
+    def result(item, params):
+        inputs = {k: v for k, v in item["inputs"].items() if k != "manifestSha256"}
+        workload = {k: v for k, v in params.items() if k != "cache"}
+        digest = plans.digest(dict(common, inputs=inputs, workload=workload))
+        return dict(item, workload=params, comparisonKey=digest,
+                    totalTokensPerSecondPerNpu=item["throughput"]["Total Token Throughput"] / len(machine["cardModels"]))
+
+    if combined(spec):
+        from perf_plan import windows
+        return {w["cache"]: result(measurement[w["cache"]], w) for w, _, _ in windows(profile)
+                if w["cache"] in measurement}
+    return result(measurement, spec)
 
 
 def verify_transfer(args, profile, phase, output=Path(".")):
@@ -111,10 +174,13 @@ def verify_store(run, expected):
             raise ValueError("FAWA store namespace or transfer mode mismatch")
 
 
-def verify_case(folder, name, row, candidate, *, kind, mode):
-    """Re-read the trusted host's session index, assertions and actual package before approval."""
-    if (row["status"] != "passed" or row["phase"] != "passed"
-            or row["exitCode"] != 0 or row["processExit"] != 0):
+def verify_case(folder, name, row, candidate, *, kind, mode, partial=False):
+    """Only the archive viewer can request a partial replay. Approval always requires success."""
+    code = row["processExit"]
+    if partial:
+        if mode != "script" or row["status"] not in ("failed", "incomplete") or code not in (0, 1, 2):
+            raise ValueError("Invalid partial case")
+    elif row["status"] != "passed" or row["phase"] != "passed" or row["exitCode"] != 0 or code != 0:
         raise ValueError("Case did not pass")
     session = Path(row["session"])
     index = workspace.index(folder, name)
@@ -125,7 +191,7 @@ def verify_case(folder, name, row, candidate, *, kind, mode):
             or not re.fullmatch("[0-9a-f-]{36}", identifier)
             or (session / "run-id").read_text().strip() != identifier
             or (session / "mode").read_text().strip() != mode
-            or (session / "exit-code").read_text().strip() != "0"):
+            or (session / "exit-code").read_text().strip() != str(code)):
         raise ValueError(f"Invalid {mode} session index")
     detail = document(session / "daily-result.json")
     profile = plans.read(session / "case.json")
@@ -133,12 +199,13 @@ def verify_case(folder, name, row, candidate, *, kind, mode):
     if plans.ARTIFACT[expected["connector"]] != kind:
         raise ValueError("Untrusted case definition")
     image = row["resources"]["image"]
-    if (detail["runId"] != identifier or detail["mode"] != mode or detail["exitCode"] != 0
-            or detail["status"] != "passed" or detail["phase"] != "passed"
+    if (detail["runId"] != identifier or detail["mode"] != mode or detail["exitCode"] != code
+            or detail["status"] != ("passed", "failed", "incomplete")[code]
+            or (code == 0 and detail["phase"] != "passed")
             or profile["id"] != name or profile["connector"] != expected["connector"]
             or any(profile.get(key) != expected.get(key)
                    for key in ("engine", "model", "layerwise", "transfer_mode", "workflow", "acceptance",
-                               "prompt", "report_version", "verifier_sha256", "suite", "npu_policy", "checkpoint", "image_recipe",
+                               "prompt", "performance", "max_num_seqs", "report_version", "verifier_sha256", "suite", "npu_policy", "checkpoint", "image_recipe",
                                "minimum_deltas", "max_model_len", "max_answer_tokens", "reasoning_parser",
                                "engine_options", "backend", "data_parallel_size", "kv_ns_ids", "base_image", "weight_format"))
             or not re.fullmatch("sha256:[0-9a-f]{64}", image)
@@ -168,8 +235,9 @@ def verify_case(folder, name, row, candidate, *, kind, mode):
     resolved = resolved_profile(session, expected, profile, resources)
     verify_store(run, resolved)
     verify_engine_args(run, resolved)
-    history = verify_run(run, name, resolved, mode)
-    if any(row.get(key) != value for key, value in history.items()):
+    history = verify_run(run, name, resolved, mode, resources, partial_code=code)
+    if (any(row.get(key) != value for key, value in history.items())
+            or (combined(expected.get("performance", {})) and row.get("performance") != history.get("performance"))):
         raise ValueError("Changed workflow history")
     releases.verify_local(kind, candidate, run / "output", installed=True)
     return identifier

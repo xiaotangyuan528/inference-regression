@@ -82,6 +82,8 @@ step=${DAILY_ACTION_ID:-$1}
 case "$1" in
   start) prepare; start_engine "${DAILY_ENGINE_LOG:-write-engine}" ;;
   stop) stop_engine ;;
+  perf_seed|perf_measure)
+    exec python "$task_dir/perf_probe.py" "$step" ;;
   request)
     mkdir -p "$session/$step"
     RUN_OUTPUT="$session/$step" "${probe[@]}" ;;

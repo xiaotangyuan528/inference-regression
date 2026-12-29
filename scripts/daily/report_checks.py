@@ -6,7 +6,7 @@ from criteria import valid_report
 import cache_evidence
 from plans import read as document
 import reference_data
-from scenarios import invocations, REPORTS
+from scenarios import invocations, REPORTS, combined
 
 
 def resolved_profile(session, frozen, actual, resources=None):
@@ -108,17 +108,30 @@ def verify_sample(output, profile, node, question, directory, report):
                 raise ValueError("Readback does not match the recorded write")
         if profile.get("report_version") == 2:
             verify_callbacks(output, profile, node, actual["io"])
+            if combined(profile.get("performance", {})):
+                cache_evidence.check_window(output, node.engine_log, actual["io"]["logs"])
             verify_snapshots(directory, profile, node.action, actual["observations"], written)
     return actual
 
 
 def verify_assertions(output, name, profile):
+    spec = profile.get("performance")
+    if spec is None or (combined(spec) and spec["functional"]):
+        verify_functional(output, name, profile)
+    if spec is not None:
+        import perf_evidence
+        if name != profile["id"]:
+            raise ValueError("Performance case mismatch")
+        return perf_evidence.verify(output, profile)
+
+
+def verify_functional(output, name, profile):
     version = profile.get("report_version", 1)
     if type(version) is not int or version not in (1, 2):
         raise ValueError("Unknown case report version")
     prompt = profile.get("prompt", {})
     for node in invocations(profile):
-        if node.action not in REPORTS:
+        if node.action not in REPORTS or node.action in ("perf_seed", "perf_measure"):
             continue
         root = output / node.step
         report = document(root / "test-report.json")
@@ -145,3 +158,30 @@ def verify_assertions(output, name, profile):
         for item, values in collected.items():
             if document(root / (item + ".json")) != {"questions": values}:
                 raise ValueError("Changed multi-question evidence")
+
+
+def components(output, name, profile, steps):
+    """Recheck every completed component, even when another component failed."""
+    from perf_plan import windows
+    from perf_evidence import verify_window
+
+    def outcome(*keys):
+        states = [steps[key]["state"] for key in keys]
+        for state in ("incomplete", "failed", "skipped"):
+            if state in states:
+                return state
+        if any(state != "succeeded" for state in states):
+            raise ValueError("Unfinished measurement")
+        return "passed"
+
+    status, measurements = {}, {}
+    if profile["performance"]["functional"]:
+        status["functional"] = outcome("write", "readback")
+        if status["functional"] == "passed":
+            verify_functional(output, name, profile)
+    for spec, seed, measure in windows(profile):
+        key = spec["cache"]
+        status[key] = outcome(seed, measure)
+        if status[key] == "passed":
+            measurements[key] = verify_window(output, profile, seed, measure)
+    return status, measurements

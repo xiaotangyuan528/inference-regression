@@ -63,17 +63,21 @@ def collect(session, name, rc, lock, profile=None, *, mode="dsh", resources=None
                     or (record["status"] == "workflow_error" and rc != 3)):
         raise ValueError("Conflicting workflow result")
     verified = {}
-    if rc == 0:
+    partial = (rc in (1, 2) and mode == "script" and (profile or {}).get("performance", {}).get("version") == 2
+               and (session / run / "result.json").is_file()
+               and document(session / run / "result.json")["steps"].get("start", {}).get("state") == "succeeded")
+    if rc == 0 or partial:
         profile = profile or plans.definition(name)
         kind = plans.ARTIFACT[profile["connector"]]
         output = session / run / "output"
         manifest = (output / (kind + "-result.json")).read_bytes()
         actual = plans.read(session / "case.json")
-        if (record["status"] != "passed" or record["phase"] != "passed"
+        if ((not partial and (record["status"] != "passed" or record["phase"] != "passed"))
                 or hashlib.sha256(manifest).hexdigest() != lock
                 or actual["id"] != name):
             raise ValueError("Candidate or case does not match batch")
-        verified = verify_run(session / run, name, resolved_profile(session, profile, actual, resources), mode)
+        verified = verify_run(session / run, name, resolved_profile(session, profile, actual, resources), mode, resources,
+                              partial_code=rc)
     return dict(runId=run, status=record["status"], phase=record["phase"], **verified,
                 report=str(session / "daily-result.json"))
 
@@ -152,7 +156,7 @@ def execute(name, row, cmd, env, folder, entry, check, catalog=None):
                     batch_cases.secondary(entry, "report-validation", describe(exc))
                     return 2
         raise
-    if not actual:
+    if not actual or "passed" in evidence.get("testStatus", {}).values():
         entry["frameworkCommit"] = verify_runtime(session, name, row, entry.get("resources"))
         releases.verify_local(matrix.artifact(name, row), row["candidate"],
                               session / evidence["runId"] / "output", installed=True)
@@ -275,6 +279,9 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
           replay_wheel=None, options=None, trial_github_clock=False, clock=None, raw=None):
     options = options or run_options.Selection(shared=shared, version=replay_wheel or "", wheel_only=bool(replay_wheel))
     env = dict(env)
+    if options.perf:
+        env.update(UCM_AUTO_BUILD="0", UCM_RC_PUBLISH="0", UCM_NOTIFY_WHEN="off",
+                   UCM_KEEP_DAYS="", UCM_DAILY_NIGHTLY_DISPATCH="0")
     result = {"batch": workspace.batch_id(folder), "mode": "check" if check else "unknown",
               "status": "incomplete", "phase": "configuration", "started": time.time(), "cases": {}}
     if not check:
@@ -282,6 +289,8 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
     target = folder / "summary.json"
     code = 2
     enabled = ()
+    if options.perf:
+        result.update(trial=True, performance=options.perf)
     staging = None
     preparation_started = time.monotonic()
     try:
@@ -293,6 +302,8 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
         if options.group:
             result["trialGroup"] = options.group
         cfg = options.configure(config, raw, tolerant=True)
+        if cfg.get("disabledTests"):
+            result["disabledTests"] = cfg["disabledTests"]
         use_nightly = input_policy.nightly(cfg, env, options)
         if trial_github_clock and not use_nightly:
             raise ValueError("GitHub 取包日仅适用于共享单用例或多用例 Nightly 试跑")
@@ -485,11 +496,13 @@ def finish_delivery(folder, code, env):
     """Preserve the case verdict. A missing required receipt fails the service separately."""
     path = folder / "summary.json"
     report = document(path)
+    if "performance" in report:
+        env = dict(env, UCM_NOTIFY_WHEN="off")
     report["notificationChannel"] = channels.name(env)
     report["notification"] = {"state": "pending", "policy": env.get("UCM_NOTIFY_WHEN", "failure")}
     save(path, report)
     try:
-        state = notify(folder, code, env)
+        state = "disabled" if "performance" in report else notify(folder, code, env)
     except ERRORS:
         state = "unknown"
     report["notification"]["state"] = state
@@ -539,6 +552,8 @@ def preview(config, *, shared=False, options=None, env=None):
     overview = dict(workspace=layout.describe(), environment=cfg.get("environment", "legacy"), trial=options.trial, selection=options.describe(), mode=plans.execution_mode(cfg),
                     scheduledCases=cfg.get("scheduled_cases", list(selected)), enabledCases=list(selected), cases={},
                     **plans.identities(cfg, raw), **promotion.policy_snapshot(selected))
+    if cfg.get("disabledTests"):
+        overview["disabledTests"] = cfg["disabledTests"]
     overview["executionPolicy"] = cfg.get("execution_order", "ready")
     overview["artifactPolicies"] = {}
     if input_policy.nightly(cfg, env, options):
@@ -547,6 +562,8 @@ def preview(config, *, shared=False, options=None, env=None):
         overview["assignment"] = cfg["assignment"]
     if options.group:
         overview["trialGroup"] = options.group
+    if options.perf:
+        overview["performance"] = cfg["performance"]
     errors = {}
     for name in matrix.catalog(cfg):
         try:
@@ -588,6 +605,8 @@ def preview(config, *, shared=False, options=None, env=None):
                 artifact=matrix.artifact(name, row), steps=[s["id"] for s in profile["workflow"]],
                 checks={p: sorted(required_checks(name, p, profile)) for p in phases(profile)},
                 minimumDeltas=profile.get("minimum_deltas", {}), planSha256=plans.digest(profile))
+            if "performance" in profile:
+                overview["cases"][name]["performance"] = profile["performance"]
         except Exception as exc:
             errors[name] = describe(exc)
     valid_rows = {name: {**cfg["defaults"], **cfg["cases"][name]} for name in selected
