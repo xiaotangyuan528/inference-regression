@@ -538,6 +538,7 @@ class SuiteCopy(unittest.TestCase):
                        "profile": cfg["cases"][name]["profile"]} for name in names}
         resources = {name: {} for name in names}
         result = dict(artifacts=dict.fromkeys(names, "wheel"), enabledCases=names, mode="script",
+                      instances={name: {"devices": row["devices"]} for name, row in rows.items()},
                       candidates={"wheel": {"lock": "pin", "base": "release", "source_sha": "c"*40}}, cases={})
         if invalidate_first:
             del rows["TC-01"]["model"]
@@ -558,11 +559,14 @@ class SuiteCopy(unittest.TestCase):
         responses = [release] if invalidate_first else [OSError("device poll failed"), release]
         with patch("progress.identify", return_value=self.tmp/"run"), \
              patch("progress.object_at", return_value={}), \
-             patch("preflight.release_state", side_effect=responses):
+             patch("preflight.release_state", side_effect=responses), \
+             patch("ascend_devices.container_present", return_value=False) as recheck:
             code = batch_cases.run(self.tmp, result, rows, resources, None, False,
                                    SimpleNamespace(name=str(self.tmp)),
                                    {"UCM_DSH_API_KEY": "fixture", "UCM_RC_TOKEN_FILE": "/file", "http_proxy": "host"},
                                    execute, "script")
+        if not invalidate_first:
+            recheck.assert_called_once_with("run")
         self.assertEqual(seen, names[1:] if invalidate_first else names)
         self.assertEqual(result["cases"]["TC-02"]["status"], "passed")
         return code, result["cases"]["TC-01"]
@@ -589,7 +593,7 @@ class SuiteCopy(unittest.TestCase):
         self.assertEqual((code, entry["phase"], entry["error"]), (1, "write", "answer mismatch"))
         self.assertEqual(entry["release"]["status"], "unknown")
 
-    def test_resource_observer_exception_does_not_abort_next_case(self):
+    def test_resource_observer_error_allows_next_case_after_confirmed_removal(self):
         code, entry = self.simulate_cases(False)
         self.assertEqual((code, entry["phase"]), (2, "resource-release"))
         self.assertEqual(entry["workflowStatus"], "passed")
