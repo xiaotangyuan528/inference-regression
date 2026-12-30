@@ -78,6 +78,32 @@ class Layout(unittest.TestCase):
         with patch.dict(os.environ, UCM_INSTALL_WORK_ROOT=str(self.root / "other")), self.assertRaises(ValueError):
             tc02_site.output_defaults(dict(workspace=spec))
 
+    def test_pending_delivery_is_not_shown_as_a_finished_success(self):
+        folder = self.layout.create("daily", self.epoch)
+        self.summary(folder, self.epoch, phase="finished", caseStatus="passed", exitCode=0,
+                     notification=dict(policy="off", state="pending"))
+        with redirect_stdout(StringIO()) as output:
+            batch_view.status(folder, batch_view.summary(folder))
+        self.assertIn("服务未确认", output.getvalue())
+        self.assertIn("用例=passed", output.getvalue())
+        self.assertNotIn("finished  passed", output.getvalue())
+
+    def test_broken_latest_summary_cannot_hide_behind_an_earlier_pass(self):
+        old = self.layout.create("daily", self.epoch - 120)
+        self.summary(old, self.epoch + 8 * 3600)
+        latest = self.layout.create("daily", self.epoch)
+        path = latest / "summary.json"
+        for content in (None, "{", "{}", json.dumps(dict(batch=workspace.batch_id(latest), started=True))):
+            if content is not None:
+                path.write_text(content)
+            with self.subTest(content=content), self.assertRaisesRegex(ValueError, workspace.batch_id(latest)):
+                batch_view.find(self.archive)
+            self.assertEqual(tc02_acceptance.history(self.archive)[0][1:], (latest, {}))
+            self.assertEqual(batch_view.find(self.archive, workspace.batch_id(old))[0], old)
+        current = self.layout.create("manual", self.epoch + 1)
+        self.summary(current, self.epoch + 1)
+        self.assertEqual(batch_view.find(self.archive)[0], current)
+
     def test_same_second_cross_midnight_and_discovery(self):
         old = self.archive / "reports/ucm-daily/batch.historical"
         old.mkdir(parents=True)

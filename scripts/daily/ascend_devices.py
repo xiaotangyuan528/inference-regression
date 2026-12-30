@@ -225,6 +225,13 @@ def verified_session_resources(entry, profile, exclusive, budget=None):
             and valid_observations(entry.get("resources"), entry.get("release"), devices, policy, minimum))
 
 
+def container_present(run):
+    containers = subprocess.check_output(
+        ["docker", "ps", "-aq", "--filter", "label=kvclient.daily.run=" + run],
+        text=True, timeout=15, stderr=subprocess.DEVNULL)
+    return bool(containers.strip())
+
+
 def release_state(run, row, before=None):
     """Observe the labelled --rm container and assigned cards after exit. Never stop another task."""
     if not re.fullmatch(r"[a-f0-9-]{36}", run):
@@ -234,10 +241,7 @@ def release_state(run, row, before=None):
         if delay:
             time.sleep(delay)
         try:
-            containers = subprocess.check_output(
-                ["docker", "ps", "-aq", "--filter", "label=kvclient.daily.run=" + run],
-                text=True, timeout=15, stderr=subprocess.DEVNULL)
-            if containers.strip():
+            if container_present(run):
                 state = "container-still-present"
                 continue
             info = subprocess.check_output(["npu-smi", "info"], text=True, timeout=30,

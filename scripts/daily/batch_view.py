@@ -1,7 +1,9 @@
 """Local, read-only views of one immutable batch identity, independent of the systemd unit."""
 import workspace
 from collections import deque
+from datetime import datetime
 import json
+import math
 from pathlib import Path
 import time
 
@@ -9,6 +11,7 @@ import plans
 import progress
 import execution_archive
 import input_evidence
+from scheduler_evidence import delivery_succeeded
 from case_evidence import verify_case
 from scenarios import combined
 from ascend_devices import verified_session_resources
@@ -16,48 +19,80 @@ from ascend_devices import verified_session_resources
 BATCH = workspace.BATCH
 
 
-def summary(folder):
+def summary(folder, *, skip_checks=False):
     file = folder / "summary.json"
     if not workspace.safe(folder) or file.is_symlink() or not file.is_file():
         raise ValueError("无有效批次报告")
     report = json.loads(file.read_text(encoding="utf-8"))
+    # Legacy preflights could be written before a batch id was assigned.
+    if skip_checks and isinstance(report, dict) and report.get("mode") == "check" and not workspace.dated(folder):
+        return None
     if not isinstance(report, dict) or report.get("batch") != workspace.batch_id(folder):
         raise ValueError("批次目录与报告不一致")
     return report
+
+
+def history(root, *, include_trials=False):
+    """Retain broken runs in the same order as healthy ones, for status and acceptance."""
+    rows = []
+    for folder in workspace.folders(root):
+        stamp = workspace.dated(folder)
+        if stamp and (stamp[1] in ("check", "build") or (not include_trials and stamp[1] == "trial")):
+            continue
+        try:
+            data = summary(folder, skip_checks=True)
+            if data is None:
+                continue
+            kind = data.get("triggerKind")
+            if stamp and kind is not None and kind != stamp[1]:
+                raise ValueError("批次类型与目录不一致")
+            trial = kind == "trial" or data.get("trial") or data.get("replayWheel") is not None
+            if not stamp and (kind in ("check", "build") or (not include_trials and trial)):
+                continue
+            started = data["started"]
+            if type(started) not in (int, float) or not math.isfinite(started):
+                raise ValueError("批次开始时间无效")
+        except (KeyError, TypeError, OSError, ValueError, OverflowError, RecursionError):
+            started, data = folder.stat().st_mtime, {}
+        rows.append((started, folder, data))
+
+    def order(row):
+        started, folder, data = row
+        stamp = workspace.dated(folder)
+        # A compensated host can be hours ahead. Use the business slot even for missing summaries.
+        slot = started
+        if stamp:
+            local = datetime.strptime(folder.parent.name + stamp[2], "%Y-%m-%d%H%M%S")
+            slot = local.replace(tzinfo=workspace.BEIJING).timestamp()
+        return slot, not data, started, folder
+
+    return sorted(rows, key=order, reverse=True)
 
 
 def find(root, batch=None):
     if batch:
         folder = workspace.find(root, batch)
         return folder, summary(folder)
-    newest = None
-    for folder in workspace.folders(root):
-        try:
-            stamp = workspace.dated(folder)
-            if stamp and stamp[1] in ("trial", "check", "build"):
-                continue
-            data = summary(folder)
-            if (data.get("mode") == "check" or data.get("trial") or data.get("replayWheel")
-                    or data.get("triggerKind") in {"trial", "check", "build"}):
-                continue
-            stamp = float(data["started"])
-            if not newest or stamp > newest[0]:
-                newest = stamp, folder, data
-        except (KeyError, TypeError, OSError, ValueError):
-            continue
-    if not newest:
+    rows = history(root)
+    if not rows:
         raise ValueError(f"{root} 下还没有实际运行的批次。预检请用 --batch 指定")
-    workspace.find(root, workspace.batch_id(newest[1]))
-    return newest[1:]
+    _, folder, data = rows[0]
+    workspace.find(root, workspace.batch_id(folder))
+    if not data:
+        raise ValueError(f"最新批次 {workspace.batch_id(folder)} 摘要缺失或损坏，请检查 {folder / 'summary.json'}")
+    return folder, data
 
 
 def status(folder, report):
     print(f'BATCH_REPORT={folder / "summary.json"}')
     if report.get("performance"):
         print(f'AISBench 性能试跑 {report["performance"]}，仅记录测量，不计功能验收和 RC')
-    print(f'{report.get("mode")}  {report.get("phase")}  '
-          f'{report.get("status") if "finished" in report else "未结束"}  '
-          f'通知={report.get("notification", {}).get("state", "-")}')
+    verdict = report.get("status") if "finished" in report else "未结束"
+    if verdict == "passed" and report.get("mode") != "check" and not delivery_succeeded(report):
+        verdict = "服务未确认"
+    print(f'{report.get("mode")}  {report.get("phase")}  {verdict}  '
+          f'通知={report.get("notification", {}).get("state", "-")}  '
+          f'业务日={report.get("businessDate", "-")}  触发={report.get("triggerKind", "-")}')
     print(f'用例={report.get("caseStatus", "-")}  归档={report.get("archiveStatus", "-")}  '
           f'制品源={report.get("artifactProvider", "-")}  '
           f'RC={report.get("rc", {}).get("status", "-")}  '
@@ -182,6 +217,7 @@ def review(folder, report):
                                    or report.get("rc", {}).get("status") != "not-applicable"):
         status = "incomplete"
     return dict(status=status, plans=checked, caseStatus=report.get("caseStatus", "unknown"),
+                businessDate=report.get("businessDate"), triggerKind=report.get("triggerKind"),
                 executionOrder=report.get("executionOrder"), executionPolicy=report.get("executionPolicy"),
                 mode=report.get("mode"), runs=executions, serviceExitCode=report.get("serviceExitCode"),
                 notification=receipt.get("state", "unavailable"),
@@ -200,9 +236,8 @@ def show(args, root):
             ok = verification["status"] == "verified"
             if getattr(args, "service", False):
                 import service_review
-                import tc02_acceptance
-                history = tc02_acceptance.history(Path(root), include_trials=True)
-                verification["service"] = service_review.inspect(folder, report, verification, history)
+                rows = history(Path(root), include_trials=True)
+                verification["service"] = service_review.inspect(folder, report, verification, rows)
                 ok = ok and verification["service"]["result"] == "passed"
             print(json.dumps({"batch": workspace.batch_id(folder), **verification}, ensure_ascii=False, indent=2))
             return 0 if ok else 2

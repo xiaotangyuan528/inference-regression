@@ -40,6 +40,7 @@ import preflight
 import public_downloads
 import host_paths
 import notification_channels as channels
+from scheduler_evidence import final_line
 import execution_archive
 from case_config import resolve as resolve_case
 from criteria import phases, required_checks
@@ -374,6 +375,8 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
         result["executionPolicy"] = cfg.get("execution_order", "ready")
         result["executionOrder"] = []
         result["configured"] = sorted(set(enabled) & cfg["cases"].keys())
+        if result["triggerKind"] == "daily" and not workspace.fresh_timer(result["host"], clock.started):
+            raise ValueError("定时触发时间缺失或超出启动前 300 秒窗口，未取包或补包")
         if not check and env.get("UCM_DAILY_DRILL") == "1":
             # Exercise the real failure path without probing hardware or calling external services.
             result["drill"] = "preflight"
@@ -451,7 +454,7 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
         if not check and available:
             staging = tempfile.TemporaryDirectory(dir=folder, prefix="inputs.")
         inputs = batch_inputs.Preparation(cfg, options, env, check, folder, staging, pins, mirror, clock,
-                                          bool(result.get("host", {}).get("triggerUnit")),
+                                          result["triggerKind"] == "daily",
                                           preparation_started + cfg.get("build_wait_seconds", 3000))
         batches = inputs.ready(result, available)
         try:
@@ -533,7 +536,7 @@ def finish_delivery(folder, code, env):
     report["serviceExitCode"] = code or (2 if state == "unknown" else 0)
     report["deliveryFinished"] = time.time()
     save(path, report)
-    print(f"DAILY_STATUS={report['status']} NOTIFICATION={state} SERVICE_EXIT={report['serviceExitCode']}")
+    print(final_line(report))
     return report["serviceExitCode"]
 
 

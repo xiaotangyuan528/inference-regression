@@ -111,6 +111,19 @@ class BoundaryTests(unittest.TestCase):
         env["UCM_NOTIFY_CHANNEL"] = "xiaoluban"
         self.assertNotIn("secret", json.dumps(channels.environment(env)))
 
+    def test_service_delivery_requires_real_exit_codes_and_expected_notification(self):
+        report = dict(exitCode=0, serviceExitCode=0, finished=10, deliveryFinished=11)
+        for policy, channel, state in (("off", "disabled", "disabled"), ("failure", "xiaoluban", "not-required"),
+                                       ("always", "xiaoluban", "confirmed"), ("always", "outbox", "recorded")):
+            report.update(notificationChannel=channel, notification=dict(policy=policy, state=state))
+            self.assertTrue(scheduler.delivery_succeeded(report))
+            for wrong in ("pending", "unknown", "recorded" if state != "recorded" else "confirmed"):
+                self.assertFalse(scheduler.delivery_succeeded(dict(report, notification=dict(policy=policy, state=wrong))))
+        for field in ("serviceExitCode", "exitCode"):
+            for bad in (False, 0.0, None, 2):
+                self.assertFalse(scheduler.delivery_succeeded(dict(report, **{field: bad})))
+        self.assertFalse(scheduler.delivery_succeeded(dict(report, deliveryFinished=9)))
+
     def test_scheduler_requires_invocation_time_and_matching_journal(self):
         host = scheduler.service_context(dict(INVOCATION_ID="a"*32, TRIGGER_UNIT=scheduler.TIMER,
                                         TRIGGER_TIMER_REALTIME_USEC="2000000", UCM_DSH_API_KEY="secret"))
@@ -118,6 +131,9 @@ class BoundaryTests(unittest.TestCase):
         item = {"host": host, "started": 2}
         self.assertFalse(scheduler.timer_matches(self.base, item, lambda *_: False))
         self.assertTrue(scheduler.timer_matches(self.base, item, lambda *_: True))
+        for started, matches in ((301.999, True), (302, False), (86403, False)):
+            item.update(started=started, selectionClock=dict(source="compensated", epoch=started - 28800))
+            self.assertEqual(scheduler.timer_matches(self.base, item, lambda *_: True), matches)
         item["started"] = 1
         self.assertFalse(scheduler.timer_matches(self.base, item, lambda *_: True))
         self.assertNotIn("triggerUnit", scheduler.service_context({"TRIGGER_UNIT": scheduler.TIMER}))

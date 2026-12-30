@@ -552,7 +552,7 @@ class Mixed(unittest.TestCase):
         from threading import Event
         done = Event()
         self.env.update(INVOCATION_ID="f"*32, TRIGGER_UNIT="kvclient-daily.timer",
-                        TRIGGER_TIMER_REALTIME_USEC=str(int(time.time() * 1e6)))
+                        TRIGGER_TIMER_REALTIME_USEC=str(int(self.start * 1e6)))
         original = nightly.execute
 
         def waiting(*args, **kwargs):
@@ -587,7 +587,7 @@ class Mixed(unittest.TestCase):
         self.site["images"] = template["images"]
         self.site["execution_order"] = template["execution_order"]
         self.env.update(INVOCATION_ID="f"*32, TRIGGER_UNIT="kvclient-daily.timer",
-                        TRIGGER_TIMER_REALTIME_USEC=str(int(time.time() * 1e6)))
+                        TRIGGER_TIMER_REALTIME_USEC=str(int(self.start * 1e6)))
         prepare = batch_inputs.Preparation.prepare
 
         def release_first(worker, policies, polling):
@@ -617,7 +617,7 @@ class Mixed(unittest.TestCase):
     def test_assigned_wheel_timeout_still_releases_the_independent_plugin(self):
         self.site.update(enabled_cases=["TC-01", "TC-02", "TC-03"], execution_order="assigned")
         self.env.update(INVOCATION_ID="f"*32, TRIGGER_UNIT="kvclient-daily.timer",
-                        TRIGGER_TIMER_REALTIME_USEC=str(int(time.time() * 1e6)))
+                        TRIGGER_TIMER_REALTIME_USEC=str(int(self.start * 1e6)))
 
         def expired(*args, **kwargs):
             kwargs["on_wait"]()
@@ -822,6 +822,39 @@ class Mixed(unittest.TestCase):
         for name in NAMES[:2]:
             self.assertIn("UCM_DAILY_WHEEL_CHANNEL", result["cases"][name]["error"])
         self.assertEqual(batch_view.review(self.folder, result)["functionalEvidence"], ["TC-03"])
+
+    def test_container_on_disjoint_cards_does_not_block(self):
+        result = dict(cases={"prior": dict(release=dict(status="container-still-present"))},
+                      instances={"prior": dict(devices="1,3")})
+        runner = batch_cases.CaseRunner(self.host.root, result, {}, {}, None, False, None, None)
+        with patch.object(ascend_devices, "container_present") as check:
+            runner.check_handoff(dict(devices="0,2,10"))
+        check.assert_not_called()
+
+    def test_lingering_container_fences_overlap_across_input_groups(self):
+        self.host.release.return_value = dict(status="container-still-present")
+        with patch.object(ascend_devices, "container_present", side_effect=[True, OSError("docker")]) as check:
+            report = self.launch(2)
+        self.assertEqual(self.calls, NAMES[:1])
+        first = report["cases"][NAMES[0]]
+        self.assertEqual(check.call_count, 2)
+        check.assert_called_with(first["runId"])
+        self.assertIn(NAMES[0], report["cases"][NAMES[1]]["error"])
+        for name in NAMES[1:]:
+            self.assertEqual(report["cases"][name]["phase"], "preflight")
+            self.assertNotIn("runId", report["cases"][name])
+
+    def test_bad_timer_cannot_wait_or_dispatch(self):
+        self.env.update(INVOCATION_ID="f"*32, TRIGGER_UNIT="kvclient-daily.timer", UCM_DAILY_NIGHTLY_DISPATCH="1")
+        for when in ("", str(int((self.start + 1) * 1e6)), str(int((self.start - 86401) * 1e6))):
+            with self.subTest(when=when), patch.object(batch_inputs, "Preparation") as prepare:
+                self.env["TRIGGER_TIMER_REALTIME_USEC"] = when
+                result = self.launch(2)
+                self.assertIn("300 秒", result["error"])
+                self.assertEqual(result["executionOrder"], [])
+                prepare.assert_not_called()
+        self.assertFalse(self.calls)
+        self.assertFalse(self.feed.calls)
 
     def test_release_needs_positive_container_receipt(self):
         self.host.release.side_effect = [

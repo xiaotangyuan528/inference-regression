@@ -8,6 +8,7 @@ import subprocess
 import sys
 
 import nightly
+from batch_view import history
 from ascend_devices import card_family_matches, valid_observations
 import execution_archive
 import input_evidence
@@ -33,28 +34,6 @@ def receipt(folder, report):
         return channels.receipt_matches(folder, report, document(folder / "notification.json"))
     except (OSError, ValueError, TypeError, KeyError):
         return False
-
-
-def history(root, *, include_trials=False):
-    """Keep the most recent real run, even if incomplete. Never cherry-pick an older success."""
-    rows = []
-    for folder in workspace.folders(root):
-        if not folder.is_dir() or folder.is_symlink() or (folder / "summary.json").is_symlink():
-            continue
-        try:
-            stamp = workspace.dated(folder)
-            if stamp and (stamp[1] in ("check", "build") or (not include_trials and stamp[1] == "trial")):
-                continue
-            report = document(folder / "summary.json")
-            if report.get("mode") == "check" or (not include_trials and
-                    (report.get("trial") or report.get("replayWheel") is not None)):
-                continue
-            if report["batch"] != workspace.batch_id(folder) or not isinstance(report["started"], (int, float)):
-                raise ValueError("Unidentified batch")
-            rows.append((report["started"], folder, report))
-        except (OSError, KeyError, ValueError):
-            rows.append((folder.stat().st_mtime, folder, {}))
-    return sorted(rows, reverse=True)
 
 
 def matching_scope(report, digest, mode, selected):
@@ -219,7 +198,7 @@ def check(root, config, received=(), batch=None):
         return dict(result, reason="download-tls-exception")
     if (result["timerJournal"] and result["notificationReceipt"] and result["confirmedByOperator"]
             and result["resourcesReleased"] and result["recovery"] == "confirmed"
-            and report.get("serviceExitCode") == 0):
+            and scheduler.delivery_succeeded(report)):
         result["status"] = "passed"
     return result
 

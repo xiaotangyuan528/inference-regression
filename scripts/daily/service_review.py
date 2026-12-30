@@ -54,9 +54,11 @@ def inspect(folder, report, review, history):
         matched = scheduler.journal_matches(folder, report)
         result.update(serviceJournal=matched,
                       timerJournal=scheduler.timer_matches(folder, report, verify=lambda *_: matched))
+        scheduled = report.get("triggerKind") == "daily" or report["host"].get("triggerUnit")
         if not (matched and review["status"] == "verified"
                 and report.get("phase") == "finished" and report.get("caseStatus") == report.get("status") == "passed"
-                and report.get("exitCode") == report.get("serviceExitCode") == 0
+                and scheduler.delivery_succeeded(report)
+                and (not scheduled or result["timerJournal"])
                 and set(report["enabledCases"]) == set(review["functionalEvidence"]) == set(review["resourcesReleased"])):
             return result
         result["result"] = "passed"

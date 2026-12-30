@@ -14,7 +14,7 @@ DEFAULT_ROOT = "/home"
 DEFAULT_NAME = "kvclient-daily"
 DEFAULT_WORK = DEFAULT_ROOT + "/" + DEFAULT_NAME
 BATCH = re.compile(r"batch\.[A-Za-z0-9_-]+")
-STAMP = re.compile(r"(daily|manual|trial|check|build)-([01]\d|2[0-3])[0-5]\d[0-5]\d-([a-z0-9_]{8})")
+STAMP = re.compile(r"(daily|manual|trial|check|build)-((?:[01]\d|2[0-3])[0-5]\d[0-5]\d)-([a-z0-9_]{8})")
 DAY = re.compile(r"\d{4}-\d\d-\d\d")
 CASE = re.compile(r"TC-[0-9]{2,6}")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,95}")
@@ -178,11 +178,17 @@ def dispatch_sample(marker, started):
     return None
 
 
+def fresh_timer(host, started):
+    """Compare the two host timestamps, even when the business clock is compensated."""
+    trigger_us = host.get("triggerTimeUs")
+    return (host.get("triggerUnit") == "kvclient-daily.timer" and type(trigger_us) is int
+            and 0 < trigger_us < 10**19 and type(started) in (int, float)
+            and 0 <= started - trigger_us / 1e6 < 300)
+
+
 def scheduled_sample(host, started):
     """Bind the real timer to a single, recently written, root-owned dispatch receipt."""
-    trigger_us = host.get("triggerTimeUs")
-    if (host.get("triggerUnit") != "kvclient-daily.timer" or type(trigger_us) is not int
-            or not 0 <= started - trigger_us / 1e6 < 300):
+    if not fresh_timer(host, started):
         return started
     try:
         paths = [MARKER, *MARKER.parent.glob(MARKER.name + "-????")]

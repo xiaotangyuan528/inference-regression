@@ -488,6 +488,8 @@ class Nightly(unittest.TestCase):
             self.assertEqual(inspect()["localRecovery"], "confirmed")
             self.assertTrue(inspect()["timerJournal"])
             report["host"].pop("triggerUnit")
+            report["host"].pop("triggerTimeUs")
+            report["triggerKind"] = "manual"
             self.assertFalse(inspect()["timerJournal"])
             self.assertEqual(inspect()["result"], "passed")
             rows.insert(1, (before, self.folder, {}))
@@ -517,7 +519,8 @@ class Nightly(unittest.TestCase):
             self.assertEqual(cmd[0], "journalctl")
             fields = dict(v.split("=", 1) for v in cmd if v.startswith("_SYSTEMD_"))
             folder = logs[fields["_SYSTEMD_UNIT"], fields["_SYSTEMD_INVOCATION_ID"]]
-            return f"BATCH_REPORT={folder / 'summary.json'}\n"
+            final = "DAILY_STATUS=incomplete NOTIFICATION=disabled SERVICE_EXIT=2" if folder == drill else terminal
+            return f"BATCH_REPORT={folder / 'summary.json'}\nRunning TC-02\n{final}\n"
 
         def review(expected):
             output = io.StringIO()
@@ -528,10 +531,18 @@ class Nightly(unittest.TestCase):
             self.assertEqual(result["status"], "verified")
             return result["service"]
 
+        success = "DAILY_STATUS=passed NOTIFICATION=confirmed SERVICE_EXIT=0"
+        for terminal in ("", success + "\n" + success, success.replace("confirmed", "unknown"),
+                         success.replace("passed", "failed"), success[:-1] + "2"):
+            with self.subTest(terminal=terminal):
+                self.assertFalse(review(2)["serviceJournal"])
+        terminal = success
         service = review(0)
         self.assertTrue(service["timerJournal"])
         self.assertEqual(service["localRecovery"], "confirmed")
         report["host"].pop("triggerUnit")
+        report["host"].pop("triggerTimeUs")
+        report["triggerKind"] = "manual"
         self.assertEqual(nightly.execution_archive.verify(self.folder, report), "incomplete")
         self.assertTrue(nightly.execution_archive.record(self.folder, report, nightly.save))
         nightly.save(self.folder / "summary.json", report)
@@ -994,9 +1005,11 @@ class Nightly(unittest.TestCase):
     def test_manual_execution_requires_release_and_keeps_unrelated_cases_running(self):
         self.script_mode()
         self.release.side_effect = [{"status": "container-still-present"}] + [{"status": "observed", "containerRemoved": True}] * 4
-        code, data = self.simulate()
+        with patch("ascend_devices.container_present", return_value=False) as recheck:
+            code, data = self.simulate()
         self.assertEqual(code, 2)
         first = data["cases"]["TC-01"]
+        recheck.assert_called_with(first["runId"])
         self.assertEqual((first["workflowStatus"], first["status"], first["phase"]),
                          ("passed", "incomplete", "resource-release"))
         self.assertEqual(data["cases"]["TC-05"]["status"], "passed")

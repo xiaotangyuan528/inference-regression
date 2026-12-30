@@ -131,6 +131,16 @@ class CaseRunner:
         self.result["cases"][name] = dict(blocked("configuration", describe(exc)), resources=self.resources[name])
         self.checkpoint()
 
+    def check_handoff(self, row):
+        # A different input group can create a new runner. Keep using the batch's frozen assignments.
+        devices = set(row["devices"].split(","))
+        for previous, entry in self.result["cases"].items():
+            if entry.get("release", {}).get("status") not in ("container-still-present", "unverified"):
+                continue
+            overlap = devices.intersection(self.result["instances"][previous]["devices"].split(","))
+            if overlap and ascend_devices.container_present(entry["runId"]):
+                raise ValueError(f"{previous} 容器仍存在，暂不复用 NPU {','.join(sorted(overlap))}")
+
     def __call__(self, name, cmd, child):
         entry = self.result["cases"][name] = dict(status="incomplete", phase="preflight", resources=self.resources[name])
         row = self.rows[name]
@@ -142,6 +152,7 @@ class CaseRunner:
         try:
             if not self.check:
                 child["UCM_STAGED_CANDIDATE"] = str(Path(self.staging.name) / self.result["artifacts"][name])
+                self.check_handoff(row)
                 # Only the immediate predecessor can trigger a wait. A failed handoff must not
                 # make every later case wait on the same stale observation.
                 order = self.result["executionOrder"]
