@@ -103,9 +103,14 @@ def verify_local(kind, item, output, *, installed=False):
         if kind != "wheel" or "nightly" not in item:
             raise ValueError("Missing Nightly release identity")
         nightly_wheel.verify_candidate(item, data)
-        for name, asset in item["nightly"]["assets"].items():
+        sizes = {name: asset["size"] for name, asset in item["nightly"]["assets"].items()}
+        if nightly_contract.is_joint(data["tag"]):
+            # The full index stays in the batch proof. Recheck all three local files, including derived ones.
+            sizes = {data["filename"]: sizes[data["filename"]], "wheel-result.json": len(nightly_wheel.encoded(data)),
+                     nightly_contract.SUMS: len(nightly_contract.sums(data))}
+        for name, expected_size in sizes.items():
             path = output / ("dist" if name == data["filename"] else ".") / name
-            if path.is_symlink() or not path.is_file() or path.stat().st_size != asset["size"]:
+            if path.is_symlink() or not path.is_file() or path.stat().st_size != expected_size:
                 raise ValueError("Archived Nightly asset missing or size mismatch: " + name)
         sums = output / nightly_contract.SUMS
         if sums.read_bytes() != nightly_contract.sums(data):

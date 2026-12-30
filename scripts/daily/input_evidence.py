@@ -67,7 +67,7 @@ def verify(report, name, kind, *, cfg=None, env=None):
         environment = cfg.get("environment") if cfg is not None else report["environment"]
         if (kind != "wheel" or proof.get("business_date") != day or proof.get("environment") != environment
                 or type(report.get("downloadTlsVerified")) is not bool
-                or (not report["downloadTlsVerified"] and not nightly_wheel.pinned(proof["tag"], item["lock"]))
+                or (not report["downloadTlsVerified"] and not nightly_wheel.pinned(item))
                 or (not current and report["selection"] != dict(source="nightly", businessDate=day))):
             raise ValueError("Nightly 日期、机型或信任记录不一致")
         base = nightly_contract.base(proof["tag"])

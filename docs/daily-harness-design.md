@@ -14,13 +14,34 @@
 | **进展** | A5 [正式定时服务](#四用例正式定时结果)已跑通 **4/5 组**。12 月 26 日 13:00 的 Script 批次 `batch.b08b6jzm` 按 TC-01 → TC-02 → TC-03 → TC-04 串行执行。Wheel 和 Mooncake 均命中缓存，四组功能与资源释放复核通过。当天 03:00 的双用例批次 [`batch.cz2vrkrz`](a5-ucm-daily.md#2026-年-12-月-26-日自动补包与去重)还验证了缺包自动补触发与去重。通用套件仍默认仅跑 TC-02。 |
 | **站点状态** | A5 已不可用，保留历史配置和验证记录。最后一次已知排期为[北京时间 09:40](beijing-schedule.md)。12 月 28 日已确认触发并推进至 TC-03，缺少最终结果。外网 A2 尚未到位。TC-05 尚未启用。 |
 | **外网 A2** | 12 月 28 日手动构建并发布 A2 Nightly 第 2 版。[四组模拟批次](a2-external-daily-review.md#四组模拟批次) `batch.d5r26e9e` 实际完成选包、下载、Script 编排和归档复核，24 步、39 项断言通过。定时触发和推理使用模拟环境。连续供包、正式定时和真机读写待验。 |
-| **Nightly** | [双机型补包与构建判断](#双机型补包验证)已接入。12 月 29 日 A2、A5 的 001 和 002 均通过公开验包。新版补包派发和后续定时去重已离线验证，真实缺包派发待验。 |
+| **Nightly** | [双格式读取与联验](#双格式-nightly-联验)覆盖 A2、A5 分机型发布和统一十包发布。旧包已公开验包，十包已用预览产物离线回放。[补包与去重](#双机型补包验证)已模拟，真实十包发布、缺包派发和真机联调待验。 |
 | **AISBench 功能与性能联合验证** | [A2 TC-02 Script 联合方案和证据](aisbench-performance.md)已完成离线验证。站点显式选择后默认双开，共享一次重启，功能、FAKE 外部回读和 HBM 分开复核。`batch.tpqo09wx` 从模拟缺包到一次派发、等包、交叉安装、四组执行、归档均通过。双机型 32 组状态回放及独立异常复验通过。Python 671 项、Node 17 项和原 DSH 本地回环通过。原站点配置未变，真实 A2、生产定时服务和真实盘框待验。 |
 | **待决策** | [A2 与 A5 能否共用一个 Wheel](#a2-与-a5-能否共用一个-wheel)。建议先验证同包兼容性与性能，再决定是否统一。 |
 | **框架解耦** | [从定时触发到验收的变更范围](daily-decoupling-review.md#从定时触发到验收的变更范围)已完成离线审查，含增删替换、环境和编排切换、验收与回退。分支实现 `52b6c69` 统一 NPU 变量名单，隔离绑定错误，复核七条缓存路径的两次启动与证据。Python 643 项、Node 17 项和两种模式的本地回环通过。真机与真实 DSH 网关未验收。 |
 | **待解决** | [外部校时失败导致看护漏跑](daily-decoupling-review.md#外部校时失败导致看护漏跑)。A5 在 12 月 27、28 日凌晨均未生成正式批次。已明确需检查触发记录和业务日期，本轮未调整调度逻辑。 |
 | **待实际验证** | [资源锁遗漏问题](daily-assembly-review.md#资源锁遗漏问题)共三项，涉及异常退出后的残留资源、锁冲突等待与重试、持锁状态查询。待有可用机器后验证。 |
 | **真实盘框联调** | [NIDS 与 ASU 接入核对](kvclient-nids-storage.md)已对照 12 月 28 日 A5 取包版本。[存储后端解耦方案](daily-decoupling-review.md#存储后端解耦)待评审。先确认盘框接口，再验证单卡读写和 TC-02 重启回读。A5 正式四组仍用 Script＋FAKE，真实盘框尚未验收。 |
+
+### 双格式 Nightly 联验
+
+2026 年 12 月 30 日，在看护基线 `aa05d8f6` 上移植读取器 `2594cf5f`，固定[出包脚本 `40d4b5fa`](https://github.com/xiaotangyuan528/unified-cache-management/blob/40d4b5fa313de21527106e57445c4b66a4ee0421/.github/kvclient/dispatch_nightly.py)。[升级与切换](nightly-wheel.md#升级前检查)保留原有站点、用例、镜像和排期。两种格式共用选包、暂存、安装和归档入口。同一业务日混发时停止选包，已锁定的批次继续核对自己的快照。
+
+- **真实旧包**　Windows 使用 `install.py --verify-nightly` 和工作站只读登录自动选取 12 月 30 日 [A2 001](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/52631134780) 与 [A5 001](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/52632128314)。两份均来自官方源码 `e0ce87b41531b1fd5cc4a6a7701e20b811507f85`，三份附件分别校验通过。
+- **十包预览与模拟发布**　[试构建 52666122922](https://github.com/xiaotangyuan528/unified-cache-management/actions/runs/52666122922) 的十个目标来自 `c486afe404bfa149303d1d2b3976b121babb06e9`。离线替换版本元数据并重建 RECORD，保留原生文件字节。使用出包工作流的测试夹具生成联合清单、发布与回读响应。两站从同一清单各取一份 ARM64 包，核对跨轮次证据、冷缓存、命中、损坏重取和 pip 交叉安装。模拟发布编号、日期和源码字段仅供测试。
+- **补包边界**　固定脚本和看护端以模拟传输回放 26 个场景。覆盖两机型缺包、回执丢失、过期或跨日、联合发布在途或已完成、缺少一个目标和回读失败。每个合法补包批次至多提交一次。无真实写请求。证书例外、同日混发和历史报告另见[取包回归](../tests/test_nightly_wheel.py)。
+
+下表是本机 Linux 隔离回放的批次号。模拟定时上下文，执行正式入口 `scripts/daily/nightly.py`、容器启动脚本、任务和 `daily.py report --verify`。v2 使用 A2 12 月 29 日和 A5 12 月 30 日已下载的附件。v3 复用上述联合清单。用本机进程模拟站点容器、NPU、模型服务与 Master。DSH 使用实际 CLI 和本地回环网关。
+
+| 站点计划 | v2 Script | v2 DSH | v3 Script | v3 DSH |
+| --- | --- | --- | --- | --- |
+| A2 | `batch.qw6m6bsy` | `batch.4k65v5_l` | `batch.jrdzja93` | `batch.wgz3c3hz` |
+| A5 | `batch.uxujyvqs` | `batch.rs6kqddz` | `batch.rr2md1q1` | `batch.yjgid3hl` |
+
+8 批均按 TC-01 → TC-02 → TC-03 → TC-04 通过，32 次运行均有安装、功能与释放记录。前两组共用本站 Wheel，后两组各自启动 Master，复用同一 Mooncake 插件。Script 未访问网关，DSH 共执行 112 次决策。另在 A2 Script 损坏 Wheel（`batch.wszhhenz`）或插件（`batch.x5nlq8ah`），另一来源的两组仍通过，两批均归档为 `incomplete`，服务退出码为 2。
+
+独立复核确认上述 8 份归档的制品证据和缓存键一致，50 个异常样本与 36 次本地文件损坏均被拒绝。对仅篡改总清单长度的情况，[候选复核](../scripts/daily/nightly_wheel.py)与完整归档复核都要拒绝。
+
+真实十包首次发布、两站公开下载、定时触发和 NPU 缓存写入与重启回读仍待验。此轮没有切换出包分支、发布部署包或改动站点。
 
 ### 双机型补包验证
 

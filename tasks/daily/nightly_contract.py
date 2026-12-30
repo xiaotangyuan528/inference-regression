@@ -47,7 +47,7 @@ def decode(raw):
 def policy():
     cfg = plans.read(CONFIG)
     plans.keys(cfg, {"tag_prefix", "workflow_file", "workflow_branch", "base_version",
-                     "distribution", "targets"}, CONFIG)
+                     "distribution", "targets", "joint"}, CONFIG)
     require(re.fullmatch(r"[a-zA-Z0-9_-]+", cfg["tag_prefix"]) and
             re.fullmatch(r"\.github/workflows/[a-zA-Z0-9_-]+\.ya?ml", cfg["workflow_file"]) and
             re.fullmatch(r"[a-zA-Z0-9_-]+", cfg["workflow_branch"]) and
@@ -81,21 +81,42 @@ def business_date(timestamp):
     return datetime.fromtimestamp(timestamp, CHINA).strftime("%Y%m%d")
 
 
-def prefix(day, environment="a2"):
+def prefix(day, environment="a2", *, joint=False):
+    if joint:
+        return f"{policy()['tag_prefix']}/daily-{artifact_sources.BRANCH}-{day}"
     variant = target(environment).get("variant")
     label = variant + "-" if variant else ""
     return f"{policy()['tag_prefix']}/{label}{artifact_sources.BRANCH}-{day}"
 
 
-def identity(day, sequence, environment="a2"):
+def identity(day, sequence, environment="a2", *, joint=False):
     require(isinstance(day, str) and re.fullmatch("[0-9]{8}", day), "业务日期格式不符")
     datetime.strptime(day, "%Y%m%d")
     require(type(sequence) is int and 1 <= sequence <= 999, "当日序号必须在 1 到 999 之间")
-    tag = prefix(day, environment) + (f"-{sequence}" if sequence != 1 else "")
+    tag = prefix(day, environment, joint=joint) + (f"-{sequence}" if sequence != 1 else "")
     version = f"{policy()['base_version']}.dev{day}{sequence:03d}+{artifact_sources.BRANCH}"
-    if variant := target(environment).get("variant"):
+    if not joint and (variant := target(environment).get("variant")):
         version += "." + variant
     return tag, version
+
+
+def is_joint(tag):
+    return isinstance(tag, str) and tag.startswith(prefix("", joint=True))
+
+
+def joint_target(environment, version):
+    site = policy()["joint"].get(environment)
+    require(isinstance(site, dict) and set(site) == {"image", "runtime", "kv_client_register_pin"}
+            and re.fullmatch("sha256:" + HEX, site["image"])
+            and type(site["kv_client_register_pin"]) is bool, "未配置联合包目标或镜像")
+    chip = target(environment)["chip"].lower()
+    distribution = policy()["distribution"] + "-cann-" + chip
+    platform = "manylinux_2_34_aarch64"
+    return dict(target=chip + "-arm64-cp312", architecture="arm64", distribution=distribution,
+                runtime=site["runtime"], platform=platform, ucm_register_pin=True,
+                kv_client_register_pin=site["kv_client_register_pin"],
+                builder_digest=site["image"], runtime_digest=site["image"],
+                filename=f"{distribution.replace('-', '_')}-{version}-cp312-cp312-{platform}.whl")
 
 
 def base(tag):
@@ -118,7 +139,8 @@ def validate(data, directory, environment=None):
     profiles = [env for env, value in cfg["targets"].items() if value["chip"] == data.get("chip")]
     require(environment is not None or len(profiles) == 1, "芯片型号未获准")
     selected = environment if environment is not None else profiles[0]
-    tag, version = identity(data.get("business_date"), data.get("sequence"), selected)
+    joint = is_joint(data.get("tag"))
+    tag, version = identity(data.get("business_date"), data.get("sequence"), selected, joint=joint)
     profile = {k: v for k, v in target(selected).items() if k != "variant"}
     expected = dict(schema_version=2, distribution=cfg["distribution"], version=version,
                     build_type="nightly", tag=tag, platform="linux_aarch64", python_abi="cp312",
@@ -127,6 +149,17 @@ def validate(data, directory, environment=None):
                     workflow_file=cfg["workflow_file"], runtime="ascend", backend="FAKE",
                     providers={"compiled": ["FAKE"], "validated": []},
                     filename=WHEEL.filename.format(version=version), **profile)
+    if joint:
+        expected.update(schema_version=3, **joint_target(selected, version))
+        require(type(data.get("size")) is int and 0 < data["size"] <= 128 * 1024**2, "Wheel 大小异常")
+        patch = data.get("selector")
+        require(isinstance(patch, dict) and patch.get("file") == "kv_semantics/src/common/runtime/CMakeLists.txt"
+                and all(isinstance(patch.get(k), str) and re.fullmatch(HEX, patch[k])
+                        for k in ("original_sha256", "patched_sha256"))
+                and ((patch["original_sha256"] == patch["patched_sha256"] and patch.get("patch_sha256") is None)
+                     or (patch["original_sha256"] != patch["patched_sha256"] and
+                         isinstance(patch.get("patch_sha256"), str) and re.fullmatch(HEX, patch["patch_sha256"]))),
+                "KV Client 运行时选择记录不符")
     for key, value in expected.items():
         require(type(data.get(key)) is type(value) and data[key] == value, f"清单 {key} 不匹配")
     for key in ("run_id", "run_attempt"):
@@ -147,7 +180,16 @@ def sums(data):
 def validate_archive(wheel, data):
     """Return the verified file hashes needed to check the installed module and native libraries."""
     names = wheel.namelist()
-    require(len(names) == len(set(names)) and all(
+    require(len(names) == len(set(names)), "Wheel 路径重复")
+    if data.get("schema_version") == 3:
+        # auditwheel emits ZIP directory entries. RECORD enumerates files only.
+        names = [info.filename for info in wheel.infolist() if not info.is_dir()]
+        parents = {str(p) + "/" for f in names for p in PurePosixPath(f).parents if p.parts}
+        require(all(info.filename in parents and not info.file_size and not info.CRC
+                    and stat.S_IFMT(info.external_attr >> 16) in (0, stat.S_IFDIR)
+                    for info in wheel.infolist() if info.is_dir())
+                and not {d[:-1] for d in parents}.intersection(names), "Wheel 目录项无效")
+    require(all(
         not name.startswith("/") and "\\" not in name and not {"", "..", "."}.intersection(name.split("/"))
         and ":" not in name and "libhccp_kv_over_roce" not in name and "libumc." not in name
         and not name.endswith((".a", ".o", ".p12", ".key")) for name in names), "Wheel 路径不合法")
@@ -170,7 +212,7 @@ def validate_archive(wheel, data):
         return BytesParser().parsebytes(wheel.read(info), headersonly=True)
     meta, abi = metadata("METADATA"), metadata("WHEEL")
     require(meta.get_all("Name") == [data["distribution"]] and meta.get_all("Version") == [data["version"]]
-            and abi.get_all("Tag") == ["cp312-cp312-linux_aarch64"]
+            and abi.get_all("Tag") == [f"cp312-cp312-{data['platform']}"]
             and abi.get_all("Root-Is-Purelib") == ["false"] and root + "RECORD" in names,
             "Wheel 内部名称、版本或 ABI 不匹配")
     record = root + "RECORD"

@@ -21,6 +21,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/daily"))
 
 import nightly
+import artifact_cache
+import input_evidence
 import nightly_github
 import nightly_wheel as provider
 import nightly_contract as contract
@@ -41,14 +43,14 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def pack(version, edit=None):
+def pack(version, edit=None, *, distribution="uc-manager-kvclient-fake", platform="linux_aarch64"):
     # Only the container format is represented. Test data is never installed or imported.
-    root = f"uc_manager_kvclient_fake-{version}.dist-info/"
+    root = f"{distribution.replace('-', '_')}-{version}.dist-info/"
     elf = b"\x7fELF\x02\x01" + bytes(10) + b"\x03\x00\xb7\x00"
     files = {"ucm/store/asu/" + name: elf for name in contract.LIBRARIES}
     files.update({
-        root + "METADATA": f"Name: uc-manager-kvclient-fake\nVersion: {version}\n\n".encode(),
-        root + "WHEEL": b"Root-Is-Purelib: false\nTag: cp312-cp312-linux_aarch64\n",
+        root + "METADATA": f"Name: {distribution}\nVersion: {version}\n\n".encode(),
+        root + "WHEEL": f"Root-Is-Purelib: false\nTag: cp312-cp312-{platform}\n".encode(),
         "ucm/__init__.py": b"",
         "ucm/shared/trans/ucmtrans.cpython-312-aarch64-linux-gnu.so": elf,
         "ucm/shared/metrics/libmetrics.so": elf,
@@ -77,9 +79,9 @@ class Feed:
 
     def inventory(self, read, *, chip, day, directory=None):
         # Synthetic producer response, independent of edits to the consumer-facing attachments.
-        records = [self.records[row["tag_name"]] for row in self.rows
+        records = [self.records[row["tag_name"], chip] for row in self.rows
                    if isinstance(row, dict) and not row.get("draft") and isinstance(row.get("tag_name"), str)
-                   and row["tag_name"] in self.records]
+                   and (row["tag_name"], chip) in self.records]
         public = max((r for r in records if r["chip"] == chip and r["business_date"] == day),
                      key=lambda r: r["sequence"], default=None)
         if public:
@@ -122,13 +124,14 @@ class Feed:
             row["assets"].append(dict(browser_download_url=url, state="uploaded", name=name, id=5*n+i,
                                       size=len(content), digest="sha256:" + digest(content)))
             self.replies[url] = content
-        self.records[tag] = dict(chip=data["chip"], business_date=day, version=data["version"], tag=tag,
-                                 sequence=data["sequence"], status="success", phase="published",
-                                 workflow_sha=data["workflow_sha"], source_sha=data["source_sha"],
-                                 run_id=data["run_id"], run_attempt=data["run_attempt"], release_id=row["id"],
-                                 url=f"https://github.com/{OWNER}/actions/runs/{data['run_id']}", artifact_id=900+n,
-                                 manifest_sha256=digest(blobs["wheel-result.json"]), wheel_sha256=data["sha256"],
-                                 evidence_level="legacy")
+        self.records[tag, data["chip"]] = dict(
+            chip=data["chip"], business_date=day, version=data["version"], tag=tag,
+            sequence=data["sequence"], status="success", phase="published",
+            workflow_sha=data["workflow_sha"], source_sha=data["source_sha"],
+            run_id=data["run_id"], run_attempt=data["run_attempt"], release_id=row["id"],
+            url=f"https://github.com/{OWNER}/actions/runs/{data['run_id']}", artifact_id=900+n,
+            manifest_sha256=digest(blobs["wheel-result.json"]), wheel_sha256=data["sha256"],
+            evidence_level="legacy")
         self.rows.append(row)
         self.ref = dict(ref="refs/tags/" + tag, object=dict(sha=data["workflow_sha"], type="commit"))
         self.run = dict(id=data["run_id"], head_sha=data["workflow_sha"], head_branch="develop",
@@ -137,6 +140,62 @@ class Feed:
                         head_repository=dict(full_name=OWNER), created_at=f"{day[:4]}-{day[4:6]}-{day[6:]}T01:00:00Z")
         self.replies[API + "/git/ref/tags/" + tag] = self.ref
         self.replies[API + "/actions/runs/" + str(data["run_id"])] = self.run
+        return row
+
+    def joint(self, n=1, edit=None):
+        # A2 built on attempt 1, A5 rebuilt on 2, publish retried on 3. Both consume one index.
+        old = self.add(n)
+        self.rows.pop()
+        self.run["run_attempt"] = 3
+        template = contract.decode(self.replies[old["assets"][0]["browser_download_url"]])
+        receipt = self.records.pop((old["tag_name"], "A2"))
+        version = f"0.1.0.dev{DAY}{n:03d}+develop"
+        tag = "kvclient-nightly/daily-develop-" + DAY + (f"-{n}" if n > 1 else "")
+        rows, products, blobs = [], {}, {}
+        for chip in ("a2", "a3", "a5", "cu130", "cu132"):
+            for arch, machine in (("arm64", "aarch64"), ("amd64", "x86_64")):
+                abi = "cp314" if chip == "cu132" else "cp312"
+                backend = ("cuda-" if chip.startswith("cu") else "cann-") + chip
+                dist = "uc-manager-kvclient-fake-" + backend
+                platform = ("manylinux_2_28_" if chip.startswith("cu") else "manylinux_2_34_") + machine
+                key = f"{chip}-{arch}-{abi}"
+                name = f"{dist.replace('-', '_')}-{version}-{abi}-{abi}-{platform}.whl"
+                row = dict(template, schema_version=3, target=key, architecture=arch, distribution=dist,
+                           chip=chip.upper(), platform=platform, python_abi=abi, version=version,
+                           filename=name, tag=tag, selector=dict(file="kv_semantics/src/common/runtime/CMakeLists.txt",
+                                                               original_sha256="4" * 64, patched_sha256="3" * 64, patch_sha256="1" * 64))
+                raw = key.encode()
+                if chip in ("a2", "a5") and arch == "arm64":
+                    def dirs(files, root):
+                        files.update({"ucm/": b"", root: b""})
+                        if edit:
+                            edit(files, root)
+                    raw = pack(version, dirs, distribution=dist, platform=platform)
+                    img = IMAGE if chip == "a2" else "sha256:e4029506e186514386ee7adaf712375f5e50aea5118e2ef069fb7c6df86ba939"
+                    row.update(ucm_register_pin=True, kv_client_register_pin=chip == "a2",
+                               builder_digest=img, runtime_digest=img, runtime="ascend" if chip == "a2" else "ascend-a5",
+                               run_attempt=1 if chip == "a2" else 2)
+                blobs[name] = raw
+                row.update(size=len(raw), sha256=digest(raw))
+                products[key] = dict(artifact_id=8090 + len(rows), run_attempt=row["run_attempt"],
+                                     manifest_sha256=digest(provider.encoded(row)))
+                rows.append(row)
+        release = dict(tag=tag, version=version, type="nightly", actions_run_id=template["run_id"])
+        blobs[provider.INDEX] = provider.encoded(dict(schema_version=3, release=release, wheels=rows))
+        receipt.update(version=version, tag=tag, products=products, release_sha256=digest(blobs[provider.INDEX]),
+                       evidence_level="manifest")
+        for selected in rows:
+            if selected["target"] in ("a2-arm64-cp312", "a5-arm64-cp312"):
+                self.records[tag, selected["chip"]] = dict(
+                    receipt, chip=selected["chip"], wheel_sha256=selected["sha256"], **products[selected["target"]])
+        row = dict(old, tag_name=tag, assets=[])
+        self.rows.append(row)
+        self.replies[API + "/git/ref/tags/" + tag] = dict(self.ref, ref="refs/tags/" + tag)
+        for i, (name, blob) in enumerate(blobs.items()):
+            url = f"https://github.com/{OWNER}/releases/download/{quote(tag, safe='')}/{quote(name)}"
+            row["assets"].append(dict(name=name, id=i + 1, state="uploaded", size=len(blob),
+                                      browser_download_url=url, digest="sha256:" + digest(blob)))
+            self.replies[url] = blob
         return row
 
     def get(self, url, *, target=None, max_bytes=None, limit=65536):
@@ -171,6 +230,148 @@ class NightlyTests(unittest.TestCase):
     def choose(self):
         return provider.resolve(DAY, "a2")["candidates"]["wheel"]
 
+    def check_joint(self, site):
+        self.feed.calls.clear()
+        item = provider.resolve(DAY, site)["candidates"]["wheel"]
+        self.assertEqual(item["nightly"]["tag"], "kvclient-nightly/daily-develop-" + DAY + "-10")
+        self.assertEqual(item["version"], "0.1.0.dev20261222010+develop")
+        self.assertIn("_cann_" + site + "-", item["filename"])
+        out = self.root / site
+        releases.stage("wheel", item, out, SOURCE, "")
+        self.assertEqual([p.name for p in (out / "dist").iterdir()], [item["filename"]])
+        self.assertEqual(len([url for url in self.feed.calls if url.endswith(".whl")]), 1)
+        self.assertEqual(digest((out / "wheel-result.json").read_bytes()), item["lock"])
+        releases.verify_local("wheel", item, out)
+        for change in (lambda p: p.pop("publication"), lambda p: p["assets"].pop(provider.INDEX),
+                       lambda p: p["assets"][provider.INDEX].update(size=p["assets"][provider.INDEX]["size"] + 1),
+                       lambda p: p["release_manifest"]["wheels"][1].update(sha256="0" * 64),
+                       lambda p: p["publication"]["products"].pop("cu132-amd64-cp314")):
+            broken = deepcopy(item)
+            change(broken["nightly"])
+            with self.assertRaises(ValueError):
+                releases.verify_local("wheel", broken, out)
+        manifest = contract.decode((out / "wheel-result.json").read_bytes())
+        for field, wrong in (("architecture", "amd64"), ("runtime", "cuda"), ("chip", "A3"), ("platform", "linux_aarch64"),
+                             ("kv_client_register_pin", site == "a5"), ("builder_digest", "sha256:" + "1" * 64)):
+            with self.assertRaisesRegex(ValueError, field):
+                contract.validate(dict(manifest, **{field: wrong}), item["base"], site)
+
+        return item
+
+    def test_joint_cache_identity_is_platform_specific(self):
+        keys = set()
+        self.feed.joint()
+        for site in ("a2", "a5"):
+            item = provider.resolve(DAY, site)["candidates"]["wheel"]
+            keys.add(artifact_cache.identity("wheel", "nightly", item, SOURCE, ""))
+            for filename in (contract.WHEEL.filename.format(version=item["version"]),
+                             item["filename"].replace("_" + site + "-", "_a3-")):
+                with self.assertRaises(ValueError):
+                    artifact_cache.identity("wheel", "nightly", dict(item, filename=filename), SOURCE, "")
+        self.assertEqual(len(keys), 2)
+
+    @unittest.skipUnless(sys.platform == "linux", "host cache requires flock")
+    def test_joint_daily_cache_cold_and_warm(self):
+        root = self.root / "cache"
+        root.mkdir(mode=0o700)
+        self.feed.joint()
+        for site in ("a2", "a5"):
+            self.feed.calls.clear()
+            item = provider.resolve(DAY, site)["candidates"]["wheel"]
+            for phase in ("miss", "hit", "replaced"):
+                repo = {}
+                out = self.root / (site + "-" + phase)
+                if phase == "replaced":
+                    (local / "dist" / item["filename"]).write_bytes(b"wrong bytes")
+                artifact_cache.materialize("wheel", item, out, SOURCE, "", "nightly", root, repo)
+                self.assertEqual(repo["cache"], phase)
+                local = root / "wheels" / repo["cacheKey"]
+                releases.verify_local("wheel", item, out)
+                self.assertEqual(sum(url.endswith(".whl") for url in self.feed.calls),
+                                 2 if phase == "replaced" else 1)
+
+    @unittest.skipUnless(sys.platform == "linux", "archive symlinks")
+    def test_joint_derived_files_must_not_be_symlinks(self):
+        self.feed.joint()
+        item = self.choose()
+        out = self.root / "staged"
+        releases.stage("wheel", item, out, SOURCE, "")
+        for name in ("wheel-result.json", "SHA256SUMS"):
+            with self.subTest(name=name):
+                saved = self.root / name
+                path = out / name
+                path.rename(saved)
+                path.symlink_to(saved)
+                with self.assertRaisesRegex(ValueError, "asset"):
+                    releases.verify_local("wheel", item, out)
+                path.unlink()
+                saved.rename(path)
+
+    def test_joint_both_sites_select_from_one_index_after_publish_retry(self):
+        self.feed.joint(10)
+        self.feed.joint(2)
+        a2, a5 = (self.check_joint(site) for site in ("a2", "a5"))
+        for field in ("release_id", "run_id", "release_manifest", "assets"):
+            self.assertEqual(a2["nightly"][field], a5["nightly"][field])
+        self.assertNotEqual(a2["lock"], a5["lock"])
+        for item, attempt in ((a2, 1), (a5, 2)):
+            proof = item["nightly"]
+            self.assertEqual((proof["run_attempt"], proof["published_attempt"]), (attempt, 3))
+
+    def test_joint_all_targets_require_valid_build_attempts(self):
+        self.feed.joint()
+        item = self.choose()
+        for bad in (None, True, 1.0, 0, -1, 4):
+            with self.subTest(attempt=bad):
+                proof = deepcopy(item["nightly"])
+                index, record = proof["release_manifest"], proof["publication"]
+                peer = index["wheels"][-1]
+                product = record["products"][peer["target"]]
+                if bad is None:
+                    del peer["run_attempt"], product["run_attempt"]
+                else:
+                    peer["run_attempt"] = product["run_attempt"] = bad
+                # Keep both digests in sync, so only semantic validation can reject this.
+                product["manifest_sha256"] = digest(provider.encoded(peer))
+                raw = provider.encoded(index)
+                proof["assets"][provider.INDEX].update(size=len(raw), sha256=digest(raw))
+                record["release_sha256"] = digest(raw)
+                with self.assertRaises(ValueError):
+                    provider.joint_row(index, record, proof["assets"], "a2")
+
+    def test_joint_missing_peer_and_legacy_cutover(self):
+        self.feed.joint()
+        row = self.feed.joint(2)
+        peers = row["assets"]
+        with patch.dict(row, assets=peers[:-2] + peers[-1:]), self.assertRaises(ValueError):
+            self.choose()
+        with patch.dict(peers[9], digest="sha256:" + "b" * 64), self.assertRaises(ValueError):
+            self.choose()
+        self.feed.add(3)
+        with self.assertRaises(ValueError):
+            self.choose()
+
+    def test_joint_rejects_legacy_for_the_other_site_on_another_page(self):
+        self.feed.joint()
+        self.feed.rows.extend([dict(draft=True)] * 99)
+        old = self.feed.add(3, a5=True)
+        with self.assertRaisesRegex(ValueError, "混用"):
+            provider.latest(DAY, self.feed.get, "a2")
+        with patch.dict(old, draft=True):
+            self.assertEqual(provider.latest(DAY, self.feed.get, "a2")[0], 1)
+        old["tag_name"] = contract.prefix(DAY, "a2")
+        with self.assertRaisesRegex(ValueError, "混用"):
+            provider.latest(DAY, self.feed.get, "a5")
+
+    def test_joint_rejects_directory_payload_and_recheck_after_selection(self):
+        row = self.feed.joint(edit=lambda files, root: files.update({"ucm/": b"hidden"}))
+        item = self.choose()
+        with self.assertRaises(ValueError):
+            releases.stage("wheel", item, self.root / "bad-dir", SOURCE, "")
+        self.feed.replies[row["assets"][-1]["browser_download_url"]] = b"{}"
+        with self.assertRaisesRegex(ValueError, "变化"):
+            releases.stage("wheel", item, self.root / "bad-index", SOURCE, "")
+
     def test_a5_uses_its_own_stream_and_requires_separate_pin_flags(self):
         self.feed.add(9)
         with self.assertRaises(provider.NotReady):
@@ -187,33 +388,87 @@ class NightlyTests(unittest.TestCase):
                 provider.resolve(DAY, "a5")
 
     def test_untrusted_ca_can_only_select_the_independently_verified_current_manifest(self):
-        from urllib.error import URLError
-        import ssl
-
         self.feed.add(a5=True)
-        original = provider.resolve(DAY, "a5")["candidates"]["wheel"]
-        def fetch(url, *, options=None, **kwargs):
-            if not options:
-                error = ssl.SSLCertVerificationError()
-                error.verify_code = 19
-                raise URLError(error)
-            self.assertEqual(options["context"].verify_mode, ssl.CERT_NONE)
-            return self.feed.get(url, **kwargs)
+        self.check_manifest_pin("a5", joint=False)
+        self.feed.add(2, a5=True)
+        self.check_no_fallback()
 
-        with patch.object(download, "fetch", side_effect=fetch), \
+    def test_joint_pin_covers_both_sites_through_archive_review(self):
+        self.feed.joint()
+        for site in ("a2", "a5"):
+            with self.subTest(site=site):
+                self.check_manifest_pin(site, joint=True)
+        self.feed.joint(2)
+        self.check_no_fallback()
+
+    def untrusted_fetch(self, url, *, options=None, **kwargs):
+        import ssl
+        from urllib.error import URLError
+
+        if not options:
+            error = ssl.SSLCertVerificationError()
+            error.verify_code = 19
+            raise URLError(error)
+        self.assertEqual(options["context"].verify_mode, ssl.CERT_NONE)
+        return self.feed.get(url, **kwargs)
+
+    def check_manifest_pin(self, site, *, joint):
+        original = provider.resolve(DAY, site)["candidates"]["wheel"]
+        proof = original["nightly"]
+        expected = proof["assets"][provider.INDEX]["sha256"] if joint else original["lock"]
+        wrong = original["lock"] if joint else "0" * 64
+        pins = self.root / "nightly-pins.json"
+        with patch.object(download, "fetch", side_effect=self.untrusted_fetch), \
                 patch.object(contract, "CONFIG", self.root / "nightly-wheel.json"), \
-                patch.dict("os.environ", UCM_CA_BUNDLE=""):
+                patch.dict(os.environ, UCM_CA_BUNDLE=""):
+            pins.write_text(json.dumps({proof["tag"]: wrong}))
             with self.assertRaisesRegex(ValueError, "独立摘要"):
-                provider.resolve(DAY, "a5")
-            (self.root / "nightly-pins.json").write_text(json.dumps({original["nightly"]["tag"]: original["lock"]}))
-            result = provider.resolve(DAY, "a5")
-            self.assertIs(result["downloadTlsVerified"], False)
-            self.assertIs(releases.stage("wheel", original, self.root / "pinned", SOURCE, ""), False)
-            self.feed.add(2, a5=True)
+                provider.resolve(DAY, site)
+            pins.write_text(json.dumps({proof["tag"]: expected}))
+            report = provider.resolve(DAY, site)
+            self.assertIs(report["downloadTlsVerified"], False)
+            item = report["candidates"]["wheel"]
+            out = self.root / site
+            self.assertIs(releases.stage("wheel", item, out, SOURCE, ""), False)
+            releases.verify_local("wheel", item, out)
+            report["repositories"]["wheel"]["download"] = "verified"
+            report.update(archiveVersion=3, artifactProvider="nightly", sources={"wheel": SOURCE},
+                          artifactPolicies={"wheel": dict(source="nightly", version="latest")},
+                          businessDate=DAY, started=1797868800, environment=site,
+                          selection=dict(source="nightly", businessDate=DAY),
+                          artifacts={"TC-02": "wheel"}, instances={"TC-02": {"artifact": "wheel"}},
+                          cases={"TC-02": {}})
+            self.assertIs(input_evidence.verify(report, "TC-02", "wheel"), item)
+            with patch.object(contract, "CONFIG", self.root / "other" / "nightly-wheel.json"), \
+                    self.assertRaisesRegex(ValueError, "信任记录"):
+                input_evidence.verify(report, "TC-02", "wheel")
+
+    def check_no_fallback(self):
+        from urllib.error import URLError
+
+        with patch.object(download, "fetch", side_effect=self.untrusted_fetch), \
+                patch.object(contract, "CONFIG", self.root / "nightly-wheel.json"), \
+                patch.dict(os.environ, UCM_CA_BUNDLE=""):
             with self.assertRaisesRegex(ValueError, "不会退回"):
                 provider.resolve(DAY, "a5")
-            with patch.dict("os.environ", UCM_CA_BUNDLE="explicit.pem"), self.assertRaises(URLError):
+            with patch.dict(os.environ, UCM_CA_BUNDLE="explicit.pem"), self.assertRaises(URLError):
                 provider.resolve(DAY, "a5")
+
+    @unittest.skipUnless(sys.platform == "linux", "host cache requires flock")
+    def test_joint_stage_certificate_exception_bypasses_shared_cache(self):
+        self.feed.joint()
+        item = self.choose()
+        proof = item["nightly"]
+        (self.root / "nightly-pins.json").write_text(json.dumps({proof["tag"]: proof["assets"][provider.INDEX]["sha256"]}))
+        root, repo, out = self.root / "cache", {}, self.root / "result"
+        root.mkdir(mode=0o700)
+        with patch.object(download, "fetch", side_effect=self.untrusted_fetch), \
+                patch.object(contract, "CONFIG", self.root / "nightly-wheel.json"), \
+                patch.dict(os.environ, UCM_CA_BUNDLE=""):
+            self.assertIs(artifact_cache.materialize("wheel", item, out, SOURCE, "", "nightly", root, repo), False)
+        releases.verify_local("wheel", item, out)
+        self.assertEqual(repo["cache"], "bypass")
+        self.assertFalse((root / "wheels" / repo["cacheKey"]).exists())
 
     def test_local_midnight_and_version_boundaries(self):
         self.assertEqual(contract.business_date(1797868799), "20261221")

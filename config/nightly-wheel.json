@@ -20,5 +20,17 @@
       "ucm_register_pin": true,
       "kv_client_register_pin": false
     }
+  },
+  "joint": {
+    "a2": {
+      "runtime": "ascend",
+      "image": "sha256:7f4a0c0454393a99b696b7b941ae855a97928a470a659b4c0159c25bc54aa00f",
+      "kv_client_register_pin": true
+    },
+    "a5": {
+      "runtime": "ascend-a5",
+      "image": "sha256:e4029506e186514386ee7adaf712375f5e50aea5118e2ef069fb7c6df86ba939",
+      "kv_client_register_pin": false
+    }
   }
 }

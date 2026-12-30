@@ -16,8 +16,8 @@ import download
 import nightly_contract as contract
 import nightly_github as github
 
-REVISION = "5c4d91000f3597267ccf687d24be6ec47127cc6a"
-DIGEST = "d735183e8879824f31960ee5dc6b2bbbb258c2903ca08a67e80c1fd775daeb29"
+REVISION = "40d4b5fa313de21527106e57445c4b66a4ee0421"
+DIGEST = "b8f9fb3ba8b19263295782f3edc55330b4f09c22adccc50392f4c2997ef09d6c"
 NAME = f"dispatch_nightly-{REVISION[:12]}.py"
 
 

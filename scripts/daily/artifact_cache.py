@@ -9,16 +9,24 @@ from uuid import uuid4
 import artifact_specs
 import download
 import plugin
+import nightly_contract
 import releases
 import workspace
 
 
 def identity(kind, provider, item, source, interface):
     spec = artifact_specs.get(kind)
+    filename = spec.filename.format(version=item["version"])
+    platform, runtime = "linux_aarch64", "ascend"
+    proof = item.get("nightly")
+    if (provider == "nightly" and kind == "wheel" and isinstance(proof, dict)
+            and nightly_contract.is_joint(proof.get("tag"))):
+        target = nightly_contract.joint_target(proof.get("environment"), item["version"])
+        filename, platform, runtime = target["filename"], target["platform"], target["runtime"]
     if (not re.fullmatch("[a-f0-9]{40}", source) or source != item["source_sha"]
             or not re.fullmatch("[a-f0-9]{64}", item["lock"])
             or not re.fullmatch("[a-f0-9]{64}", item["sha256"])
-            or spec.filename.format(version=item["version"]) != item["filename"]
+            or filename != item["filename"]
             or Path(item["filename"]).name != item["filename"]
             or (spec.interface and (not interface or item.get("mooncake_sha") != interface))):
         raise ValueError("制品与批次锁定的来源、版本、接口或摘要不一致")
@@ -27,7 +35,7 @@ def identity(kind, provider, item, source, interface):
             raise ValueError("缺少 Nightly 来源证据")
     elif item["base"] != releases.release_base(kind, item["version"]) or "nightly" in item:
         raise ValueError("制品仓库或渠道不匹配")
-    fields = dict(kind=kind, provider=provider, platform="linux_aarch64", runtime="ascend", backend="FAKE",
+    fields = dict(kind=kind, provider=provider, platform=platform, runtime=runtime, backend="FAKE",
                   interface=interface if spec.interface else "", **{
                       k: item[k] for k in ("base", "version", "sha256", "source_sha", "lock", "filename")})
     return hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()

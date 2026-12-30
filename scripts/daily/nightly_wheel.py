@@ -1,5 +1,6 @@
 """Lock the latest verified Nightly for a Beijing day and a single hardware target."""
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -24,6 +25,7 @@ from nightly_contract import require
 
 CHANNEL = "UCM_DAILY_WHEEL_CHANNEL"
 PAGE_SIZE = 100
+INDEX = "release-manifest.json"
 
 
 class InventoryError(ValueError):
@@ -80,8 +82,11 @@ def api(path, get):
     return contract.decode(get(root + path, limit=8 * 1024**2))
 
 
-def pinned(tag, digest):
-    """A rollout snapshot may attest the current manifest. It never selects a release."""
+def pinned(item):
+    """Trust the public manifest, not the per-target row derived from a joint index."""
+    proof = item["nightly"]
+    tag = proof["tag"]
+    digest = proof["assets"][INDEX]["sha256"] if contract.is_joint(tag) else item["lock"]
     path = contract.CONFIG.with_name("nightly-pins.json")
     return (isinstance(tag, str) and isinstance(digest, str) and bool(re.fullmatch(contract.HEX, digest))
             and path.is_file() and contract.decode(path.read_bytes()).get(tag) == digest)
@@ -112,7 +117,9 @@ class PublicReads:
 
 def latest(day, get, environment="a2"):
     """Check every page. Release order is unrelated to the integer build sequence."""
-    start = contract.prefix(day, environment)
+    starts = (contract.prefix(day, environment), contract.prefix(day, environment, joint=True))
+    legacy = tuple(contract.prefix(day, site) for site in contract.policy()["targets"])
+    has_legacy = has_joint = False
     matches = {}
     for page in range(1, 26):
         releases = api(f"/releases?per_page={PAGE_SIZE}&page={page}", get)
@@ -123,12 +130,17 @@ def latest(day, get, environment="a2"):
                 continue
             tag = row.get("tag_name")
             require(isinstance(tag, str), "Release 标签无效")
-            if not tag.startswith(start):
+            has_legacy |= tag.startswith(legacy)
+            has_joint |= tag.startswith(starts[1])
+            require(not (has_joint and has_legacy), "同一天混用新旧发布格式")
+            if not tag.startswith(starts):
                 continue
+            joint = contract.is_joint(tag)
+            start = starts[int(joint)]
             match = re.fullmatch(re.escape(start) + r"(?:-([1-9][0-9]{0,2}))?", tag)
             require(match is not None, "当日标签格式错误")
             number = int(match[1] or 1)
-            require(number not in matches and tag == contract.identity(day, number, environment)[0],
+            require(number not in matches and tag == contract.identity(day, number, environment, joint=joint)[0],
                     "当日编号重复或标签不规范")
             matches[number] = row
         if len(releases) < PAGE_SIZE:
@@ -144,12 +156,16 @@ def latest(day, get, environment="a2"):
 
 
 def check_asset_index(assets, tag, filename):
-    names = {contract.WHEEL.manifest, contract.SUMS, filename}
-    require(isinstance(assets, dict) and assets.keys() == names,
-            "需要同一 Release 的 Wheel、wheel-result.json 和 SHA256SUMS")
+    require(isinstance(assets, dict), "Release 附件无效")
+    if contract.is_joint(tag):
+        require(len(assets) == 11 and INDEX in assets and filename in assets
+                and all(k == INDEX or k.endswith(".whl") for k in assets), "联合发布必须含十份 Wheel 和一份清单")
+    else:
+        require(assets.keys() == {contract.WHEEL.manifest, contract.SUMS, filename},
+                "需要同一 Release 的 Wheel、wheel-result.json 和 SHA256SUMS")
     seen = set()
     for name, item in assets.items():
-        limit = 128 * 1024**2 if name == filename else 65536
+        limit = 128 * 1024**2 if name.endswith(".whl") else 65536
         require(isinstance(item, dict) and type(item.get("id")) is int and item["id"] > 0
                 and item["id"] not in seen and type(item.get("size")) is int and 0 < item["size"] <= limit
                 and isinstance(item.get("sha256"), str) and re.fullmatch(contract.HEX, item["sha256"]),
@@ -179,9 +195,67 @@ def assets_for(row, filename):
 def verify_assets(assets, data):
     filename = data["filename"]
     check_asset_index(assets, data["tag"], filename)
+    if contract.is_joint(data["tag"]):
+        require(assets[filename]["sha256"] == data["sha256"] and assets[filename]["size"] == data["size"],
+                "联合清单和 Wheel 附件不一致")
+        return
     require(assets[filename]["sha256"] == data["sha256"] and
             assets[contract.SUMS]["sha256"] == hashlib.sha256(contract.sums(data)).hexdigest(),
             "Wheel 摘要、清单与 SHA256SUMS 不一致")
+
+
+def encoded(data):
+    # Same bytes as each sealed Actions product, also used by the Docker hand-off.
+    return (json.dumps(data, indent=2, sort_keys=True) + "\n").encode()
+
+
+def joint_row(index, record, assets, site):
+    """Verify the complete public index against all build receipts; fetch only this site's Wheel."""
+    require(isinstance(index, dict) and isinstance(record, dict)
+            and type(index.get("schema_version")) is int and index["schema_version"] == 3
+            and record.get("evidence_level") == "manifest"
+            and type(record.get("published_attempt")) is int and record["published_attempt"] > 0,
+            "联合发布清单或回执格式无效")
+    raw = encoded(index)
+    release = index.get("release")
+    require(len(raw) == assets[INDEX]["size"]
+            and record.get("release_sha256") == assets[INDEX]["sha256"] == hashlib.sha256(raw).hexdigest()
+            and isinstance(release, dict) and type(release.get("actions_run_id")) is int
+            and release == dict(type="nightly", tag=record["tag"], version=record["version"],
+                                actions_run_id=record["run_id"]), "联合发布清单和构建回执不符")
+    rows, products = index.get("wheels"), record.get("products")
+    require(isinstance(rows, list) and len(rows) == 10 and isinstance(products, dict)
+            and len(products) == 10, "缺少十包构建记录")
+    names, targets, artifact_ids = set(), set(), set()
+    key = contract.joint_target(site, record["version"])["target"]
+    found = None
+    for row in rows:
+        require(isinstance(row, dict) and row.get("build_type") == "nightly"
+                and type(row.get("schema_version")) is int and row["schema_version"] == 3
+                and all(type(row.get(k)) is type(record[k]) and row[k] == record[k]
+                        for k in ("tag", "version", "source_sha", "workflow_sha", "run_id", "business_date", "sequence")),
+                "十包来源不一致")
+        target, name = row.get("target"), row.get("filename")
+        require(isinstance(target, str) and isinstance(name, str) and type(row.get("size")) is int,
+                "联合包目标、文件名或大小无效")
+        proof = products.get(target)
+        require(target not in targets and isinstance(proof, dict)
+                and type(proof.get("artifact_id")) is int and proof["artifact_id"] > 0
+                and proof["artifact_id"] not in artifact_ids
+                and type(row.get("run_attempt")) is int and 0 < row["run_attempt"] <= record["published_attempt"]
+                and type(proof.get("run_attempt")) is int and proof["run_attempt"] == row["run_attempt"]
+                and proof.get("manifest_sha256") == hashlib.sha256(encoded(row)).hexdigest()
+                and name in assets and name != INDEX and name not in names
+                and assets[name]["size"] == row.get("size") and assets[name]["sha256"] == row.get("sha256"),
+                "联合发布存在重复、缺失或不匹配的目标")
+        targets.add(target)
+        names.add(name)
+        artifact_ids.add(proof["artifact_id"])
+        if target == key:
+            require(proof["artifact_id"] == record["artifact_id"], "选中包的 Artifact ID 不匹配")
+            found = row
+    require(found is not None and names | {INDEX} == assets.keys(), "缺少站点对应的联合包")
+    return found
 
 
 def verify_run(row, data, get):
@@ -277,9 +351,12 @@ def resolve(day, environment, *, get=None, metadata=None, helper_dir=None):
     # Discard them on every new poll, including after a dispatch.
     metadata = lru_cache(maxsize=None)(metadata or get)
     n, row, record = publication(day, environment, metadata, helper_dir)
-    tag, version = contract.identity(day, n, environment)
+    joint = contract.is_joint(row["tag_name"])
+    tag, version = contract.identity(day, n, environment, joint=joint)
     directory = contract.base(tag)
-    assets = assets_for(row, contract.WHEEL.filename.format(version=version))
+    filename = (contract.joint_target(environment, version)["filename"] if joint else
+                contract.WHEEL.filename.format(version=version))
+    assets = assets_for(row, filename)
 
     def small(name):
         asset = assets[name]
@@ -288,14 +365,20 @@ def resolve(day, environment, *, get=None, metadata=None, helper_dir=None):
                 name + " 内容与 Release 不匹配")
         return raw
 
-    raw = small(contract.WHEEL.manifest)
-    data = contract.validate(contract.decode(raw), directory, environment)
+    if joint:
+        index = contract.decode(small(INDEX))
+        data = joint_row(index, record, assets, environment)
+        lock = hashlib.sha256(encoded(data)).hexdigest()
+    else:
+        data = contract.decode(small(contract.WHEEL.manifest))
+        lock = assets[contract.WHEEL.manifest]["sha256"]
+    contract.validate(data, directory, environment)
     verify_assets(assets, data)
-    require(small(contract.SUMS) == contract.sums(data), "校验文件内容不匹配")
+    if not joint:
+        require(small(contract.SUMS) == contract.sums(data), "校验文件内容不匹配")
     proof = verify_run(row, data, metadata)
-    lock = assets[contract.WHEEL.manifest]["sha256"]
-    if public and not public.verified:
-        require(pinned(tag, lock), "最新 Nightly 缺少匹配的独立摘要，请配置可信 CA 或更新部署包。不会退回旧版")
+    if joint:
+        proof["release_manifest"] = index
     candidate = {k: data[k] for k in ("source_sha", "version", "filename", "sha256")}
     candidate.update(base=directory, lock=lock,
                      nightly=dict(release_id=row["id"], environment=environment, assets=assets,
@@ -303,6 +386,8 @@ def resolve(day, environment, *, get=None, metadata=None, helper_dir=None):
                                   run_attempt=data["run_attempt"], workflow_sha=data["workflow_sha"],
                                   publication=record, **proof))
     verify_publication(candidate["nightly"], data, lock)
+    if public and not public.verified:
+        require(pinned(candidate), "最新 Nightly 缺少匹配的独立摘要，请配置可信 CA 或更新部署包。不会退回旧版")
     print(f"NIGHTLY={tag} VERSION={version} SOURCE={data['source_sha']} "
           f"RELEASE_ID={row['id']} BUILD_RUN={data['run_id']} SHA256={data['sha256']} "
           f"EVIDENCE={record['evidence_level']}", flush=True)
@@ -403,12 +488,18 @@ def verify_candidate(item, data):
     proof = item["nightly"]
     contract.validate(data, item["base"], proof["environment"])
     verify_assets(proof["assets"], data)
+    if contract.is_joint(proof["tag"]):
+        row = joint_row(proof.get("release_manifest"), proof.get("publication"), proof["assets"], proof["environment"])
+        require(row == data, "归档包与联合清单不一致")
+        expected_lock = hashlib.sha256(encoded(row)).hexdigest()
+    else:
+        expected_lock = proof["assets"][contract.WHEEL.manifest]["sha256"]
     require(all(type(proof.get(k)) is int and proof[k] > 0 for k in (
                 "release_id", "sequence", "run_id", "run_attempt", "published_attempt"))
             and all(proof[k] == data[k] for k in ("tag", "business_date", "sequence", "run_id",
                                               "run_attempt", "workflow_sha"))
             and all(item[k] == data[k] for k in ("source_sha", "filename", "sha256", "version"))
-            and proof["assets"][contract.WHEEL.manifest]["sha256"] == item["lock"]
+            and expected_lock == item["lock"]
             and proof["event"] in ("schedule", "workflow_dispatch")
             and proof["published_attempt"] >= data["run_attempt"],
             "归档记录与锁定的 Nightly 不匹配")
@@ -419,8 +510,11 @@ def verify_candidate(item, data):
 def stage(item, output, source):
     """Recheck the frozen URLs and digests. Never re-select after a batch starts."""
     proof = item["nightly"]
-    tag, version = contract.identity(proof["business_date"], proof["sequence"], proof["environment"])
-    filename = contract.WHEEL.filename.format(version=version)
+    joint = contract.is_joint(proof["tag"])
+    site = proof["environment"]
+    tag, version = contract.identity(proof["business_date"], proof["sequence"], site, joint=joint)
+    filename = (contract.joint_target(site, version)["filename"] if joint else
+                contract.WHEEL.filename.format(version=version))
     require(item["base"] == contract.base(tag) and proof["tag"] == tag
             and item["version"] == version and item["filename"] == filename and item["source_sha"] == source,
             "锁定的包名、源码或标签异常")
@@ -430,19 +524,24 @@ def stage(item, output, source):
     output.mkdir()
     with tempfile.TemporaryDirectory(dir=output) as tmp:
         staged = Path(tmp)
-        for name in (contract.WHEEL.manifest, contract.SUMS):
+        for name in ((INDEX,) if joint else (contract.WHEEL.manifest, contract.SUMS)):
             entry = assets[name]
             raw = public(entry["url"], limit=entry["size"])
             require(len(raw) == entry["size"] and hashlib.sha256(raw).hexdigest() == entry["sha256"],
                     "选包后附件发生变化")
-            (staged / name).write_bytes(raw)
+            if joint:
+                row = joint_row(contract.decode(raw), proof.get("publication"), assets, site)
+                (staged / contract.WHEEL.manifest).write_bytes(encoded(row))
+                (staged / contract.SUMS).write_bytes(contract.sums(row))
+            else:
+                (staged / name).write_bytes(raw)
         data = contract.decode((staged / contract.WHEEL.manifest).read_bytes())
         verify_candidate(item, data)
         entry = assets[filename]
         wheel = staged / filename
         digest = public(entry["url"], target=wheel, max_bytes=entry["size"])
         if not public.verified:
-            require(pinned(tag, item["lock"]), "证书例外只允许取本次部署独立核对过的包")
+            require(pinned(item), "证书例外只允许取本次部署独立核对过的包")
         require(wheel.stat().st_size == entry["size"] and digest == item["sha256"], "Wheel 摘要或大小不符")
         download.download(item["base"], output, expected_source=source, lock=item["lock"],
                           staged=staged, allow_flat=True)
