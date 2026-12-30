@@ -1,12 +1,12 @@
 # 核心功能每日构建守护 Harness 方案与进展
 
-更新于 2026-12-29 · [用例清单与接入规范](../testcases/README.md) · [A2 部署与验收](nightly.md) · [A5 联调记录](tc02-a5-trial.md) · [A2 权重选择与试跑](a2-model-feasibility.md) · [历史验证记录](daily-evidence-history.md) · [框架解耦审查与实施清单](daily-decoupling-review.md)
+更新于 2026-12-30 · [用例清单与接入规范](../testcases/README.md) · [A2 部署与验收](nightly.md) · [A5 联调记录](tc02-a5-trial.md) · [A2 权重选择与试跑](a2-model-feasibility.md) · [历史验证记录](daily-evidence-history.md) · [框架解耦审查与实施清单](daily-decoupling-review.md)
 
 ## 01 目标与当前进展
 
-2026-12-29 新增 [A2 四组候选配置](a2-model-feasibility.md#四组候选配置)。TC-01、TC-03、TC-04 沿用原模型，新增环境侧 ModelSlim 混合 W4A8 配置。TC-02 复用既有 W8A8 配置。A2 默认每日仍只启用 TC-02。候选仅供联调，未固定 A2 镜像，未验收 NPU 推理。
+2026-12-30 [A2 正式模板](../config/a2-site.json)启用 TC-01 → TC-02 → TC-03 → TC-04。默认 Script、共享卡、FAKE。TC-01、TC-03、TC-04 沿用原模型并选用 ModelSlim 混合 W4A8，TC-02 保留 W8A8。已部署站点沿用本机清单，单镜像安装仍为单组。
 
-[独立离线联验记录](a2-model-feasibility.md#离线联验)对应 `236d3c7`。默认计划、联合配置、四组 Script 和 DSH 均完成从选包到归档的模拟。两种模式的四组功能断言各 39/39。独立复核覆盖 48 个场景。项目回归通过 Python 695 项、Node 17 项及 Docker 专项 16 项。到机后优先验证 TC-02 和 TC-03，再分别验证两种引擎加载 DeepSeek 的能力。
+[离线模拟和验收边界](a2-model-feasibility.md#离线联验)记录了四组功能、制品隔离、升级保护及历史报告复核。A2 真机尚未到位。需要先核对[四组镜像与权重](a2-model-feasibility.md#四组候选配置)，再验证真实推理、缓存回读与正式定时。
 
 | 项目 | 汇报内容 |
 |---|---|
@@ -199,7 +199,7 @@ A5 取包按北京时间查公开预发布，校验本轮工作流、目标和�
 
 ### 2026-12-22　Wheel 后端范围与启用条件
 
-当前用官方 UCM `develop` 的候选 Wheel 验证 KV Client＋FAKE，蓝区每日清单仍只启用 TC-02。`feature_26A_kvclient` 的 HCCP 动态加载能力还在测试。等该能力合入官方 `develop` 后，再从合入后的提交构建同一份支持 FAKE 和真实 ASU 的 Wheel。
+当前用官方 UCM `develop` 的候选 Wheel 验证 KV Client＋FAKE，通用套件默认只启用 TC-02，站点显式指派的范围另计。`feature_26A_kvclient` 的 HCCP 动态加载能力还在测试。等该能力合入官方 `develop` 后，再从合入后的提交构建同一份支持 FAKE 和真实 ASU 的 Wheel。
 
 届时蓝区在无盘框算子的环境中验证 FAKE。绿区下载同一 SHA-256 的 Wheel，另行加载黄区配套算子，验证真实盘框读写。两种后端分别验收。详见[分阶段出包、取包与验收方案](kvclient-wheel-backends.md)，其中列出了重新启动改造的条件、改动范围和回退步骤。
 
@@ -443,26 +443,34 @@ TC-02 使用 MiniMax-M2.7 W8A8-QuaRot、8 卡 TP8 和专家并行，覆盖 vLLM-
 2. **扩展。** 已支持的动作可在 `testcases/common/scenarios/` 组合。需要独立试题时使用 `data.json`。需要额外断言时提供经过评审的 `verify.py`，由独立任务接收各动作的 JSON 证据并输出布尔值。附加断言只能收紧条件。详见[接入步骤和示例](../testcases/README.md)。
 3. **启停。** 在独立验证副本里启用新组。通过后加入套件的 `enabled_cases`。有独立指派时，修改本站的 `cases` 或站点 `enabled_cases`。停用只改对应清单，永久移除前核对所有站点和独立放行规则。使用新算力设备、全新动作或未适配的引擎时，需补充环境或执行能力。
 
-在 Linux 仓库根目录执行以下离线预览。第一行使用仓库默认配置，第二行用于已部署的站点。预览只读取配置，不联网、不分配设备、不发通知。
+在 Linux 仓库根目录依次预览通用套件、A2 正式模板和已部署站点。预览只读取配置，不联网、不分配设备、不发通知。
 
 ```bash
 python3 scripts/daily/nightly.py --plan
+python3 daily.py plan --config config/a2-site.json
 python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 ```
 
-核对 `enabledCases`、`cases`、`errors` 和 `missingReleaseCases`。默认只启用 TC-02。其余 4 组未启用，其中 TC-01、TC-05 属于 [UCM 放行必测组](../config/release.yaml)，因此默认计划的 `missingReleaseCases` 只列这两组。`--all` 预览不会更改每日清单。若计划符合预期，再按[部署步骤](nightly.md)在目标机器预检。
+核对 `enabledCases`、`executionPolicy`、`cases`、`errors` 和 `missingReleaseCases`。通用套件默认 TC-02，缺少 TC-01、TC-05。A2 正式四组按 `assigned` 执行，仍缺少 [Wheel 放行必测组](../config/release.yaml) TC-05。`--all` 预览不会更改每日清单。若计划符合预期，再按[部署步骤](nightly.md)在目标机器预检。
 
 ### 每日结论和 RC 放行
 
-- **每日结果**覆盖本批全部启用组。当前 TC-02 通过只能证明本组通过。[RC 复核](../scripts/daily/promotion.py)按顺序返回首个不适用原因，依次检查共享卡、指定版本联调、只读来源、下载证书例外、编排模式和必测范围。前置检查通过时，A2 的 `script` 对应 `mode-policy`。只有前五项都符合且缺少必测组时才返回 `partial-scope`。
+- **每日结果**覆盖本批全部启用组。单独运行 TC-02 时，结果仅覆盖这一组。[RC 复核](../scripts/daily/promotion.py)按顺序返回首个不适用原因，依次检查共享卡、指定版本联调、只读来源、下载证书例外、编排模式和必测范围。前置检查通过时，A2 的 `script` 对应 `mode-policy`。只有前五项都符合且缺少必测组时才返回 `partial-scope`。
 - **UCM RC** 要求 TC-01、TC-02、TC-05 使用同一份 Wheel 并通过复核。Mooncake 独立插件组失败会影响每日结论，UCM Wheel 的放行按自身三组证据判定。增删用例时保持放行规则独立，防止意外放宽条件。
 - **发布操作**按现有策略在周五检查。绿区关闭自动出包和发布写入。后续启用前需在授权环境演练。部署包的 GitHub 预发布页仅用于传递框架和工具，与待测 Wheel 的 RC 判定相互独立。
 
 ## 04 阶段性验证与能力边界
 
+### 2026-12-30　A2 四组默认计划与升级保护
+
+- `7bbea5f` 将四组指派放在 [A2 站点模板](../config/a2-site.json)。[旧试跑](../config/trials/a2-modelslim.json)和正式模板共用环境绑定，试跑权限不变。[单镜像模板](../config/single-image-site.json)、通用套件、AISBench 联合配置、A5 及 RC 策略保留原范围。
+- 定时与手动入口经 `scripts/daily/nightly.py`、`scripts/run-a2-docker-daily.sh`、`scripts/run-daily.sh` 进入任务。Script 串行，DSH 逐步决策。首次安装及两个定时入口核对各组资源，正式执行时仍按用例和制品隔离失败。
+- 旧站点普通升级不扩组。显式应用站点清单需检查实际启用范围和功能开关。自定义安装目录可保留未使用且内容未变的示例文件。升级器拒绝外部 Master 冲突、已改写的示例和链接文件。已指定 Nightly 的站点拒绝冲突的 `--follow-latest`。旧单组和试跑归档使用新版复核，结果不变。
+- [离线复核](a2-model-feasibility.md#离线联验)覆盖 15 个流水线场景和 42 个安装及定时检查。Python 704 项、Node 17 项、Docker 专项 16 项及本地 DSH 回环通过。独立工作区复验正式四组、两种升级入口和历史归档。生产 systemd、真实 A2 设备、实际权重与镜像仍需现场验收。
+
 ### 2026-12-29　A2 配置与权重核对
 
-- [试跑配置](../config/trials/a2-modelslim.json)按[环境绑定](../environments/a2.yaml)为现有模型挑选权重格式和运行参数。TC-03 采用 TP4、EP 和逐层范围传输。其余三组采用八卡。默认 A2 清单继续只启用 TC-02。
+- [试跑配置](../config/trials/a2-modelslim.json)按[环境绑定](../environments/a2.yaml)为现有模型挑选权重格式和运行参数。TC-03 采用 TP4、EP 和逐层范围传输。其余三组采用八卡。该版本的 A2 清单只启用 TC-02。
 - 试跑入口保留 Script 工作流、功能断言和归档复核。新配置禁止安装为正式站点，不能参与补包、通知和发布。硬件、镜像与模型限制见[权重核对记录](a2-model-feasibility.md)。
 
 ### 2026-12-22　组装与验收回归
@@ -549,7 +557,7 @@ python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan
 
 - [部署包与校验清单](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261218.8)使用[框架 8367a68](https://github.com/xiaotangyuan528/inference-regression/commit/8367a68f33de04725dd403ebd71d1fc750fea6ee)。已有 .7 站点下载 [update-tc02.pyz](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261218.8/update-tc02.pyz)，SHA-256 为 `b20ac41cc84fc8226c8b115ed250ce6cd9d60188d61c2f622f710a038732597b`。首次部署的完整包 SHA-256 为 `b14e4dc4793bea5199f0f5b07fb21767433a2f418b0de1289ad3a0f5060f8ef3`。
 - Linux 隔离环境使用版本包内的实际代码和 Git 历史演练 .7 升 .8。更新前检查本机改动，重复执行保留站点配置、模型、镜像和服务单元。另验证自定义安装目录及服务路径、手动入口与指定版本入口。演练模拟了 ARM64 识别和 systemd，未在 A2 上启动定时器或外部通知。
-- A2 当前用 `script`，只启用 TC-02，通知关闭。正常手动运行 `python3 daily.py run` 经过同一定时服务。限流时可用 `python3 daily.py run --case TC-02 --version 0.1.0rc9` 单独验证已核对的候选，保留独占 8 卡要求。这次指定版本的结果只供联调，不计入每日验收或 RC 放行。执行详情见[部署指南](nightly.md)。
+- 当时的 A2 版本使用 `script`，只启用 TC-02，通知关闭。正常手动运行 `python3 daily.py run` 经过同一定时服务。限流时可用 `python3 daily.py run --case TC-02 --version 0.1.0rc9` 单独验证已核对的候选，保留独占 8 卡要求。这次指定版本的结果只供联调，不计入每日验收或 RC 放行。执行详情见[部署指南](nightly.md)。
 
 ### A2 .7 部署验证 · 2026-12-18
 

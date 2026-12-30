@@ -1,8 +1,8 @@
 # 外网 A2 每日看护迁移评估
 
-2026-12-28 · 看护基线 `006365e` · [现有 A5 正式批次](daily-harness-design.md#四用例正式定时结果) · [A2 安装与验收](nightly.md#首先在-a2-跑通-tc-02)
+2026-12-28 · 看护基线 `006365e` · [现有 A5 正式批次](daily-harness-design.md#四用例正式定时结果) · [A2 安装与验收](nightly.md#多用例站点首次安装)
 
-**框架可以复用，A5 四组还不能直接搬到 A2。** 新机到位前，先确保每天有 A2 Wheel。到机后先用 TC-02 核对出包、取包、推理、定时和报告。四组迁移仍按 TC-01 → TC-02 → TC-03 → TC-04 验收，单组通过只代表第一步完成。
+**[A2 正式清单](../config/a2-site.json)按 TC-01 → TC-02 → TC-03 → TC-04 验收。** 2026-12-30 更新。沿用 A5 的测试目的，单独配置 A2 权重和镜像。四组已完成[离线模拟](a2-model-feasibility.md#离线联验)，真机性能和容量待验。
 
 本评估沿用 Script、KV Client FAKE 和现有出包仓。A5 已不可用，保留历史批次和站点清单做对照。新 A2 的实际卡型、卡数、显存和网络尚未确认。下文的 910B3 八卡是当前模板条件。
 
@@ -50,13 +50,13 @@
 
 ### 站点容易漏配的三项
 
-1. **取包渠道。** [A2 模板](../config/a2-site.json)沿用套件默认的 TC-02，首次部署要显式选 `--nightly`。仅用模板且未设渠道，预览显示普通 GitHub 候选。确认 `daily.env` 中 `UCM_DAILY_WHEEL_CHANNEL=nightly`。服务从 `daily.env` 读取环境，独立确认 GitHub API、Release 附件、TLS 证书链和只读权限，不能用登录终端连通代替。
+1. **取包渠道。** [A2 模板](../config/a2-site.json)指定当日 Nightly 及固定 Mooncake 插件。首次多用例部署需显式选 `--nightly`，让服务的 `daily.env` 持久化 `UCM_DAILY_WHEEL_CHANNEL=nightly`。在服务环境独立确认 GitHub API、Release 附件、TLS 证书链和只读权限。
 2. **触发时间。** 主机校准后优先使用[原生 Nightly 模板](../deploy/daily/kvclient-nightly.timer)，默认北京时间 03:00。安装不会自动启用。启用前[检查](../scripts/daily/nightly_timer.py)需通过 GitHub HTTPS 对时，偏差不超过 120 秒。原生定时按主机时钟触发，`Persistent=false`，关机错过不会自动补跑。A5 的 09:40 补偿排期不随部署迁移。
 3. **等包窗口。** 模拟[正式取包调用](../scripts/daily/candidate_inputs.py)，A2 默认最多等 3,000 秒，每 300 秒轮询，手动和预检不等包。03:00 准时开始等包约到 03:50。12 月 27、28 日 A5 实际分别于北京时间 [05:20](https://github.com/xiaotangyuan528/unified-cache-management/releases/tag/kvclient-nightly/a5-develop-20261227)、[05:48](https://github.com/xiaotangyuan528/unified-cache-management/releases/tag/kvclient-nightly/a5-develop-20261228) 发布。以 A2 实际发布时间确定窗口，并将等包、串行执行和清理时间一起计入服务预算。离线预览中 A2 单组为 12,600 秒，四组沿用 3,000 秒窗口时为 41,400 秒，均低于模板的 72,000 秒。实际耗时和服务时限仍需现场核对。
 
 ## 逐组核对 A5 正式范围和 TC-05
 
-将[正式清单](../config/sites/a5-daily.json)通过 `--site-plan a5-daily` 应用到 A2 时，[升级器](../scripts/daily/tc02_site.py)会因环境不匹配拒绝。只在临时副本里把 `environment` 改成 `a2`，计划能列出四组，但生成的参数存在下列差异。当前 [A2 环境](../environments/a2.yaml)只有 MiniMax 专用配置，其他组采用[通用绑定](../environments/bindings.yaml)和[默认连接器行为](../tasks/daily/connector_adapters.py)。
+将[正式清单](../config/sites/a5-daily.json)通过 `--site-plan a5-daily` 应用到 A2 时，[升级器](../scripts/daily/tc02_site.py)会因环境不匹配拒绝。只在临时副本里把 `environment` 改成 `a2`，计划能列出四组，但生成的参数存在下列差异。下表记录 12 月 28 日只换机型的对照结果。现有 [A2 正式配置](a2-model-feasibility.md#四组候选配置)已经独立绑定两种 DeepSeek 引擎，TC-03 使用逐层范围传输，TC-04 使用 External Linker。
 
 | 用例 | 离线对照结果 | A2 到机后要确认 |
 |---|---|---|
@@ -73,7 +73,7 @@
 1. **到机前验证供包。** 用当天 A2 正式发布的三份附件执行[隔离验包](nightly-wheel.md#先验证取包)，核对来源 SHA、目标机型、构建记录和摘要。若同时存在 A5 包，确认 A2 选包不会接受 A5 包。
 2. **到机验 TC-02。** 确认 Linux ARM64、宿主机 Python 3.9 及以上、Git、Docker、systemd、驱动和容器 Python 3.12。核对默认权重目录 `/data/models/MiniMax-M2.7-w8a8-QuaRot` 或站点实际映射。当前模板按 0–7 号 910B3 共享八卡、每卡至少 58,000 MB 空闲、显存比例 0.85 预检。型号不同需先核实兼容性，再按实际值配置 `resources.card_model`。固定 `images.minimax` 后复跑，核对两次回答、写入 4 项和回读 6 项、资源释放。
 3. **验定时和恢复。** 以同一站点的服务环境独立运行一次真实定时批次。在部署目录按批次查 `python3 daily.py report --batch <批次号> --verify --service`，对照业务日、`trial=false`、执行顺序、服务退出码、日志归属及功能和释放证据。共享卡、关闭通知可验证功能，完整 [A2 验收](../scripts/daily/tc02_acceptance.py)还需独占卡、异常演练后的恢复与实际收件。Script 不满足 [RC 放行条件](../config/release.yaml)。
-4. **扩到四组。** 优先独立验证 TC-03，再核 TC-01 和 TC-04。为 A2 单独准备站点清单并固定每组镜像、权重和执行参数。全部就绪后按 A5 的正式顺序串行验收，核对两组共用当日 Wheel、两组共用固定插件，各组独立报告和资源释放。另测缺包和单组失败时其余就绪组可继续。
+4. **验收四组。** 可分组试跑 TC-03、TC-01 和 TC-04。在 A2 正式模板的本机副本中固定每组镜像和权重。全部就绪后按 A5 的正式顺序串行验收，核对两组共用当日 Wheel、两组共用固定插件，各组独立报告和资源释放。另测缺包和单组失败时其余就绪组可继续。
 
 ### 本次证据范围
 

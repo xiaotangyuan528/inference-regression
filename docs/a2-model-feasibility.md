@@ -1,8 +1,8 @@
-# A2 单机权重选择与试跑
+# A2 单机权重与四组每日看护
 
-2026-12-29 · [回到设计和进展](daily-harness-design.md) · [首批用例](../testcases/kvclient/suite.yaml) · [模型独立探测](a2-model-probe.md)
+2026-12-30 · [回到设计和进展](daily-harness-design.md) · [首批用例](../testcases/kvclient/suite.yaml) · [模型独立探测](a2-model-probe.md)
 
-**A2 默认每日清单仍只启用 TC-02。** 新的[四组试跑清单](../config/trials/a2-modelslim.json)沿用同一套用例、原模型和 FAKE 断言，按 TC-01 → TC-02 → TC-03 → TC-04 串行联调。建议到机后先单独验收 TC-02、TC-03，再按卸载能力分别验证 TC-01、TC-04。TC-05 未加入。
+**[A2 正式站点](../config/a2-site.json)按 TC-01 → TC-02 → TC-03 → TC-04 串行运行。** 四组均用 Script、共享卡、FAKE。前两组复用当天的 A2 Nightly Wheel，后两组复用固定 Mooncake 插件，各自管理 Master。TC-05 不在清单内。以下权重和镜像组合已做离线模拟，仍需上机确认。
 
 ## 四组候选配置
 
@@ -19,20 +19,44 @@
 
 TC-03 参考上传材料中另一台机器 TP4、专家并行、每卡约 40.42 GiB 的 bulk 结果选择卡数。[vLLM-Ascend 混合注意力指南](https://docs.vllm.ai/projects/ascend/en/v0.30.0/user_guide/feature_guide/mooncake_hybrid_attention.html)规定使用 MambaSpec 时需要 align。[GLM-5.3-Flash 指南](https://docs.vllm.ai/projects/ascend/en/v0.34.0rc/tutorials/models/GLM5.3-Flash.html)说明了该模型线性注意力状态的要求。A2 试跑显式启用前缀缓存、分块预填充及 `--mamba-cache-mode align`，核验 Mooncake 逐层范围读写、提交及外部命中。目标镜像仍需验证混合分组和 range/session API。
 
-在[环境文件](../environments/a2.yaml)中，`profile_sets.modelslim-w4a8` 按模型、引擎与连接器选择配置。未指定配置集的站点继续用原绑定。指定后，未声明的组合、冲突的证据路径和缺少独立镜像别名只影响对应的用例。TC-02 复用已有的必选绑定。
+[A2 环境](../environments/a2.yaml)的 `modelslim-w4a8-daily` 按模型、引擎与连接器选择配置。TC-02 复用原有 W8A8 绑定。旧的 `modelslim-w4a8` 通过 `trial_of` 复用同一组配置，仍然只允许试跑。未指定配置集的旧站点继续使用原绑定。
 
-在仓库根目录执行以下两条命令。第一条只预览，第二条需权重已就位，仅读取已启用的四组。`--enabled` 与批次预检都要求挂载目录直接包含 `config.json`。若权重位于 `vendor/revision-1`，请把路径配置到该子目录。省略 `--enabled` 时按整个套件盘点，允许在默认路径下发现快照，并包含尚未选入的 TC-05。
+在 Linux 仓库根目录执行以下两条命令。第一条只预览，第二条需权重已就位，仅读取已启用的四组。`--enabled` 与批次预检都要求挂载目录直接包含 `config.json`。若权重位于 `vendor/revision-1`，请把路径配置到该子目录。省略 `--enabled` 时按整个套件盘点，允许在默认路径下发现快照，并包含尚未选入的 TC-05。
 
 ```bash
-python3 scripts/daily/manual_batch.py config/trials/a2-modelslim.json --plan
-python3 scripts/daily/inspect_models.py a2 --site config/trials/a2-modelslim.json --enabled
+python3 daily.py plan --config config/a2-site.json
+python3 scripts/daily/inspect_models.py a2 --site config/a2-site.json --enabled
 ```
 
-模板没有预填镜像 ID。联调时在 `config/trials/` 下准备本机副本，按预览结果填入 `images` 的完整镜像 ID。前三组可通过 `models` 指定路径，TC-04 单独使用 `checkpoints.deepseek-v41-sglang-w4a8`。主机端和容器内分别检查模型。正式安装、定时器启用和定时执行均拒绝这份试跑配置。共享八卡和试跑身份分开判断。试跑不补包、不发布、不发通知。
+在站点副本中把 `images` 下各别名绑定到目标机实际验证过的完整 `sha256:…` 镜像 ID。按下表核对默认模型目录。更改目录时，前三组填 `models` 下的模型名，TC-04 单独填 `checkpoints.deepseek-v41-sglang-w4a8`。使用本机配置检查时，把上面两条命令中的模板路径替换为同一份站点文件。
+
+| 用例 | 镜像别名 | 默认权重目录 |
+|---|---|---|
+| TC-01 | `deepseek-v41-ucm-w4a8` | `/data/models/DeepSeek-V4.1-Flash-w4a8` |
+| TC-02 | `minimax` | `/data/models/MiniMax-M2.7-w8a8-QuaRot` |
+| TC-03 | `glm-flash-mooncake-w4a8` | `/data/models/GLM-5.3-Flash-w4a8` |
+| TC-04 | `sglang-mooncake-w4a8` | `/data/models/DeepSeek-V4.1-Flash-sglang-w4a8` |
+
+独立联调仍可用 `python3 scripts/daily/manual_batch.py config/trials/a2-modelslim.json --plan`。准备带绑定的[试跑清单](../config/trials/a2-modelslim.json)副本后再用 `--run`。试跑不补包、不发布、不发通知，安装和定时入口均拒绝将它当作正式配置。
 
 若现场仍有资料中的 `/mnt/model/DeepSeek-V4.1-Flash-1017-w4a8`，先在副本的 `models` 中将 `DeepSeek-V4.1-Flash` 指向该目录并检查 TC-01。TC-04 仅在 SGLang 镜像确认支持该导出时才将自己的 `checkpoints` 路径指向同一目录。可在副本的 `enabled_cases` 中只保留本次需要验证的组，避免重复下载权重。三组 W4A8 均保留原模型，不能以其他型号的单机结果代替本组验收。
 
 ## 离线联验
+
+### 2026-12-30　A2 正式四组
+
+代码 `7bbea5f`。隔离环境读取每日服务入口，模拟定时触发和设备，按存档回放 A2 Nightly `20261229001`（Run `52423721420`）和 Mooncake `0.1.0rc4`。实际执行选包校验、编排、进程重启、写入和回读断言、资源核对及归档复核。模型、NPU 和目标引擎使用替身，生产网关和真实 systemd 调度未接入。
+
+| 场景 | 批次 | 复核结果 |
+|---|---|---|
+| 正式 Script | `batch.1yxkip1z` | 按指派顺序执行，未调用模型网关。四组写入和回读分别通过 5+6、4+6、4+5、4+5 项，共 39/39 |
+| 切换 DSH | `batch.vpvcanlo` | 使用本地回环网关，4 组共 28 次决策，39/39 项功能断言通过 |
+| 旧试跑和旧单组 | `batch.n4n3wf1i`、`batch.gfkj49dr` | 四组试跑保留试跑身份，单组仍只执行 TC-02。将试跑配置用于正式定时会被拒绝 |
+| 手动选组和 AISBench 联合配置 | `batch.m53jh9kx`、`batch.ihfry2kp` | 单次选组按试跑处理。联合配置的功能、FAKE 外部缓存和 HBM 测量分别通过，复用一次引擎重启 |
+
+两种编排模式均核对写入和回读使用不同进程、缓存对象键和内容摘要一致、两个 Master 分别启动和清理。破坏任一制品，另一种制品的两组仍运行。TC-01 主机内存低于下限或缺 Engram、TC-04 缺镜像、TC-03 缺逐层提交或只传一层、TC-04 缺预取证据时，对应用例未通过，整批退出 2。归档可复核不代表业务通过。
+
+### 2026-12-29　旧单组与独立试跑
 
 2026-12-29 在代码 `236d3c7` 上完成两份独立复核。两个工作区共 333 个文件的内容和模式一致。下列批次号仅用于定位本次离线证据，现场请以本机 `BATCH_REPORT` 为准。
 
@@ -105,6 +129,6 @@ DeepSeek 索引里的 `metadata.total_size` 折算为 302.92 GiB，恰好缺少�
 1. 按实际权重版本核对模型类型、编号分片、分片索引、量化描述及所需的附加数据。核实运行时支持后再下载大文件。保留来源、修订、文件摘要及镜像完整 ID。
 2. 固定引擎和权重，只跑最小推理，记录各卡实际权重占用、峰值和可用 KV Cache。短请求可以减少缓存需求，但不会减少常驻权重。即使所有文件小于 512 GiB，也可能有个别卡内存不足。
 3. 复用同一引擎配置接入对应的 Connector、KV Client 和 FAKE。冷启动与重启回读分别校验回答，核对本轮写入、外部命中、实际读取和加载完成。逐层模式按用例补齐证据。
-4. 已有适配能力可由用例目录配置。对新量化格式，先补[权重校验](../tasks/daily/checkpoints.py)、[引擎参数](../tasks/daily/engine_adapters.py)及回归，禁止只改目录名或跳过索引检查。逐组通过后才修改每日清单。
+4. 已有适配能力可由用例目录配置。对新量化格式，先补[权重校验](../tasks/daily/checkpoints.py)、[引擎参数](../tasks/daily/engine_adapters.py)及回归，禁止只改目录名或跳过索引检查。逐组上机通过后再启用四组正式定时。
 
 以上历史候选保留作对照。模型仓库的 master 清单会变化，部署时应按选定修订重新核实文件。

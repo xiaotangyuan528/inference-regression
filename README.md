@@ -14,12 +14,14 @@
 
 **A2 已部署站点**　[升级 .5、.6、.7](docs/tc02-download.md#更新已有站点) · [配置代理、通知和下载证书](docs/tc02-download.md#已有站点的通知代理和证书)。新装默认关闭通知，原站点保留原设置。
 
-**A2 首次部署**　[下载 install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261226.3/install.py)，在 A2 宿主机以 root 运行 `python3 install.py --mode script`。新安装默认用脚本编排，不需要 DSH 网关。预检通过后执行 `python3 /opt/inference-regression/daily.py run`。只需转移文件时，用 `python3 install.py --download-only` 生成目录，到 A2 后运行同一安装命令。首次部署默认检查 `/data/models/MiniMax-M2.7-w8a8-QuaRot`，权重直接存放在 `/data/models` 也支持。先检查可运行 `python3 install.py --check --image 本机基础镜像`，已有站点使用 `python3 install.py --check`。不会自动启用定时器。
+**A2 每日四组**　[正式站点模板](config/a2-site.json)按 TC-01 → TC-02 → TC-03 → TC-04 串行运行，默认 Script、共享卡和 FAKE。用 `python3 daily.py plan --config config/a2-site.json` 离线预览。上机前需准备[四组镜像和权重](docs/a2-model-feasibility.md#四组候选配置)，再按[多用例部署说明](docs/nightly.md#多用例站点首次安装)使用包含本次改动的安装包。旧版安装器不包含这份清单。
+
+**单镜像部署 TC-02**　[下载 install.py](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261226.3/install.py)，在 A2 宿主机以 root 运行 `python3 install.py --mode script`。新安装默认用脚本编排，不需要 DSH 网关。预检通过后执行 `python3 /opt/inference-regression/daily.py run`。只需转移文件时，用 `python3 install.py --download-only` 生成目录，到 A2 后运行同一安装命令。首次部署默认检查 `/data/models/MiniMax-M2.7-w8a8-QuaRot`，权重直接存放在 `/data/models` 也支持。先检查可运行 `python3 install.py --check --image 本机基础镜像`，已有站点使用 `python3 install.py --check`。不会自动启用定时器。
 
 [A5 / A2 手动试跑](https://github.com/xiaotangyuan528/inference-regression/releases/download/tc02-a2-20261226.3/manual-tc02.sh) · [TC-02 安装包和 SHA-256](https://github.com/xiaotangyuan528/inference-regression/releases/tag/tc02-a2-20261226.3) · [下载、安装与定时验收](docs/tc02-download.md)。普通取包只需读取权限。上方 12 月 26 日安装包仅支持 A5 补包。A2 补包需使用已接入 `5c4d910` 的看护版本，并[配置专用令牌](docs/nightly-wheel.md#双机型定时补包)。
 
 控制层按 Workflow 协调环境和任务，支持确定性编排与受约束的 Agent 决策。
-每日看护使用固定 Docker 镜像，支持脚本和 DSH。首次部署只启用 TC-02，普通每日任务按上游 develop 提交选包，显式固定版本时按清单复验。其余四组独立验证后逐组加入。部分用例通过不会触发周级 RC。GitHub 写入默认关闭，A2 定时全流程待验收。
+每日看护使用固定 Docker 镜像，支持脚本和 DSH。普通升级保留原站点清单。A2 四组的前两组共用当天 Nightly Wheel，后两组共用固定 Mooncake 插件。TC-05 独立，四组通过不会触发周级 RC。GitHub 写入默认关闭，A2 定时全流程待验收。
 
 正式每日看护见[从 A2 单组运行到蓝区多组部署](docs/nightly.md)。无卡开发可运行[离线回归和候选包校验](docs/nightly.md#5-无卡复测)。下方快速开始用于框架原型测试。
 

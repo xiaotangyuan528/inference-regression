@@ -2,18 +2,28 @@
 
 A5 现有补偿站点按[正式清单](a5-ucm-daily.md#正式四用例站点)选择 TC-01 → TC-02 → TC-03 → TC-04。前两组使用同一份 A5 Nightly Wheel，TC-03、TC-04 共用固定插件，每组单独启停 Master。
 
-**使用当日 Nightly**　A5 MiniMax-M2.7 见[联合验证说明](tc02-a5-nightly.md)。A2 和 A5 的[选包规则](nightly-wheel.md)独立。首次部署显式使用 `--nightly`，已安装站点通过同版 `install.py --upgrade --nightly` 切换。Nightly 只下载并验证对应环境的当日预发布包，关闭自动补构建与 RC 发布。
+**使用当日 Nightly**　A5 MiniMax-M2.7 见[联合验证说明](tc02-a5-nightly.md)。A2 和 A5 的[选包规则](nightly-wheel.md)独立。首次部署显式使用 `--nightly`，已安装站点通过同版 `install.py --upgrade --nightly` 切换。Nightly 只下载并验证对应环境的当日预发布包，自动补包需另行显式配置，RC 发布保持关闭。
 
 ## 多用例站点首次安装
 
-使用本次版本的安装包。已有站点继续读取本机配置，升级不会覆盖镜像和模型路径。新站点从 [nightly.json 示例](../examples/nightly.json) 准备本机清单，填写 mode、environment、images 和 models。每个已启用模型可使用 model_root 下的同名目录，也可在 models 中写绝对路径。images 的键对应环境绑定选出的镜像别名，旧用例可用 case.yaml 的 image。值为固定成品镜像完整 ID，支持包含 id 和不可变 source 的映射。Mooncake 组还需要可用的 Master 配置。
+使用包含本次改动的安装器和同版部署包。A2 新站点从[四组模板](../config/a2-site.json)准备本机副本，保留 `mode=script` 和 `execution_order=assigned`。[单镜像安装](#首先在-a2-跑通-tc-02)仍只部署所选的一组。
+
+1. 按[四组绑定表](a2-model-feasibility.md#四组候选配置)在 `images` 中填写各组已验证的完整镜像 ID。也可以填写包含 `id` 和不可变 `source` 的映射。两个 Mooncake 镜像都需要通过 Master 探测。
+2. 核对默认权重目录。前三组可在 `models` 中指定绝对路径，TC-04 使用 `checkpoints.deepseek-v41-sglang-w4a8`。
+3. 先检查，再安装。此处以 `/data/kvclient/nightly.json` 为例。
 
 ```bash
-python3 install.py --site /data/kvclient/nightly.json --check
-python3 install.py --site /data/kvclient/nightly.json --notify off
+python3 install.py --site /data/kvclient/nightly.json --nightly --check
+python3 install.py --site /data/kvclient/nightly.json --nightly --notify off
 ```
 
-全部启用项通过检查后才安装。该入口不接收单镜像覆盖参数。常规每日运行时，各用例独立检查，一条坏配置不会阻止其他组。操作命令和复跑限制见[每日入口说明](daily-harness-design.md#手工运行和批次查询)。
+首次安装和启用定时器时都会检查所有启用项。使用 `--site` 时不接受单镜像覆盖参数。
+
+**旧站点扩组**　普通升级保留原站点范围。原 A2 单组站点需先在本机清单补齐镜像和权重绑定，在服务和定时器空闲时执行 `python3 install.py --upgrade --site-plan a2-daily --nightly`。已安装的机型、模式、资源策略和原用例绑定需与目标清单相容。试跑配置不能原地转为正式站点。
+
+显式应用清单时，若现有 `tests` 关闭了必需的功能测试，或已有外部 Master 配置冲突，升级器会保留原配置并指出原因。自定义目录中安装器原样复制、未作为外部 Master 使用的示例文件可保留。已明确选择 Nightly 的清单不能用 `--follow-latest` 切回普通候选。
+
+常规每日运行时，各用例独立检查，一条坏配置不会阻止其他组。操作命令和复跑限制见[每日入口说明](daily-harness-design.md#手工运行和批次查询)。
 
 ## 指派、制品与通知
 
@@ -50,7 +60,7 @@ python3 install.py --site /data/kvclient/nightly.json --notify off
 
 ## 首先在 A2 跑通 TC-02
 
-**A2 联调和蓝区日常运行共用同一条正式流水线。** 先在 A2 上用固定 Docker 镜像、MiniMax-M2.7 W8A8-QuaRot 权重和 8 张已分配的卡执行 TC-02。其余四组保留在配置中，逐组验证通过后再启用。A2 当前关闭小鲁班，先验证用例与报告。通知网络恢复后单独核对收件，后续再接入蓝区飞书。
+**单组联调**可先用 MiniMax-M2.7 W8A8-QuaRot 和 8 张已分配的卡跑 TC-02。该入口和四组清单共用任务与验收代码。A2 当前关闭小鲁班，通知网络恢复后单独核对收件。
 
 | 顺序 | 执行位置 | 具体动作与证据 |
 |---|---|---|
@@ -117,7 +127,7 @@ systemd 252 起提供 [TRIGGER_UNIT 等触发信息](https://man7.org/linux/man-
 
 ### 启用范围和异常处理
 
-- 第 2 版[站点配置](../examples/nightly.json)只保存环境差异。[每日默认配置](../config/nightly.yaml)指定测试根目录和套件，[套件清单](../testcases/kvclient/suite.yaml)决定启用范围和顺序。默认只运行 TC-02，未启用的用例列入 `inactiveCases`，不下载其候选或检查其物理资源。清单为空、编号冲突、找不到启用目录时，整批在联网前停止。
+- 第 2 版[站点配置](../examples/nightly.json)只保存环境差异。[每日默认配置](../config/nightly.yaml)指定测试根目录和套件，[套件清单](../testcases/kvclient/suite.yaml)在没有站点指派时决定启用范围和顺序。通用套件默认只运行 TC-02，未启用的用例列入 `inactiveCases`，不下载其候选或检查其物理资源。清单为空、编号冲突、找不到启用目录时，整批在联网前停止。
 - 兼容旧版带 `cases` 的站点文件。旧版仍按原 `enabled_cases` 执行，缺少该字段时按原五组执行。要切换到套件管理，先备份旧文件，在新版站点模板中按镜像别名填 `images`、按模型名称填 `models`，将物理卡填入 `resources.devices`，并移除旧的 `cases` 和 `enabled_cases`。对照新旧计划后切换。安装器不覆盖已有站点配置。
 - 新用例先按[用例指南](../testcases/README.md)验证。已有资源可直接复用。若增加模型或镜像，先准备相应资源，再把已验收编号加入套件清单。每组使用独立容器，同一候选每批只下载一次。某组配置、镜像、服务或断言失败会保留该组结论，其余可运行组继续执行。
 - 全部已启用组通过才算本批通过。缺少[发布策略](../config/release.yaml)规定的任一组时，`missingReleaseCases` 列出缺项，`rc.status=not-applicable`。未纳入策略的草稿不影响门禁。缺少公共依赖或无法确定上游提交时，整批未完成。
@@ -125,6 +135,8 @@ systemd 252 起提供 [TRIGGER_UNIT 等触发信息](https://man7.org/linux/man-
 运行 `python3 scripts/daily/nightly.py --plan` 预览仓库默认计划，或用 `python3 scripts/daily/nightly.py /etc/ucm-daily/nightly.json --plan` 查看站点计划。计划预览不联网、不占卡。实际部署仍需执行下文的资源预检。
 
 ## 1. 镜像和资源
+
+A2 四组请使用[四组专用别名和模型目录](a2-model-feasibility.md#四组候选配置)。下表说明没有指定配置集的旧站点。
 
 | 镜像别名 | 使用场景 | 依赖与待验证项 |
 |---|---|---|

@@ -289,7 +289,7 @@ bash scripts/check-daily-offline.sh --dsh
 | 删除定义 | 先停用，再核对各站点、指派、`groups.yaml`、套件及 [放行规则](../config/release.yaml) 中对编号的引用，最后删除目录 | 保留共享模型、镜像、制品、场景与历史归档。删除不自动放宽 RC | 新计划无悬空引用，旧批次按冻结快照复核。缺少必选组时保持门禁缺项。回退时先恢复定义，再恢复清单 |
 | 替换同编号或换编号 | 语义不变时修改该组场景、数据或判据。覆盖目标变化时建议用新编号并在原位置替换。更换资源时同时核对实际引用该别名的其他组 | 相同摘要的制品可以复用，每次运行重新取证。站点共享别名冲突时独立绑定 | 核对 `planSha256`、`deploymentSha256`、制品锁和新 run ID。旧批次不能充当新结果。回退定义和对应资源、清单 |
 | 首次引入运行能力 | 将镜像、设备预算和已支持的 `engine_options` 放在 [环境](../environments/) 与 [绑定](../environments/bindings.yaml)。新参数类型、依赖或互斥条件才扩展[引擎适配器](../tasks/daily/engine_adapters.py)。新传输方式需在[连接器契约](../tasks/daily/connector_adapters.py)登记启动设置、采集与完成判据 | 沿用任务图、编排和批次服务。公共代码不按 TC 编号分支 | 用实际启动参数、完成回调和错误样本验两次启动。回退到配套的配置、镜像和适配器版本，保留原证据 |
-| A5 → A2 → A3 | 分别使用站点 `environment`、`models` / `checkpoints`、`images`、`resources` 和对应环境配置。核对时间源、取包目标、ARM64、驱动、镜像、量化、显存和等待预算 | 同一用例定义跨站点复用。[A2 模板](../config/a2-site.json)默认 TC-02，Script、共享八卡。[A3](../environments/a3.yaml)仅为部署模板 | 对比下表和[迁移清单](a2-external-daily-review.md)，先独立试跑，再验真实定时。回退本站配置，不能套用另一机型的镜像或校时偏差 |
+| A5 → A2 → A3 | 分别使用站点 `environment`、`models` / `checkpoints`、`images`、`resources` 和对应环境配置。核对时间源、取包目标、ARM64、驱动、镜像、量化、显存和等待预算 | 同一用例定义跨站点复用。[A2 模板](../config/a2-site.json)按 TC-01 → TC-02 → TC-03 → TC-04 执行，Script、共享卡。[A3](../environments/a3.yaml)仅为部署模板 | 对比下表和[迁移清单](a2-external-daily-review.md)，先独立试跑，再验真实定时。回退本站配置，不能套用另一机型的镜像或校时偏差 |
 | Script ↔ DSH | 无指派表时改站点 `mode`，有指派表时改 `strategy` 并消除显式 `mode` 冲突。DSH 需可执行文件、网关、模型和凭据，并核对超时 | 保持用例、设备、制品和验收不变。两种模式分别记录顺序或决策、依赖与清理 | 对比 `caseDefinitionsSha256`、`deploymentSha256` 相同而 `configurationSha256` 不同。拒绝非法动作，网关失败不自动降级。恢复原策略后另起一批 |
 | FAKE → 真实盘框 | 单列[存储后端评审](#存储后端解耦)。需确认制品能力、站点参数、挂载和真实 I/O 证据 | 可复用场景与批次生命周期 | 本轮只验证 FAKE。真实盘框未接入，保留现有 FAKE 基线 |
 
