@@ -501,7 +501,8 @@ class Mixed(unittest.TestCase):
                                     ("readback", 1, "failed"), ("orchestration", 3, "workflow_error"),
                                     ("report-validation", 2, "incomplete")):
             with self.subTest(phase=phase), patch.object(nightly, "execute", side_effect=execute), \
-                    patch.object(preflight, "release_state", side_effect=release):
+                    patch.object(preflight, "release_state", side_effect=release), \
+                    patch.object(ascend_devices, "container_present", return_value=False):
                 self.calls.clear()
                 result = self.launch(code)
                 first = result["cases"]["TC-02"]
@@ -844,11 +845,21 @@ class Mixed(unittest.TestCase):
             self.assertEqual(report["cases"][name]["phase"], "preflight")
             self.assertNotIn("runId", report["cases"][name])
 
+    def test_release_adapter_error_still_requires_a_container_check(self):
+        self.host.release.side_effect = RuntimeError("probe")
+        with patch.object(ascend_devices, "container_present", return_value=True) as check:
+            report = self.launch(2)
+        self.assertEqual(self.calls, NAMES[:1])
+        self.assertEqual(report["cases"][NAMES[0]]["release"]["status"], "unknown")
+        self.assertEqual(check.call_count, 2)
+
     def test_bad_timer_cannot_wait_or_dispatch(self):
-        self.env.update(INVOCATION_ID="f"*32, TRIGGER_UNIT="kvclient-daily.timer", UCM_DAILY_NIGHTLY_DISPATCH="1")
-        for when in ("", str(int((self.start + 1) * 1e6)), str(int((self.start - 86401) * 1e6))):
-            with self.subTest(when=when), patch.object(batch_inputs, "Preparation") as prepare:
-                self.env["TRIGGER_TIMER_REALTIME_USEC"] = when
+        self.env.update(TRIGGER_UNIT="kvclient-daily.timer", UCM_DAILY_NIGHTLY_DISPATCH="1")
+        valid = "f" * 32
+        for invocation, age in ((valid, None), (valid, -1), (valid, 86401), ("", 1), ("invalid", 1)):
+            with self.subTest(invocation=invocation, age=age), patch.object(batch_inputs, "Preparation") as prepare:
+                self.env["INVOCATION_ID"] = invocation
+                self.env["TRIGGER_TIMER_REALTIME_USEC"] = "" if age is None else str(int((self.start - age) * 1e6))
                 result = self.launch(2)
                 self.assertIn("300 秒", result["error"])
                 self.assertEqual(result["executionOrder"], [])
@@ -860,7 +871,8 @@ class Mixed(unittest.TestCase):
         self.host.release.side_effect = [
             dict(status="observed", containerRemoved=False),
             self.host.release.return_value, self.host.release.return_value]
-        result = self.launch(2)
+        with patch.object(ascend_devices, "container_present", return_value=False):
+            result = self.launch(2)
         self.assertEqual(self.calls, NAMES)
         self.assertEqual(result["cases"]["TC-02"]["phase"], "resource-release")
         self.assertEqual(batch_view.review(self.folder, result)["resourcesReleased"], NAMES[1:])

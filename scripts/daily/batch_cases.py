@@ -135,7 +135,7 @@ class CaseRunner:
         # A different input group can create a new runner. Keep using the batch's frozen assignments.
         devices = set(row["devices"].split(","))
         for previous, entry in self.result["cases"].items():
-            if entry.get("release", {}).get("status") not in ("container-still-present", "unverified"):
+            if entry.get("release", {}).get("status") not in ("container-still-present", "unverified", "unknown"):
                 continue
             overlap = devices.intersection(self.result["instances"][previous]["devices"].split(","))
             if overlap and ascend_devices.container_present(entry["runId"]):

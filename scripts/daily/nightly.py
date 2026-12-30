@@ -40,7 +40,7 @@ import preflight
 import public_downloads
 import host_paths
 import notification_channels as channels
-from scheduler_evidence import final_line
+from scheduler_evidence import TIMER, final_line
 import execution_archive
 from case_config import resolve as resolve_case
 from criteria import phases, required_checks
@@ -375,8 +375,8 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
         result["executionPolicy"] = cfg.get("execution_order", "ready")
         result["executionOrder"] = []
         result["configured"] = sorted(set(enabled) & cfg["cases"].keys())
-        if result["triggerKind"] == "daily" and not workspace.fresh_timer(result["host"], clock.started):
-            raise ValueError("定时触发时间缺失或超出启动前 300 秒窗口，未取包或补包")
+        if not check and env.get("TRIGGER_UNIT") == TIMER and not workspace.fresh_timer(result["host"], clock.started):
+            raise ValueError("定时调用 ID 无效或触发时间不在启动前 300 秒内，未取包或补包")
         if not check and env.get("UCM_DAILY_DRILL") == "1":
             # Exercise the real failure path without probing hardware or calling external services.
             result["drill"] = "preflight"
