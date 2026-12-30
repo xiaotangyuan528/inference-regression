@@ -454,6 +454,13 @@ def merged_setting(overrides, key, base=None):
     return {**base.get(key, {}), **overrides.get(key, {})}
 
 
+def station_template(environment):
+    """Return the bundled site file for an environment without consulting the installed station."""
+    if not isinstance(environment, str) or not NAME.fullmatch(environment):
+        raise ValueError("Expected a named environment")
+    return beneath(ROOT, "config", environment + "-site.json")
+
+
 def profile_set(cfg, env=None):
     """The environment owns the allowed combinations and their rollout status."""
     if "profile_set" not in cfg:
@@ -469,6 +476,14 @@ def profile_set(cfg, env=None):
             or not isinstance(sets.get(selected), dict)):
         raise ValueError("Unknown profile_set for " + environment)
     data = sets[selected]
+    if "trial_of" in data:
+        # A trial may reuse one concrete station profile, never override its bindings or grant access.
+        keys(data, {"trial_of"}, "profile_set")
+        name = data["trial_of"]
+        target = sets.get(name) if isinstance(name, str) and NAME.fullmatch(name) else None
+        if not isinstance(target, dict) or target.get("trial_only") is not False:
+            raise ValueError("Invalid profile_set trial_of for " + environment)
+        data = dict(target, trial_only=True)
     keys(data, {"trial_only", "weight_format", "bindings"}, "profile_set")
     if (type(data.get("trial_only")) is not bool or not isinstance(data.get("weight_format"), str)
             or data["weight_format"] not in checkpoints.WEIGHT_FORMATS

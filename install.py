@@ -545,7 +545,10 @@ def run(args):
                     values = json.loads(args.site.read_text(encoding="utf-8"))
                     if not isinstance(values, dict):
                         raise ValueError("--site 需要站点配置对象")
-                    values.setdefault("mooncake", str(SITE / "mooncake.json"))
+                    artifacts = values.get("artifacts", {})
+                    plugin = artifacts.get("mooncake", {}) if isinstance(artifacts, dict) else {}
+                    if not isinstance(plugin, dict) or plugin.get("master") != "managed":
+                        values.setdefault("mooncake", str(SITE / "mooncake.json"))
                     snapshot.write_text(json.dumps(values), encoding="utf-8")
                 else:
                     snapshot.write_bytes(args.site.read_bytes())

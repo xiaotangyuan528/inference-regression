@@ -12,6 +12,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/daily"))
 import tc02_site as site
+import inspect_models
 import nightly
 import run_options
 
@@ -103,6 +104,129 @@ class Enrollment(unittest.TestCase):
             with patch.object(site.images, "probe_master"):
                 site.site_plan(self.current, self.proposed, "a5-daily")
             self.assertEqual(json.loads(self.proposed.read_bytes()), plan)
+
+    def test_existing_installers_do_not_require_an_extra_channel_flag(self):
+        for template in ("sites/a5-daily.json", "single-image-site.json", "a2-joint-site.json"):
+            with self.subTest(template=template):
+                cfg = site.plans.site_config(site.new_site(ROOT / "config" / template))
+                site.verify_install_pins({}, cfg)
+                site.verify_install_pins({"UCM_DAILY_WHEEL_CHANNEL": "nightly"}, cfg)
+
+    def single_station(self):
+        old = site.plans.read(ROOT / "config/single-image-site.json")
+        daily = site.plans.read(ROOT / "config/a2-site.json")
+        cfg = site.plans.site_config(daily)
+        old["images"] = {cfg["cases"][name]["image"]: "sha256:" + str(i) * 64
+                         for i, name in enumerate(cfg["enabled_cases"], 1)}
+        old["models"]["MiniMax-M2.7"] = "/data/current-minimax"
+        return old, daily
+
+    def test_existing_single_station_needs_explicit_enrollment_and_complete_bindings(self):
+        old, daily = self.single_station()
+        original = json.dumps(old).encode()
+        self.current.write_bytes(original)
+        with patch.dict(os.environ, clear=True), patch.object(site.images, "probe_master") as master:
+            with self.assertRaisesRegex(ValueError, "Nightly"):
+                site.site_plan(self.current, self.proposed, "a2-daily")
+            self.assertFalse(self.proposed.exists())
+            os.environ["UCM_DAILY_WHEEL_CHANNEL"] = "nightly"
+            site.check_upgrade(self.current, self.proposed)
+            for key in ("a2-joint-daily", "single-image-daily"):
+                with self.assertRaisesRegex(ValueError, "没有该站点清单"):
+                    site.site_plan(self.current, self.proposed, key)
+            self.assertFalse(self.proposed.exists())
+            self.assertEqual(self.preview(self.current)["enabledCases"], ["TC-02"])
+            site.site_plan(self.current, self.proposed, "a2-daily")
+            self.assertEqual(self.current.read_bytes(), original)
+            self.assertEqual(self.preview(self.proposed)["enabledCases"], daily["enabled_cases"])
+            new = site.plans.read(self.proposed)
+            self.assertEqual(new["profile_set"], daily["profile_set"])
+            self.assertEqual((new["images"], new["models"]), (old["images"], old["models"]))
+            self.assertEqual(master.call_count, 2)
+            self.proposed.unlink()
+            for broken in (dict(old, images={}), dict(old, profile_set="modelslim-w4a8"),
+                           dict(old, enabled_cases=["TC-01", "TC-02"])):
+                raw = json.dumps(broken).encode()
+                self.current.write_bytes(raw)
+                with self.subTest(keys=list(broken)), self.assertRaises(ValueError):
+                    site.site_plan(self.current, self.proposed, "a2-daily")
+                self.assertFalse(self.proposed.exists())
+                self.assertEqual(self.current.read_bytes(), raw)
+
+    def test_only_unused_installer_placeholder_allows_enrollment_and_reapplication(self):
+        old, daily = self.single_station()
+        path = self.current.with_name("mooncake.json")
+        sample = (ROOT / "deploy/daily/mooncake.example.json").read_bytes()
+        old["mooncake"] = str(path)
+        self.current.write_text(json.dumps(old))
+        with patch.dict(os.environ, {"UCM_DAILY_WHEEL_CHANNEL": "nightly"}, clear=True), \
+                patch.object(site.images, "probe_master"):
+            for content in (None, sample + b" "):
+                if content is not None:
+                    path.write_bytes(content)
+                with self.assertRaisesRegex(ValueError, "Master"):
+                    site.site_plan(self.current, self.proposed, "a2-daily")
+                self.assertFalse(self.proposed.exists())
+            if os.name == "posix":
+                path.unlink()
+                other = path.with_name("external.json")
+                other.write_bytes(sample)
+                for link in (os.symlink, os.link):
+                    link(other, path)
+                    with self.subTest(link=link), self.assertRaisesRegex(ValueError, "Master"):
+                        site.site_plan(self.current, self.proposed, "a2-daily")
+                    path.unlink()
+                    self.assertEqual(other.read_bytes(), sample)
+            path.write_bytes(sample)
+            site.site_plan(self.current, self.proposed, "a2-daily")
+            self.proposed.replace(self.current)
+            site.site_plan(self.current, self.proposed, "a2-daily")
+            self.assertEqual(self.proposed.read_bytes(), self.current.read_bytes())
+            self.assertEqual(path.read_bytes(), sample)
+            self.proposed.unlink()
+            active = dict(daily, images=old["images"], mooncake=str(path))
+            del active["artifacts"]["mooncake"]["master"]
+            self.current.write_text(json.dumps(active))
+            with self.assertRaisesRegex(ValueError, "Master"):
+                site.site_plan(self.current, self.proposed, "a2-daily")
+            self.assertFalse(self.proposed.exists())
+
+    def test_explicit_plan_requires_effective_cases_and_preserves_existing_switches(self):
+        old, daily = self.single_station()
+        off = {"functional": False, "performance": {"enabled": False}}
+        with patch.dict(os.environ, {"UCM_DAILY_WHEEL_CHANNEL": "nightly"}, clear=True), \
+                patch.object(site.images, "probe_master"):
+            for case, options in (("TC-03", off), ("TC-02", {"functional": False})):
+                before = json.dumps(dict(old, tests={case: options})).encode()
+                self.current.write_bytes(before)
+                with self.subTest(case=case), self.assertRaisesRegex(ValueError, case):
+                    site.site_plan(self.current, self.proposed, "a2-daily")
+                self.assertFalse(self.proposed.exists())
+                self.assertEqual(self.current.read_bytes(), before)
+            joint = site.plans.read(ROOT / "config/a2-joint-site.json")["tests"]
+            self.current.write_text(json.dumps(dict(old, tests=joint)))
+            site.site_plan(self.current, self.proposed, "a2-daily")
+            self.assertEqual(site.plans.read(self.proposed)["tests"], joint)
+            # A custom site can still disable a row. Check exactly what a run would mount.
+            self.current.write_text(json.dumps(dict(daily, tests={"TC-03": off})))
+            inspected = inspect_models.configuration("a2", self.current, enabled=True)
+            self.assertEqual(inspected["enabled_cases"], self.preview(self.current)["enabledCases"])
+            self.assertEqual(inspected["enabled_cases"], ["TC-01", "TC-02", "TC-04"])
+
+    def test_explicit_nightly_refuses_conflicting_follow_before_saving(self):
+        old, daily = self.single_station()
+        path = self.current.with_name("daily.env")
+        raw = b"UCM_DAILY_WHEEL_CHANNEL='nightly'\n"
+        path.write_bytes(raw)
+        path.chmod(0o600)
+        self.current.write_text(json.dumps(dict(daily, images=old["images"])))
+        for call in (lambda: site.settings(path, "--follow-latest"),
+                     lambda: site.check_upgrade(self.current, self.proposed, "--follow-latest"),
+                     lambda: site.site_plan(self.current, self.proposed, "a2-daily", "--follow-latest")):
+            with self.subTest(call=call), self.assertRaisesRegex(ValueError, "Nightly"):
+                call()
+            self.assertEqual(path.read_bytes(), raw)
+            self.assertFalse(self.proposed.exists())
 
     def test_site_plan_fails_closed_before_switch(self):
         for key in ("../a5-daily", "a5-daily.json", "/tmp/config", "", "unknown"):

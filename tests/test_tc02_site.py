@@ -161,7 +161,7 @@ class Site(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "posix", "Linux file owner and modes")
     def test_nightly_config_and_switches_preserve_other_site_options(self):
-        (self.folder / "nightly.json").write_bytes((ROOT / "config/a2-site.json").read_bytes())
+        (self.folder / "nightly.json").write_bytes((ROOT / "config/single-image-site.json").read_bytes())
         env_file = self.folder / "daily.env"
         env_file.write_bytes(site.TEMPLATE.read_bytes())
         env_file.chmod(0o600)

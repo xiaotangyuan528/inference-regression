@@ -503,7 +503,7 @@ class SuiteCopy(unittest.TestCase):
         result = subprocess.run(["bash", "tasks/daily/engine.sh", "cleanup"], cwd=checkout,
                                 env={"RUN_OUTPUT": str(self.tmp / "job")}, capture_output=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(plans.read(checkout / "config/a2-site.json"), plans.read(ROOT / "examples/nightly.json"))
+        self.assertEqual(plans.read(checkout / "config/single-image-site.json"), plans.read(ROOT / "examples/nightly.json"))
 
     def test_batch_lists_one_shared_wait_and_sequential_docker_limits(self):
         _, plan = self.plan()

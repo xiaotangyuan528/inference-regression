@@ -35,7 +35,7 @@ TEMPLATE = Path(__file__).resolve().parents[2] / "deploy/daily/daily.env.example
 def site_template(trial=None, fraction=None, minimum=None):
     if trial not in (None, "--shared", "--exclusive"):
         raise ValueError("临时资源策略须为 --shared 或 --exclusive")
-    site = plans.read(plans.ROOT / "config/a2-site.json")
+    site = plans.read(plans.ROOT / "config/single-image-site.json")
     if "UCM_INSTALL_ENVIRONMENT" in os.environ:
         site["environment"] = os.environ["UCM_INSTALL_ENVIRONMENT"]
     if "UCM_INSTALL_MODE" in os.environ:
@@ -153,7 +153,7 @@ def new_site(path):
     resources = site.setdefault("resources", {})
     if not isinstance(resources, dict):
         raise ValueError("--site 的 resources 需为对象")
-    default = plans.read(plans.ROOT / "config/a2-site.json")["resources"]["exclusive"]
+    default = plans.read(plans.ROOT / "config/single-image-site.json")["resources"]["exclusive"]
     resources.setdefault("exclusive", default)
     return site
 
@@ -172,13 +172,16 @@ def site_inputs(path):
     site = new_site(path)
     cfg = plans.site_config(site)
     verify_install_pins(settings, cfg, validate_cases=False)
-    selected = nightly.matrix.enabled_cases(cfg)
     if os.getenv("UCM_INSTALL_PIN_WHEEL"):
         validate_pinned_scope(cfg)
-    environment = {**os.environ, **settings}
+    check_site_inputs(path, cfg, {**os.environ, **settings}, output_defaults(cfg))
+
+
+def check_site_inputs(path, cfg, environment, defaults):
+    """Check every binding at enrollment. Runtime failures stay local to their consumer."""
+    selected = nightly.matrix.enabled_cases(cfg)
     catalog = images.Catalog()
     issues = []
-    defaults = output_defaults(cfg)
     try:
         check_outputs(defaults)
     except Problems as exc:
@@ -298,6 +301,8 @@ def first_network_settings():
 
 def verify_install_pins(settings, cfg, *, validate_cases=True):
     require_production_site(cfg)
+    if "profile_set" in cfg and input_policy.nightly(cfg, settings) and not nightly_wheel.enabled(settings):
+        raise ValueError("站点指定 Nightly，首次安装请同时设置 --nightly")
     if validate_cases:
         input_policy.validate(cfg, settings)
     if settings.get(public_downloads.SWITCH) == "1":
@@ -314,6 +319,15 @@ def validate_wheel_scope(cfg):
 
 
 def validate_nightly_scope(cfg, env):
+    """Both timer installers use this entry, including the deployed Beijing clock helper."""
+    policies = nightly_policies(cfg, env)
+    if "profile_set" in cfg:
+        layout = workspace.resolved(env, cfg.get("workspace"))
+        check_site_inputs(preflight.SITE, cfg, env, layout.environment())
+    return policies
+
+
+def nightly_policies(cfg, env):
     require_production_site(cfg)
     if not nightly_wheel.enabled(env):
         raise ValueError("请先选择 Nightly 渠道")
@@ -416,7 +430,7 @@ def nightly_window(path, wait, poll):
         raise ValueError("仅支持版本 2 的 nightly.json")
     changed = dict(site, build_wait_seconds=wait, build_poll_seconds=poll)
     cfg = plans.site_config(changed)
-    validate_nightly_scope(cfg, os.environ)
+    nightly_policies(cfg, os.environ)
     rows = {k: {**cfg["defaults"], **cfg["cases"][k]} for k in nightly.matrix.enabled_cases(cfg)}
     budget = nightly.batch_limits(rows, cfg)
     if budget.get("remainingSeconds", 0) <= 0:
@@ -546,8 +560,10 @@ def setting_changes(raw, args, load_config):
         values[public_downloads.PINS["wheel"]] = wheel_catalog.pin(options.pin_wheel)
     if options.nightly:
         values[nightly_wheel.CHANNEL] = "nightly"
-        validate_nightly_scope(load_config(), values)
+        nightly_policies(load_config(), values)
     if options.follow_latest:
+        if input_policy.nightly(load_config(), {}):
+            raise ValueError("站点清单已指定 Nightly，不能用 --follow-latest 覆盖")
         values[nightly_wheel.CHANNEL] = "candidate"
     if (options.follow_latest or options.nightly) and any(getattr(options, kind) is not None for kind in public_downloads.PINS):
         parser.error("--nightly 和 --follow-latest 不接受固定清单摘要")
@@ -649,6 +665,8 @@ def enrollment_policies(path, cfg, changes):
         env.update({key: values[key] for key in keys & values.keys()})
     if env.get("UCM_DAILY_REPLAY_WHEEL"):
         validate_pinned_scope(cfg)
+    if "profile_set" in cfg and input_policy.nightly(cfg, env):
+        return nightly_policies(cfg, env)
     return input_policy.validate(cfg, env)
 
 
@@ -680,17 +698,43 @@ def add_case(path, proposed, name, image, model, *changes):
     validate_enrollment(path, proposed, before, site, changes)
 
 
+def unused_master_template(path, site, before):
+    """Recognize only the unchanged placeholder seeded by the custom-directory installer."""
+    local = path.with_name("mooncake.json")
+    if path.parent == Path("/etc/ucm-daily") or site["mooncake"] != str(local):
+        return False
+    try:
+        info = local.lstat()
+    except OSError:
+        return False
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        return False
+    plugin = before.get("artifacts", {}).get("mooncake", {})
+    if not isinstance(plugin, dict) or plugin.get("master") not in (None, "managed"):
+        return False
+    if plugin.get("master") != "managed":
+        for name in before["enabled_cases"]:
+            row = before["cases"].get(name)
+            if not row or nightly.matrix.artifact(name, row) == "mooncake":
+                return False
+    sample = (plans.ROOT / "deploy/daily/mooncake.example.json").read_bytes()
+    return info.st_size == len(sample) and local.read_bytes() == sample
+
+
 def site_plan(path, proposed, key, *changes):
     """Apply the ordered scope from a bundled site plan, never from an untrusted path."""
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", key):
         raise ValueError("无效站点清单名")
+    site = plans.read(path)
     source = plans.ROOT / "config/sites" / (key + ".json")
+    if not source.exists() and not source.is_symlink() and key == f"{site.get('environment')}-daily":
+        source = plans.station_template(site["environment"])
     if not source.is_file() or source.is_symlink():
         raise ValueError("部署包没有该站点清单")
     plan = plans.read(source)
-    site = plans.read(path)
     require_production_site(plan)
-    if plan.get("profile_set") != site.get("profile_set"):
+    require_production_site(site)
+    if "profile_set" in site and site["profile_set"] != plan.get("profile_set"):
         raise ValueError("站点清单不能切换运行配置集")
     if (site.get("version") != 2 or plan.get("version") != 2
             or {"assignments", "assignments_file"} & site.keys()):
@@ -703,28 +747,38 @@ def site_plan(path, proposed, key, *changes):
         raise ValueError("资源策略与清单不一致，不改变已部署策略")
     if not set(before["enabled_cases"]) <= set(target["enabled_cases"]):
         raise ValueError("站点清单不能停用已启用的用例")
-    if "mooncake" in site and plan.get("artifacts", {}).get("mooncake", {}).get("master") == "managed":
+    if ("mooncake" in site and plan.get("artifacts", {}).get("mooncake", {}).get("master") == "managed"
+            and not unused_master_template(path, site, before)):
         raise ValueError("已有站点 Mooncake Master 配置，请先核对托管方式")
     # Existing models, images, source choices, mount points and wait windows are not replaced.
     for table in ("images", "models", "checkpoints", "artifacts"):
         for name, value in plan.get(table, {}).items():
             if site.setdefault(table, {}).setdefault(name, value) != value:
                 raise ValueError(f"站点 {table}.{name} 与清单冲突，未覆盖")
-    if "execution_order" in plan:
-        site["execution_order"] = plan["execution_order"]
+    # Only explicit --site-plan can enroll a previously unbound station. validate_enrollment
+    # rejects any change to an active case and probes every new binding before replacement.
+    for field in ("execution_order", "profile_set"):
+        if field in plan:
+            site[field] = plan[field]
     site["enabled_cases"] = plan["enabled_cases"]
-    validate_enrollment(path, proposed, before, site, changes)
+    validate_enrollment(path, proposed, before, site, changes, target=target)
 
 
-def validate_enrollment(path, proposed, before, site, changes):
+def validate_enrollment(path, proposed, before, site, changes, *, target=None):
     """Check every consumer in scheduling order before the atomic site replacement."""
     active = nightly.matrix.enabled_cases(before)
     cfg = plans.site_config(site)
     selected = nightly.matrix.enabled_cases(cfg)
+    if target is not None and selected != nightly.matrix.enabled_cases(target):
+        missing = [name for name in target["enabled_cases"] if name not in selected]
+        raise ValueError(f"测试开关与站点清单冲突，请核对 {', '.join(missing)} 的 tests 设置")
     for case in selected:
         if case in cfg["errors"]:
             raise ValueError(f"{case} 配置异常，{cfg['errors'][case]}")
         current = cfg["cases"][case]
+        if target is not None and not current["profile"].get("performance", {}).get("functional", True):
+            if target["cases"][case]["profile"].get("performance", {}).get("functional", True):
+                raise ValueError(f"{case} 仅启用性能测试，站点清单要求功能测试，未覆盖 tests 设置")
         slot = current["image"]
         if case in active and (current != before["cases"][case]
                                or cfg["images"].get(slot) != before["images"].get(slot)):
@@ -754,6 +808,9 @@ def validate_enrollment(path, proposed, before, site, changes):
 def check_upgrade(path, proposed, *args):
     """Validate every changed binding against the incoming plan before writing anything."""
     site = plans.read(path)
+    if args[:1] == ("--follow-latest",):
+        setting_changes(b"", args[:1], lambda: site)
+        args = args[1:]
     if site.get("version") != 2:
         if args:
             raise ValueError("--model 适用于版本 2 的站点，旧版 cases 请按原清单维护")

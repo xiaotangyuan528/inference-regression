@@ -13,17 +13,24 @@ import preflight
 def configuration(environment, site=None, model_root=None, *, enabled=False):
     # Only an explicit --enabled follows the station assignment. Never import its executables or credentials.
     spec = dict(version=2, mode="script", environment=environment)
-    if model_root is not None:
-        spec["model_root"] = str(model_root)
-    elif site is not None or preflight.SITE.exists():
-        path = site or preflight.SITE
+    path = site or (preflight.SITE if model_root is None and preflight.SITE.exists() else None)
+    if enabled and path is None:
+        template = plans.station_template(environment)
+        if template.is_file():
+            path = template
+    if path is not None:
         settings = plans.read(path)
         if settings.get("environment") != environment:
             raise ValueError(f"{path} 与 {environment} 不符，请核对站点或显式指定 --model-root")
         spec.update({k: settings[k] for k in ("model_root", "models", "checkpoints", "profile_set") if k in settings})
         if enabled:
-            spec.update({k: settings[k] for k in ("enabled_cases", "assignments", "assignments_file", "station", "mode")
-                         if k in settings})
+            fields = ("enabled_cases", "assignments", "assignments_file", "station", "mode",
+                      "execution_order", "resources", "defaults", "tests")
+            spec.update({k: settings[k] for k in fields if k in settings})
+    if model_root is not None:
+        spec.pop("models", None)
+        spec.pop("checkpoints", None)
+        spec["model_root"] = str(model_root)
     return plans.site_config(spec)
 
 

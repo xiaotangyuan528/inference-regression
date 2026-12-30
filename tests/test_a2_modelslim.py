@@ -1,4 +1,4 @@
-"""Exercise the opt-in A2 trial without a driver, a gateway or downloaded weights."""
+"""Exercise the A2 station and its isolated trial without a driver, a gateway or downloaded weights."""
 from copy import deepcopy
 import hashlib
 import io
@@ -29,6 +29,7 @@ import run_options
 import safetensor_files
 import tc02_site
 
+DAILY = ROOT / "config/a2-site.json"
 SITE = ROOT / "config/trials/a2-modelslim.json"
 IDS = ["TC-01", "TC-02", "TC-03", "TC-04"]
 SHARD = "quant_model_weights-00001-of-00001.safetensors"
@@ -100,8 +101,70 @@ class A2Profiles(unittest.TestCase):
         self.site = plans.read(SITE)
         self.cfg = plans.site_config(self.site)
 
+    def test_default_station_reuses_trial_bindings_without_changing_other_entry_points(self):
+        cfg = plans.site_config(tc02_site.new_site(DAILY))
+        self.assertEqual((cfg["mode"], cfg["execution_order"], cfg["enabled_cases"]), ("script", "assigned", IDS))
+        self.assertFalse(cfg["defaults"]["exclusive"])
+        self.assertFalse(plans.profile_set(cfg)["trial_only"])
+        self.assertEqual(cfg["cases"], self.cfg["cases"])
+        self.assertEqual(cfg["artifacts"], self.cfg["artifacts"])
+        self.assertNotEqual(plans.identities(cfg, b"")["deploymentSha256"],
+                            plans.identities(self.cfg, b"")["deploymentSha256"])
+        with patch.dict(os.environ, clear=True):
+            for environment in ("a2", "a5"):
+                os.environ["UCM_INSTALL_ENVIRONMENT"] = environment
+                bootstrap = tc02_site.site_template()
+                self.assertNotIn("profile_set", bootstrap)
+                self.assertEqual(tc02_site.bootstrap_case(bootstrap)[0], "TC-02")
+        with patch.object(preflight, "SITE", ROOT / "nonexistent"):
+            probe = inspect_models.configuration("a2", enabled=True)
+            self.assertEqual(probe["cases"], cfg["cases"])
+            override = inspect_models.configuration("a2", model_root="/change", enabled=True)
+            self.assertEqual(override["enabled_cases"], IDS)
+            self.assertTrue(all(override["cases"][k]["model"].startswith("/change/") for k in IDS))
+        with patch.object(preflight, "SITE", ROOT / "config/single-image-site.json"):
+            self.assertEqual(inspect_models.configuration("a2", enabled=True)["enabled_cases"], ["TC-02"])
+        selection = run_options.Selection(cases=("TC-02",))
+        self.assertTrue(nightly.site_options(selection, DAILY, DAILY.read_bytes(), {}).trial)
+        self.assertEqual(selection.configure(DAILY, DAILY.read_bytes())["enabled_cases"], ["TC-02"])
+
+    def test_trial_alias_must_reference_a_concrete_set_without_overrides(self):
+        env = plans.read(ROOT / "environments/a2.yaml")
+        spec = {"environment": "a2", "profile_set": "trial"}
+        for trial in ({"trial_of": "trial"}, {"trial_of": "missing"}, {"trial_of": []},
+                      {"trial_of": self.site["profile_set"]},
+                      {"trial_of": "modelslim-w4a8-daily", "trial_only": False}):
+            env["profile_sets"]["trial"] = trial
+            with self.subTest(trial=trial), self.assertRaisesRegex(ValueError, "profile_set"):
+                plans.profile_set(spec, env)
+        env["profile_sets"]["modelslim-w4a8-daily"]["trial_only"] = 0
+        with self.assertRaisesRegex(ValueError, "profile_set"):
+            plans.profile_set(self.site, env)
+
+    def test_formal_install_and_timer_validate_all_inputs_and_only_the_intended_channel(self):
+        cfg = plans.load(DAILY)
+        channel = {"UCM_DAILY_WHEEL_CHANNEL": "nightly"}
+        with self.assertRaisesRegex(ValueError, "--nightly"):
+            tc02_site.verify_install_pins({}, cfg)
+        with self.assertRaisesRegex(ValueError, "Nightly"):
+            tc02_site.validate_nightly_scope(cfg, dict(channel, UCM_DAILY_REPLAY_WHEEL="0.1.0rc4"))
+        with patch.dict(os.environ, {"UCM_INSTALL_NIGHTLY": "1"}, clear=True), \
+                patch.object(tc02_site, "check_outputs"), patch.object(preflight, "hardware", return_value={}), \
+                patch.object(preflight, "check_model", side_effect=preflight.Problems(["missing weights"])):
+            for call, args in ((tc02_site.site_inputs, (DAILY,)), (tc02_site.validate_nightly_scope, (cfg, channel))):
+                with self.subTest(call=call.__name__), self.assertRaises(preflight.Problems) as caught:
+                    call(*args)
+                for name in IDS:
+                    self.assertIn(name + " missing weights", str(caught.exception))
+                    self.assertIn("images." + cfg["cases"][name]["image"], str(caught.exception))
+        with patch.object(tc02_site, "check_outputs"), patch.object(preflight, "inspect") as inspect:
+            policies = tc02_site.validate_nightly_scope(cfg, channel)
+            self.assertEqual([c.args[1] for c in inspect.call_args_list], IDS)
+            self.assertEqual(policies["wheel"]["source"], "nightly")
+            self.assertEqual(policies["mooncake"]["master"], "managed")
+
     def test_explicit_trial_preserves_defaults_and_assertions(self):
-        default = plans.site_config(plans.read(ROOT / "config/a2-site.json"))
+        default = plans.site_config(plans.read(ROOT / "config/single-image-site.json"))
         self.assertEqual(default["enabled_cases"], ["TC-02"])
         self.assertEqual(default["cases"]["TC-02"], self.cfg["cases"]["TC-02"])
         self.assertEqual(default["cases"]["TC-02"]["min_free_hbm_mb"], 58000)
@@ -230,7 +293,7 @@ class A2Profiles(unittest.TestCase):
         def read(path, *args):
             data = original(path, *args)
             if path == ROOT / "environments/a2.yaml":
-                rules = data["profile_sets"]["modelslim-w4a8"]["bindings"]["DeepSeek-V4.1-Flash"]
+                rules = data["profile_sets"]["modelslim-w4a8-daily"]["bindings"]["DeepSeek-V4.1-Flash"]
                 if fault == "duplicate":
                     rules.append(deepcopy(rules[-1]))
                 elif fault == "missing":

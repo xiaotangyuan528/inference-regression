@@ -641,7 +641,7 @@ class NightlyTests(unittest.TestCase):
 
     def site(self, mode="script", environment="a2"):
         path = self.root / "nightly.json"
-        cfg = json.loads((ROOT / "config/a2-site.json").read_bytes())
+        cfg = json.loads((ROOT / "config/single-image-site.json").read_bytes())
         cfg.update(images={"minimax": "sha256:" + "1"*64}, mode=mode, environment=environment,
                    resources={"exclusive": True})
         path.write_text(json.dumps(cfg))

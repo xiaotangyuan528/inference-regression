@@ -2,10 +2,12 @@ model_root: /data/models
 models: {}
 required_bindings:
   MiniMax-M2.7: {engine: vllm_ascend, variant: w8a8, tensor_parallel_size: 8, profile: minimax-w8a8-tp8}
-# Opt-in trial only. The existing MiniMax binding is shared with the default site.
+# Keep existing trial files trial-only, including copies outside the repository.
 profile_sets:
   modelslim-w4a8:
-    trial_only: true
+    trial_of: modelslim-w4a8-daily
+  modelslim-w4a8-daily:
+    trial_only: false
     weight_format: modelslim_w4a8
     bindings:
       DeepSeek-V4.1-Flash:

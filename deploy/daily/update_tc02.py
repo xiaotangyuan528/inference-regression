@@ -60,8 +60,11 @@ def validate_binding(root, target, bundle, config, model, add_case=None, changes
         command.extend((site_plan, *changes))
     elif add_case:
         command.extend((*add_case, *changes))
-    elif model:
-        command.extend(model if isinstance(model, list) else [model])
+    else:
+        if "--follow-latest" in changes:
+            command.append("--follow-latest")
+        if model:
+            command.extend(model if isinstance(model, list) else [model])
     if subprocess.run(command, cwd=checkout, timeout=300).returncode:
         raise ValueError("用例或权重检查未通过，原代码和站点配置保持不变")
     return proposed.read_bytes() if model or add_case or site_plan else None

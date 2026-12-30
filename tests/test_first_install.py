@@ -416,6 +416,25 @@ class FirstInstall(unittest.TestCase):
         with self.assertRaises(ValueError):
             bootstrap.layout_paths(root, self.work / "wrong-site")
 
+    @unittest.skipUnless(os.name == "posix", "A2 installation uses POSIX host directories")
+    def test_custom_site_injects_default_path_only_for_external_master(self):
+        root, site = self.work / "new-app", self.work / "new-conf"
+        source = self.work / "input.json"
+        argv = ["--install-root", str(root), "--site-dir", str(site), "--check",
+                "--archive", str(self.source), "--site", str(source)]
+        captured = []
+        def capture(command, **kwargs):
+            captured.append(bootstrap.json.loads(Path(kwargs["UCM_INSTALL_SITE"]).read_bytes()))
+            return 0
+        with patch.object(bootstrap, "check_host"), patch.object(bootstrap, "prepare", side_effect=capture):
+            for master in ("managed", "external"):
+                data = {"version": 2, "mode": "script", "artifacts": {"mooncake": {"master": master}}}
+                source.write_text(bootstrap.json.dumps(data))
+                self.assertEqual(bootstrap.main(argv), 0)
+                if master == "external":
+                    data["mooncake"] = str(site / "mooncake.json")
+                self.assertEqual(captured[-1], data)
+
     def test_transfer_on_other_machine_then_install_offline(self):
         self.network.side_effect = self.serve
         with patch.object(bootstrap, "check_host", side_effect=AssertionError):
