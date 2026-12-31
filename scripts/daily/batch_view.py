@@ -189,7 +189,10 @@ def review(folder, report):
                 raise ValueError("Invalid performance trial")
             checked.append(name)
             partial = row.get("status") != "passed"
-            if partial and not (joint and row.get("testStatus")):
+            unavailable = plan.get("test_issues")
+            if unavailable and (not partial or row.get("testIssues") != unavailable):
+                raise ValueError("Unreported test planning error")
+            if partial and not ((joint or unavailable) and row.get("testStatus")):
                 continue
             kind = report["artifacts"][name]
             candidate = input_evidence.verify(report, name, kind)
@@ -198,7 +201,7 @@ def review(folder, report):
                 raise ValueError("Duplicate run ID")
             executions[name] = dict(runId=identifier, version=candidate["version"], source=candidate["source_sha"],
                                     artifact=kind, sha256=candidate["sha256"])
-            if joint:
+            if joint or unavailable:
                 components[name] = row["testStatus"]
             if "performance" in plan and "performance" in row:
                 measurements[name] = row["performance"]

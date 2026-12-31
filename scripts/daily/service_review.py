@@ -59,8 +59,25 @@ def inspect(folder, report, review, history):
                 and report.get("phase") == "finished" and report.get("caseStatus") == report.get("status") == "passed"
                 and scheduler.delivery_succeeded(report)
                 and (not scheduled or result["timerJournal"])
-                and set(report["enabledCases"]) == set(review["functionalEvidence"]) == set(review["resourcesReleased"])):
+                and set(report["enabledCases"]) == set(review["resourcesReleased"])):
             return result
+        functional = set(review["functionalEvidence"])
+        enabled = set(report["enabledCases"])
+        if functional != enabled:
+            # Only a verified, scheduled performance-only plan can substitute for
+            # a missing functional probe in the service execution verdict.
+            if (not functional < enabled or report.get("trial") is not False
+                    or report.get("triggerKind") != "daily" or not result["timerJournal"]):
+                return result
+            for name in enabled - functional:
+                states = review["testStatus"][name]
+                measured = review["performanceEvidence"][name]
+                if (not states or not set(states) <= {"external", "hbm"} or set(states) != set(measured)
+                        or any(state != "passed" for state in states.values())):
+                    return result
+            result["functionalStatus"] = "partial" if functional else "disabled"
+        elif review.get("testStatus"):
+            result["functionalStatus"] = "passed"
         result["result"] = "passed"
         index = next((i for i, (_, path, _) in enumerate(history) if path == folder), None)
         if index is None or index + 1 >= len(history):

@@ -67,7 +67,8 @@ class Selection:
 
     def configure(self, config, raw, *, tolerant=False):
         self.validate_performance()
-        cfg = plans.load(config, raw, shared=self.shared, tolerant=tolerant)
+        cfg = plans.load(config, raw, shared=self.shared, tolerant=tolerant,
+                         perf_case=self.cases[0] if self.perf else None)
         if self.group and (self.cases or self.all_cases):
             raise ValueError("--group 不能与 --case、--all 同用")
         if self.cases or self.all_cases or self.group:

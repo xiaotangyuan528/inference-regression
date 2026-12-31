@@ -115,7 +115,14 @@ def verify_runtime(session, name, row, resources=None):
     return framework
 
 
+def test_issue_message(issues):
+    return " / ".join(f"{key} 未完成，{why}" for key, why in issues.items())
+
+
 def execute(name, row, cmd, env, folder, entry, check, catalog=None):
+    issues = row.get("profile", {}).get("test_issues")
+    if issues:
+        entry["testIssues"] = issues
     if row.get("profile"):
         frozen = folder / "plans" / name / "case.json"
         entry["planSha256"] = plans.digest(row["profile"])
@@ -125,6 +132,9 @@ def execute(name, row, cmd, env, folder, entry, check, catalog=None):
         # A remote build/download or an earlier case can take long enough for host resources to change.
         entry["resources"] = preflight.inspect(row, name, env, folder, catalog)
     if check:
+        if issues:
+            entry.update(phase="configuration", status="incomplete", error=test_issue_message(issues))
+            return 2
         entry["status"] = "ready"
         return 0
     entry["phase"] = "docker"
@@ -170,6 +180,12 @@ def execute(name, row, cmd, env, folder, entry, check, catalog=None):
         releases.verify_local(matrix.artifact(name, row), row["candidate"],
                               session / evidence["runId"] / "output", installed=True)
     entry.update(evidence)
+    if issues and not actual:
+        # The actual workflow succeeded. An enabled but unavailable component
+        # still makes the case incomplete, without losing the workflow receipt.
+        entry.update(workflowStatus=entry["status"], phase="configuration",
+                     status="incomplete", error=test_issue_message(issues))
+        return 2
     if actual:
         if actual == 124:
             entry["error"] = "Workflow timeout"
@@ -431,7 +447,7 @@ def batch(config, folder, env, check=False, *, probe_connections=False, shared=F
             expire(workspace.archive_root(folder), int(env["UCM_KEEP_DAYS"]))
         result["phase"] = "preflight"
         save(target, result)
-        catalog = images.Catalog()
+        catalog = images.Catalog(require_performance=check)
         available = {}
         for name, row in rows.items():
             try:
@@ -593,8 +609,11 @@ def preview(config, *, shared=False, options=None, env=None):
         overview["trialGroup"] = options.group
     if options.perf:
         overview["performance"] = cfg["performance"]
-    errors = {}
+    errors, valid_rows = {}, {}
     for name in matrix.catalog(cfg):
+        if name in cfg.get("disabledTests", ()):
+            overview["cases"][name] = dict(enabled=False, scheduled=False, disabled=True)
+            continue
         try:
             if name in cfg.get("errors", {}):
                 raise ValueError(cfg["errors"][name])
@@ -639,10 +658,14 @@ def preview(config, *, shared=False, options=None, env=None):
                     overview["cases"][name][label] = profile["host_limits"][field]
             if "performance" in profile:
                 overview["cases"][name]["performance"] = profile["performance"]
+                overview["cases"][name]["engineMaxNumSeqs"] = profile["max_num_seqs"]
+            if name in selected:
+                valid_rows[name] = {**cfg["defaults"], **row}
+            if profile.get("test_issues"):
+                overview["cases"][name]["testIssues"] = profile["test_issues"]
+                errors[name] = test_issue_message(profile["test_issues"])
         except Exception as exc:
             errors[name] = describe(exc)
-    valid_rows = {name: {**cfg["defaults"], **cfg["cases"][name]} for name in selected
-                  if name not in errors and name in cfg["cases"]}
     if overview["artifactPolicies"]:
         overview["artifactProvider"] = input_policy.provider(overview["artifactPolicies"])
         if overview["artifactProvider"] in ("mixed", "release"):

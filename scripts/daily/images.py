@@ -1,5 +1,6 @@
 """Resolve immutable Ascend images independently of mutable tags and case resources."""
 import argparse
+from functools import partial
 import json
 from pathlib import Path
 import re
@@ -15,7 +16,7 @@ import toolchain
 FIXED_TOOLS = Path(__file__).with_name("fixed-tools.sh")
 
 
-def dependencies(image, case, interface, *, prepared=True):
+def dependencies(image, case, interface, *, prepared=True, require_performance=False):
     modules = ["torch", "torch_npu", "yaml", "venv", "pip"]
     modules.extend(ENGINES[case["engine"]].modules)
     modules.extend(connector_adapters.for_case(case).modules)
@@ -50,7 +51,8 @@ if version("vllm-ascend").split("+", 1)[0] != "0.30.0":
         import perf_client
         from perf_plan import CORPUS
         # Joint runs recheck the client at each actual seed. Keep the base engine available for functional IO.
-        check = perf_client.image_probe(CORPUS, optional=case["performance"].get("functional", False)) + check
+        optional = case["performance"].get("functional", False) and not require_performance
+        check = perf_client.image_probe(CORPUS, optional=optional) + check
     if prepared:
         check = (f'daily_tool_pins="{toolchain.versions()}"\n'
                  + FIXED_TOOLS.read_text(encoding="utf-8") + "\n" + check)
@@ -109,8 +111,9 @@ def image_metadata(image, source, *, pull=None):
 class Catalog:
     """Share one pull per immutable image, but probe each engine and connector separately."""
 
-    def __init__(self):
+    def __init__(self, *, require_performance=False):
         self.cache = {}
+        self.require_performance = require_performance
 
     def once(self, key, action, *args):
         if key not in self.cache:
@@ -144,7 +147,10 @@ class Catalog:
         key = ("deps", image, case["engine"], case["connector"], interface, recipe,
                "performance" in case, case.get("performance", {}).get("functional", False))
         if not local_only:
-            self.once(key, dependencies, image, case, interface)
+            probe = dependencies
+            if self.require_performance and "performance" in case:
+                probe = partial(dependencies, require_performance=True)
+            self.once(key, probe, image, case, interface)
         return image
 
 

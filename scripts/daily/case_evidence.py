@@ -32,6 +32,16 @@ def verify_run(run, name, profile, mode, resources=None, *, partial_code=0):
         history["testStatus"], measurement = components(run / "output", name, profile, steps)
     else:
         measurement = verify_assertions(run / "output", name, profile)
+    issues = profile.get("test_issues")
+    if issues:
+        # A valid run can prove only the component actually executed.
+        if not spec and set(issues) == {"performance"}:
+            history["testStatus"] = dict(functional="passed", performance="incomplete")
+        elif combined(spec) and not spec["functional"] and set(issues) == {"functional"}:
+            history["testStatus"]["functional"] = "incomplete"
+        else:
+            raise ValueError("Inconsistent component availability")
+        history["testIssues"] = issues
     if measurement:
         history["performance"] = performance_result(run, profile, measurement, resources)
     return history
@@ -222,6 +232,8 @@ def verify_case(folder, name, row, candidate, *, kind, mode, partial=False):
     detail = document(session / "daily-result.json")
     profile = plans.read(session / "case.json")
     expected = plans.verify_snapshot(folder, name, row.get("planSha256"))
+    if expected.get("test_issues") and not partial:
+        raise ValueError("An enabled test could not be planned")
     if plans.ARTIFACT[expected["connector"]] != kind:
         raise ValueError("Untrusted case definition")
     image = row["resources"]["image"]
@@ -231,7 +243,8 @@ def verify_case(folder, name, row, candidate, *, kind, mode, partial=False):
             or profile["id"] != name or profile["connector"] != expected["connector"]
             or any(plans.digest(profile.get(key)) != plans.digest(expected.get(key))
                    for key in ("engine", "model", "layerwise", "expert_parallel", "transfer_mode", "workflow", "acceptance",
-                               "prompt", "performance", "max_num_seqs", "report_version", "verifier_sha256", "suite", "npu_policy", "checkpoint", "image_recipe",
+                               "prompt", "performance", "test_issues", "max_num_seqs", "report_version",
+                               "verifier_sha256", "suite", "npu_policy", "checkpoint", "image_recipe",
                                "minimum_deltas", "max_model_len", "max_answer_tokens", "reasoning_parser",
                                "engine_options", "backend", "data_parallel_size", "kv_ns_ids", "base_image", "weight_format"))
             or not re.fullmatch("sha256:[0-9a-f]{64}", image)

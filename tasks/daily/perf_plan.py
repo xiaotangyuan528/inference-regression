@@ -3,11 +3,15 @@ import hashlib
 from pathlib import Path
 
 import connector_adapters
+from engine_adapters import DEFAULT_MAX_SEQS
 from scenarios import PERF_STEPS, combined, combined_workflow, workflow, verb
 
 CLIENT = "637bf6a9442fb3bbfa988cfd2c1a29b6c6e8be7b"
 CORPUS = "3730d312f6e3440559ace48831e51066acaca737f6eabec99bccb9e4b3c39d14"
 CORPUS_ROWS = 1319  # Pinned GSM8K test split, zero-based JSONL line indices.
+# Keep the A2 joint profile stable when the client workload changes.
+SHARED_BLOCK_SIZE = 128
+ISOLATED_MAX_SEQS = 2
 CHECKS = {
     "perf_seed": {"written", "isolated", "no_cache_errors"},
     "perf_measure": {"requests_complete", "cache_source", "no_cache_errors"},
@@ -46,21 +50,25 @@ def workload_for(cfg, case, cache, workload):
         raise ValueError("性能测试需要启用前缀缓存的 vLLM-Ascend、UCM 逐层模式、FAKE 和 DP1")
     data = plans.read(plans.beneath(Path(cfg["test_root"]), "common", "performance", workload + ".yaml"))
     validate_workload(data, case["max_model_len"], cache)
-    if options.get("block_size", data["block_size"]) != data["block_size"]:
-        raise ValueError("工作负载 block_size 与引擎配置冲突")
     return dict(data, workload=workload, client=CLIENT, corpusSha256=CORPUS)
 
 
 def bind(case, spec, graph, functional):
     profile = dict(case)
     if not functional:
-        for field in ("verifier", "verifier_sha256", "prompt", "minimum_deltas"):
+        for field in ("verifier", "verifier_sha256", "prompt", "minimum_deltas", "max_answer_tokens"):
             profile.pop(field, None)
         profile.update(scenario="aisbench", dataset="gsm8k", acceptance={})
     phases = {verb(s["id"]) for s in graph}
-    profile.update(performance=spec, workflow=graph, max_num_seqs=spec["concurrency"],
-                   acceptance={**profile["acceptance"], **{k: sorted(v) for k, v in CHECKS.items() if k in phases}},
-                   engine_options=dict(case.get("engine_options", {}), block_size=spec["block_size"], prefix_caching=True))
+    # Client concurrency controls request submission only. Shared runs keep
+    # the functional engine limit; standalone runs retain the two-sequence preset.
+    profile.setdefault("max_num_seqs", DEFAULT_MAX_SEQS if functional else ISOLATED_MAX_SEQS)
+    options = dict(case.get("engine_options", {}))
+    block = options.setdefault("block_size", SHARED_BLOCK_SIZE if functional else spec["block_size"])
+    if block != spec["block_size"]:
+        raise ValueError("工作负载 block_size 与引擎配置冲突")
+    profile.update(performance=spec, workflow=graph, engine_options=options,
+                   acceptance={**profile["acceptance"], **{k: sorted(v) for k, v in CHECKS.items() if k in phases}})
     return profile
 
 
@@ -95,23 +103,41 @@ def test_options(raw):
     return enabled["functional"], (perf if isinstance(perf, dict) else {}) if enabled["performance"] else None
 
 
-def configure_site(cfg, tests, *, tolerant):
-    """Compile case-local switches once. Never change trigger, candidate or controller policy."""
+def select_tests(cfg, tests, *, tolerant):
+    """Resolve the switches before opening any case-local input."""
     import plans
-    import runtime_limits
     plans.keys(tests, set(cfg["catalog"]), "tests")
-    disabled = []
+    selected, disabled = {}, []
     for name, raw in tests.items():
         try:
             functional, perf = test_options(raw)
-            if perf is None:
-                if not functional:
-                    disabled.append(name)
-                continue
-            if name not in cfg["cases"]:
-                continue  # Preserve the original binding error for this case.
-            row = cfg["cases"][name]
-            case = row["profile"]
+        except ValueError as exc:
+            if not tolerant:
+                raise
+            cfg["errors"][name] = str(exc)
+            continue
+        if not functional and perf is None:
+            disabled.append(name)
+        elif perf is not None:
+            selected[name] = (functional, perf)
+    if disabled:
+        cfg["disabledTests"] = sorted(disabled)
+        cfg["enabled_cases"] = [n for n in cfg["enabled_cases"] if n not in disabled]
+        if not cfg["enabled_cases"]:
+            raise ValueError("功能和性能均关闭，本站没有可执行用例")
+    return selected
+
+
+def configure_site(cfg, tests, *, tolerant):
+    """Bind only supported performance windows, independently of functional inputs."""
+    import runtime_limits
+    for name, (functional, perf) in tests.items():
+        if name not in cfg["cases"]:
+            continue  # A common model, resource or engine failure blocks both tests.
+        row = cfg["cases"][name]
+        case = row["profile"]
+        functional = functional and "functional" not in case.get("test_issues", {})
+        try:
             if functional and case["workflow"] != workflow(["start", "write", "restart", "readback"]):
                 raise ValueError("联合模式需要标准的写入、重启和回读场景")
             targets = perf.get("scenarios", ["external", "hbm"])
@@ -135,13 +161,14 @@ def configure_site(cfg, tests, *, tolerant):
         except (ValueError, KeyError, OSError, TypeError) as exc:
             if not tolerant:
                 raise
-            cfg["errors"][name] = str(exc)
-            cfg["cases"].pop(name, None)
-    if disabled:
-        cfg["disabledTests"] = sorted(disabled)
-        cfg["enabled_cases"] = [name for name in cfg["enabled_cases"] if name not in disabled]
-        if not cfg["enabled_cases"]:
-            raise ValueError("功能和性能均关闭，本站没有可执行用例")
+            if functional and cfg["mode"] == "script" and cfg["environment"] == "a2":
+                # Keep the exact functional workflow and budget. A requested test
+                # that could not be planned must still prevent a green batch.
+                case["test_issues"] = {"performance": str(exc)}
+            else:
+                issues = case.get("test_issues", {})
+                cfg["errors"][name] = " / ".join([*issues.values(), str(exc)])
+                cfg["cases"].pop(name)
 
 
 def windows(profile):

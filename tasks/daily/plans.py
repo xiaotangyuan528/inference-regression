@@ -247,7 +247,7 @@ PROFILE_INPUTS = {"npu_count", "tensor_parallel_size", "quantization", "reasonin
 
 
 def compile_case(root, suite, name, defaults=None, *, environment=None, bindings=None, env=None,
-                 declared_inputs=None):
+                 declared_inputs=None, functional=True, allow_partial=False):
     """Resolve shared defaults, scenario and data, without reading sibling cases."""
     folder = beneath(root, suite, name)
     spec = read(beneath(folder, "case.yaml"))
@@ -320,13 +320,13 @@ def compile_case(root, suite, name, defaults=None, *, environment=None, bindings
             actual = {k: actual[k] for k in declared}
         if digest(actual) != digest(declared):
             raise ValueError(f"Profile conflicts with explicit case {key}")
-    for key in ("image", "model", "model_type", "dataset", "scenario"):
+    for key in ("image", "model", "model_type"):
         if not isinstance(case[key], str) or not NAME.fullmatch(case[key]):
             raise ValueError(f"Invalid {key}")
-    for key in ("max_model_len", "max_answer_tokens", "npu_count", "tensor_parallel_size", "data_parallel_size"):
+    for key in ("max_model_len", "npu_count", "tensor_parallel_size", "data_parallel_size"):
         if key in case and (type(case[key]) is not int or case[key] < 1):
             raise ValueError(f"Invalid {key}")
-    if (case["max_answer_tokens"] >= case["max_model_len"] or type(case["expert_parallel"]) is not bool
+    if (type(case["expert_parallel"]) is not bool
             or type(case["layerwise"]) is not bool or case["backend"] != "FAKE"
             or case["connector"] not in ARTIFACT or case["engine"] not in ENGINES):
         raise ValueError("Unsupported engine, backend, connector or model settings")
@@ -355,6 +355,26 @@ def compile_case(root, suite, name, defaults=None, *, environment=None, bindings
     if ("tensor_parallel_size" in case and "npu_count" in case
             and case["tensor_parallel_size"] * case.get("data_parallel_size", 1) != case["npu_count"]):
         raise ValueError("TP × DP must match the requested device count")
+    case.update(report_version=2, suite=suite)
+    if not functional:
+        return case
+    try:
+        return functional_profile(case.copy(), root, folder)
+    except (ValueError, KeyError, TypeError, OSError) as exc:
+        if not allow_partial:
+            raise
+        # Only the functional inputs failed. No partially loaded verifier or prompt can leak.
+        case["test_issues"] = {"functional": str(exc)}
+        return case
+
+
+def functional_profile(case, root, folder):
+    """Only functional probes consume scenarios, assertions, questions and local verifiers."""
+    for key in ("dataset", "scenario"):
+        if not isinstance(case[key], str) or not NAME.fullmatch(case[key]):
+            raise ValueError(f"Invalid {key}")
+    if type(case["max_answer_tokens"]) is not int or not 0 < case["max_answer_tokens"] < case["max_model_len"]:
+        raise ValueError("Invalid max_answer_tokens")
     minima = case.get("minimum_deltas", {})
     scenario = read(beneath(root, "common", "scenarios", case["scenario"] + ".yaml"))
     keys(scenario, {"steps", "required"}, "scenario")
@@ -367,7 +387,6 @@ def compile_case(root, suite, name, defaults=None, *, environment=None, bindings
                        or type(v) not in (int, float) or v <= 0 for k, v in metrics.items())):
             raise ValueError("Invalid minimum metric delta for " + phase)
     case["workflow"] = workflow(steps)
-    case["report_version"] = 2
     shared = checks(scenario["required"], "scenario checks", phases)
     specific = checks(case["acceptance"], "case checks", phases)
     supported = adapter_checks(case)
@@ -379,7 +398,6 @@ def compile_case(root, suite, name, defaults=None, *, environment=None, bindings
     path = (beneath(folder, "data.json") if local else
             beneath(root, "common", "datasets", case["dataset"] + ".json"))
     case["prompt"] = dataset(path)
-    case["suite"] = suite
     if "verifier" in case:
         if case["verifier"] != "verify.py":
             raise ValueError("Only a case-local verify.py can extend the assertions")
@@ -492,7 +510,7 @@ def profile_set(cfg, env=None):
     return data
 
 
-def site_config(overrides, *, tolerant=False):
+def site_config(overrides, *, tolerant=False, perf_case=None):
     """Bind machine resources separately from the suite. Never accept an action or command here."""
     keys(overrides, {"version", "mode", "test_root", "suites", "environment", "build_wait_seconds",
                      "mooncake_sha", "build_poll_seconds", "defaults", "resources", "model_root", "models", "images",
@@ -580,13 +598,23 @@ def site_config(overrides, *, tolerant=False):
     for key in ("artifacts", "workspace", "execution_order", "profile_set"):
         if key in cfg:
             result[key] = cfg[key]
+    tests = {}
+    if "tests" in cfg:
+        import perf_plan
+        tests = perf_plan.select_tests(result, cfg["tests"], tolerant=tolerant)
+        tests.pop(perf_case, None)  # An explicit --perf trial has its own workload and workflow.
     declared = {}
     for name, suite in catalog.items():
+        if name in result.get("disabledTests", ()) or name in result["errors"]:
+            continue
         try:
             if suite is None:
                 raise ValueError("指派的用例不在当前套件中或缺少 case.yaml")
+            functional, perf = tests.get(name, (True, None))
             profile = compile_case(root, suite, name, suite_defaults[suite], environment=cfg["environment"],
-                                   bindings=bindings, env=env, declared_inputs=declared)
+                                   bindings=bindings, env=env, declared_inputs=declared,
+                                   functional=functional and name != perf_case,
+                                   allow_partial=tolerant and perf is not None)
             tuning = profile.pop("resource_profile", {})
             profile_source = profile.pop("resource_profile_source", None)
             engine = profile["engine"]
@@ -626,9 +654,8 @@ def site_config(overrides, *, tolerant=False):
             result["errors"][name] = f"用例组装失败 ({type(exc).__name__})"
     if declared:
         result["declared_inputs"] = declared
-    if "tests" in cfg:
-        import perf_plan
-        perf_plan.configure_site(result, cfg["tests"], tolerant=tolerant)
+    if tests:
+        perf_plan.configure_site(result, tests, tolerant=tolerant)
     return result
 
 
@@ -639,7 +666,7 @@ def shared_trial(data):
     return dict(data, resources={**data.get("resources", {}), "exclusive": False})
 
 
-def load(path=DEFAULT, raw=None, *, shared=False, tolerant=False):
+def load(path=DEFAULT, raw=None, *, shared=False, tolerant=False, perf_case=None):
     data = read(path, raw)
     if shared:
         data = shared_trial(data)
@@ -656,7 +683,7 @@ def load(path=DEFAULT, raw=None, *, shared=False, tolerant=False):
         return data
     if data.get("version") != 2:
         raise ValueError("Expected a v2 site configuration or a legacy cases mapping")
-    return site_config(data, tolerant=tolerant)
+    return site_config(data, tolerant=tolerant, perf_case=perf_case)
 
 
 def identities(cfg, raw):
