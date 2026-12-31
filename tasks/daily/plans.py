@@ -96,7 +96,12 @@ def names(values, pattern=NAME, label="names"):
 
 def beneath(root, *parts):
     target = root.joinpath(*parts)
-    if not target.resolve().is_relative_to(root.resolve()) or target.is_symlink():
+    try:
+        valid = not target.is_symlink() and target.resolve().is_relative_to(root.resolve())
+    except RuntimeError:
+        # Some pathlib versions report a symlink loop as RuntimeError.
+        valid = False
+    if not valid:
         raise ValueError("Path outside the configured test directory or symbolic link")
     return target
 

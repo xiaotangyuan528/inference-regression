@@ -113,6 +113,21 @@ class ComponentPlans(unittest.TestCase):
                 images.Catalog(require_performance=check).prepare("image", None, case, None)
                 self.assertEqual(probe.call_args.kwargs["optional"], functional and not check)
 
+    def test_workload_symlink_loop_does_not_block_functional_cases(self):
+        self.site["enabled_cases"] = ["TC-01", NAME, "TC-03", "TC-04"]
+        baseline = self.configure({"performance": False})["cases"]
+        folder = self.root / "common/performance"
+        for target in (folder / "prefix90.yaml", folder):
+            with self.subTest(target=target.name):
+                target.rename(target.with_suffix(".original"))
+                target.symlink_to(target.name, target_is_directory=target == folder)
+                cfg = self.configure({}, tolerant=True)
+                self.assertIn("performance", cfg["cases"][NAME]["profile"].pop("test_issues"))
+                self.assertEqual(cfg["cases"], baseline)
+                perf = self.configure({"functional": False}, tolerant=True)
+                self.assertIn(NAME, perf["errors"])
+                self.assertEqual(perf["cases"], {k: v for k, v in baseline.items() if k != NAME})
+
     def test_invalid_switch_does_not_guess_which_test_to_run(self):
         cfg = self.configure({"functional": 1}, tolerant=True)
         self.assertNotIn(NAME, cfg["cases"])
