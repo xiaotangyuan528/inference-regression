@@ -80,7 +80,10 @@ class ComponentPlans(unittest.TestCase):
             self.assertEqual(other["performance"]["concurrency"], 4)
             self.assertEqual(engine_adapters.engine_args(original), engine_adapters.engine_args(other))
             if active:
-                self.assertEqual(other["max_num_seqs"], baseline.get("max_num_seqs", 1))
+                argv = engine_adapters.engine_args(baseline)
+                self.assertEqual(str(other["max_num_seqs"]), argv[argv.index("--max-num-seqs") + 1])
+            else:
+                self.assertEqual(other["max_num_seqs"], 2)
             workload.write_text(workload.read_text().replace("concurrency: 4", "concurrency: 2"))
 
     def test_shared_block_conflict_keeps_the_original_functional_plan_and_budget(self):

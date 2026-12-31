@@ -6,8 +6,6 @@ import sys
 
 import connector_adapters as connectors
 
-DEFAULT_MAX_SEQS = 1
-
 
 @dataclass(frozen=True)
 class Engine:
@@ -190,7 +188,7 @@ def engine_args(case):
         "--served-model-name", case["model"],
         "--tensor-parallel-size", str(case["tensor_parallel_size"]),
         "--max-model-len", str(case["max_model_len"]),
-        "--max-num-seqs", str(case.get("max_num_seqs", DEFAULT_MAX_SEQS)),
+        "--max-num-seqs", str(case.get("max_num_seqs", 1)),
     ]
     args.extend(default_prefix_flags(case))
     args.append("--enforce-eager")

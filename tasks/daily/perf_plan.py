@@ -3,7 +3,6 @@ import hashlib
 from pathlib import Path
 
 import connector_adapters
-from engine_adapters import DEFAULT_MAX_SEQS
 from scenarios import PERF_STEPS, combined, combined_workflow, workflow, verb
 
 CLIENT = "637bf6a9442fb3bbfa988cfd2c1a29b6c6e8be7b"
@@ -11,6 +10,7 @@ CORPUS = "3730d312f6e3440559ace48831e51066acaca737f6eabec99bccb9e4b3c39d14"
 CORPUS_ROWS = 1319  # Pinned GSM8K test split, zero-based JSONL line indices.
 # Keep the A2 joint profile stable when the client workload changes.
 SHARED_BLOCK_SIZE = 128
+SHARED_MAX_SEQS = 1
 ISOLATED_MAX_SEQS = 2
 CHECKS = {
     "perf_seed": {"written", "isolated", "no_cache_errors"},
@@ -62,7 +62,7 @@ def bind(case, spec, graph, functional):
     phases = {verb(s["id"]) for s in graph}
     # Client concurrency controls request submission only. Shared runs keep
     # the functional engine limit; standalone runs retain the two-sequence preset.
-    profile.setdefault("max_num_seqs", DEFAULT_MAX_SEQS if functional else ISOLATED_MAX_SEQS)
+    profile.setdefault("max_num_seqs", SHARED_MAX_SEQS if functional else ISOLATED_MAX_SEQS)
     options = dict(case.get("engine_options", {}))
     block = options.setdefault("block_size", SHARED_BLOCK_SIZE if functional else spec["block_size"])
     if block != spec["block_size"]:
