@@ -1,10 +1,12 @@
 # A2 功能与 AISBench 性能联合看护
 
-2026-12-29 · [每日看护进展](daily-harness-design.md) · [工作负载](../testcases/common/performance/smoke.yaml)
+2026-12-31 · [每日看护进展](daily-harness-design.md) · [联合工作负载](../testcases/common/performance/prefix90.yaml) · [独立试跑工作负载](../testcases/common/performance/smoke.yaml)
 
 ## 范围
 
-当前在 A2 的 TC-02 上启用，要求 Script、vLLM-Ascend、DP1、UCM 逐层加载和 KV Client FAKE。框架按这些能力校验计划。FAKE 对象保存在本轮目录，数据不能用于推断真实盘框性能。A5、DSH 和未设置 `tests` 的站点保持原工作流。
+性能测试当前适用于 A2 的 TC-02，要求 Script、vLLM-Ascend、DP1、UCM 逐层加载和 KV Client FAKE。框架按这些能力校验计划。FAKE 对象保存在本轮目录，数据不能用于推断真实盘框性能。A5 和 DSH 沿用原功能流程。
+
+普通站点不配置 `tests` 时只跑功能。仅测功能时不检查或调用 AISBench，仅测性能时不加载功能题库和校验器。两项共用制品、资源锁和引擎，分别记录断言和测量结果。
 
 ## 日常联合测试
 
@@ -18,6 +20,8 @@
 | false | false | 从执行清单移除该用例。整站没有可执行用例时拒绝运行 |
 
 性能可用对象指定 `enabled`、`scenarios`、`workload`、`timeout_seconds`。联合测试的场景可选 `["external"]`、`["hbm"]` 或两者。每个预埋、测量步骤默认各有 600 秒。样例用例的 9,000 秒预算额外增加 2,400 秒，另留 600 秒清理，服务总预算还含等包窗口。
+
+联合测试沿用功能引擎的并发上限，TC-02 默认 `--max-num-seqs 1`，单开性能默认 2。工作负载的 `concurrency` 只控制客户端发请求，不覆盖引擎参数。在 `plan` 中分别查看 `engineMaxNumSeqs` 和 `performance.concurrency`。联合场景的块大小默认 128，显式引擎配置优先。若工作负载的块大小不匹配，预览报错，实际运行保留可执行的原功能计划。两种模式的并发上限可能不同，比较结果前先核对实际启动参数。
 
 ```text
 下载校验 → 安装 → 启动 → 功能写入 → 外部预埋
@@ -55,7 +59,7 @@ python3 -B daily.py plan --config config/a2-site.json --case TC-02 --perf extern
 
 工作负载由 `testcases/common/performance/<名称>.yaml` 定义。独立试跑默认 `smoke` 使用输入 2048、输出 128、预设前缀比例 0.5、4 个请求、并发 2、随机种子 42、块大小 128。输入和输出之和须在引擎长度上限内。前缀必须按块对齐，至少留一个私有块。`hit_rate` 控制造数，实测命中率另行报告。截图中约 64K 输入、512 输出和 15 个样本的负载超出当前 TC-02 的 4096 上限。
 
-在隔离试跑站点准备固定 ID 的成品镜像。保留原推理环境，另在镜像内配好下列文件。单开性能时预检要求客户端、源码和语料就绪。双开时若缺少客户端，允许功能继续，性能必须记为未完成。运行时只访问本容器服务，无需在线安装。
+在隔离试跑站点准备固定 ID 的成品镜像。AISBench 及语料随镜像预装，执行时只访问容器内的服务，无需在线安装。显式执行 `check` 会严格核对已启用的性能依赖。实际运行时，仅性能模式缺客户端会被预检拦截。双开时允许功能继续，缺客户端的性能项记未完成。
 
 | 镜像内路径 | 内容 |
 |---|---|
@@ -79,8 +83,10 @@ python3 -B daily.py report --batch 'batch.<本轮批次号>' --verify
 
 查看整批时先核对 `executionOrder`、`caseStatus`、`serviceExitCode`、`resourcesReleased` 以及每个用例的 `testStatus`。归档复核 `status=verified` 表示记录可验证，失败批次也可能有完整记录。所有启用项通过、批次成功、服务退出码为 0 且资源释放证据齐全，才能判本轮成功。
 
+- 计划阶段有启用项无法执行时，查看该用例的 `testIssues` 和 `testStatus`。例如性能工作负载缺失，功能工作流成功时保留 `processExit=0` 和 `workflowStatus=passed`，该用例仍为 `incomplete`、`exitCode=2`。若功能题库缺失，具备条件的性能项仍可执行，功能项记未完成。模型、设备或引擎等共同条件不满足时，两项都不能继续。
 - 联合模式下，`performanceEvidence.TC-02.external` 和 `performanceEvidence.TC-02.hbm` 分开保存通过的测量。失败或中断的子项不能抹掉已验证的功能或另一组测量。功能失败或关闭时不得计入功能放行。
-- `daily.py report --batch <批次号> --verify --service` 还要求正式服务和定时凭据，以及所有启用用例的功能证据。仅性能通过时可用 `--verify` 查看性能结果，正式服务功能验收保持 `unconfirmed`。旧站点验收入口报告 `functional-test-disabled`。
+- `daily.py report --batch <批次号> --verify --service` 对定时任务还要核对服务和定时凭据。正式站点有用例只测性能时，该用例的所有计划测量都要通过且能逐项复核。服务可报告 `result=passed`，同时 `service.functionalStatus` 标明 `disabled`（全批未测功能）或 `partial`（部分用例未测功能）。缺测、试跑或缺少定时证据不能凭性能结果通过正式服务复核。纯功能站点保留原有输出字段。
+- 仅性能通过的用例没有 `functionalEvidence`，不能满足功能验收或 RC 放行。站点功能验收入口仍会返回 `functional-test-disabled`。
 - 独立试跑还应核对 `trial=true`，结果直接位于 `performanceEvidence.TC-02`。冷请求、HBM 和外部回读的 `comparisonKey` 必须一致才适合横向比较。该摘要涵盖请求与预埋计划、模型、设备、运行环境、引擎参数及制品。
 
 - `latencyMs` 给出 TTFT、TPOT、E2EL 和 ITL 的平均值、P90 和 P99。少量请求仅用于检查链路，不设性能放行阈值。 固定输出长度下检查 TTFT、TPOT、E2EL 均值是否大于零，并按客户端舍入精度核对三者关系。
@@ -114,3 +120,19 @@ python3 -B daily.py report --batch 'batch.<本轮批次号>' --verify
 双机型出包联验复用 `5c4d9100` 接口与离线附件，A2、A5 各回放 16 种情况，覆盖在建、丢失回执、较新构建失败、跨日和附件损坏。合成 Wheel 的初版样本缺少 `Wheel-Version`，pip 拒绝安装。出包侧只修订了测试数据并重算关联摘要。修订样本从选包到安装和最终归档摘要一致。没有改动构建工作流。
 
 回归入口为 [独立试跑](../tests/test_aisbench.py)、[联合执行和验收](../tests/test_joint_checks.py) 与 `bash scripts/check-daily-offline.sh --dsh`。现场仍要核对 A2 镜像依赖、模型分词、显存、UCM 与 vLLM 计数器、真实时延、定时证据和进程清理。
+
+## 一期回归记录
+
+2026-12-31，使用 Linux x86 CPU 和 A2 Script 站点样例。模拟定时事件按 `kvclient-daily.service` 的入口调用 `scripts/daily/nightly.py`。实际运行选包校验、跨平台安装、任务控制、进程重启、AISBench 客户端和归档复核。GitHub 使用离线样本，设备、容器运行信息、分词器、推理响应和缓存指标均为模拟。这里没有现场 NPU、真实盘框或系统定时器的验收结论。
+
+| 场景 | 本地批次 | 核对结果 |
+|---|---|---|
+| 纯功能对照 | `12cb6d7` 的 `batch.dmqab18c` 与 `12c7c19` 的 `batch.v18rjlao` | TC-01 → TC-02 → TC-03 → TC-04 共 24 步、39 项断言通过。制品与计划摘要一致，排除端口和会话目录后启动命令一致 |
+| TC-02 双开 | `12c7c19` 的 `batch.8p2m4g2n`，TC-02 运行 ID 为 `79dfc535-dfc5-405b-b6ea-df8422f4ef03` | 四组共 28 步，功能断言与对照一致。TC-02 仅重启一次，外部回读和 HBM 各 4 个测量请求通过 |
+| TC-02 工作负载文件缺失 | `0077be6` 的 `batch.i2xe4gjq` | 四组功能仍通过，TC-02 性能未完成，批次退出 2，归档可复核 |
+| TC-02 客户端缺失、预埋超时 | 开发回放 `batch.7ka0hanu`、`batch.y_4bcizu` | 功能写入和回读通过，性能未完成，资源释放可复核，批次退出 2 |
+| TC-02 仅性能 | 开发回放 `batch.lz66l8y2` | 8 步通过，未执行功能写入或回读，功能证据为空 |
+
+[分项回归](../tests/test_daily_components.py)覆盖开关、依赖、引擎参数、故障隔离、资源清理和服务凭据。对照 A2、A5 和单镜像样例的 Script 与 DSH 计划，未配置性能和显式关闭性能时，18 份功能计划及 36 条启动命令均与基线一致。运行 `bash scripts/check-daily-offline.sh --dsh` 通过 734 项 Python 和 17 项 Node 测试。DSH 仅在本地回环验证 TC-02 和 TC-06 逐步决策，未使用真实网关。
+
+在隔离环境将 `12c7c19` 与 A2 资源保护提交 `cfd5a29` 做合并预览，无代码冲突。同一离线套件通过 750 项 Python 和 17 项 Node 测试，未合入其他分支。
