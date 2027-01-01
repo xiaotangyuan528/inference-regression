@@ -104,17 +104,23 @@ def is_joint(tag):
     return isinstance(tag, str) and tag.startswith(prefix("", joint=True))
 
 
-def joint_target(environment, version):
+def joint_target(environment, version, *, workflow_sha=None):
     site = policy()["joint"].get(environment)
-    require(isinstance(site, dict) and set(site) == {"image", "runtime", "kv_client_register_pin"}
+    fields = {"image", "runtime", "kv_client_register_pin"}
+    require(isinstance(site, dict) and set(site) in (fields, fields | {"kv_client_register_pin_by_workflow"})
             and re.fullmatch("sha256:" + HEX, site["image"])
             and type(site["kv_client_register_pin"]) is bool, "未配置联合包目标或镜像")
+    # Historical releases retain their build policy even when reviewed after a cutover.
+    overrides = site.get("kv_client_register_pin_by_workflow", {})
+    require(isinstance(overrides, dict) and all(isinstance(sha, str) and re.fullmatch("[0-9a-f]{40}", sha)
+                                               and type(flag) is bool for sha, flag in overrides.items()),
+            "联合包 PIN 策略需要完整工作流提交号和布尔值")
     chip = target(environment)["chip"].lower()
     distribution = policy()["distribution"] + "-cann-" + chip
     platform = "manylinux_2_34_aarch64"
     return dict(target=chip + "-arm64-cp312", architecture="arm64", distribution=distribution,
                 runtime=site["runtime"], platform=platform, ucm_register_pin=True,
-                kv_client_register_pin=site["kv_client_register_pin"],
+                kv_client_register_pin=overrides.get(workflow_sha, site["kv_client_register_pin"]),
                 builder_digest=site["image"], runtime_digest=site["image"],
                 filename=f"{distribution.replace('-', '_')}-{version}-cp312-cp312-{platform}.whl")
 
@@ -141,6 +147,9 @@ def validate(data, directory, environment=None):
     selected = environment if environment is not None else profiles[0]
     joint = is_joint(data.get("tag"))
     tag, version = identity(data.get("business_date"), data.get("sequence"), selected, joint=joint)
+    for key in ("source_sha", "workflow_sha", "sha256"):
+        require(isinstance(data.get(key), str) and re.fullmatch(
+            HEX if key == "sha256" else "[0-9a-f]{40}", data[key]), "无效 " + key)
     profile = {k: v for k, v in target(selected).items() if k != "variant"}
     expected = dict(schema_version=2, distribution=cfg["distribution"], version=version,
                     build_type="nightly", tag=tag, platform="linux_aarch64", python_abi="cp312",
@@ -150,7 +159,7 @@ def validate(data, directory, environment=None):
                     providers={"compiled": ["FAKE"], "validated": []},
                     filename=WHEEL.filename.format(version=version), **profile)
     if joint:
-        expected.update(schema_version=3, **joint_target(selected, version))
+        expected.update(schema_version=3, **joint_target(selected, version, workflow_sha=data["workflow_sha"]))
         require(type(data.get("size")) is int and 0 < data["size"] <= 128 * 1024**2, "Wheel 大小异常")
         patch = data.get("selector")
         require(isinstance(patch, dict) and patch.get("file") == "kv_semantics/src/common/runtime/CMakeLists.txt"
@@ -164,9 +173,6 @@ def validate(data, directory, environment=None):
         require(type(data.get(key)) is type(value) and data[key] == value, f"清单 {key} 不匹配")
     for key in ("run_id", "run_attempt"):
         require(type(data.get(key)) is int and data[key] > 0, "无效 " + key)
-    for key in ("source_sha", "workflow_sha", "sha256"):
-        require(isinstance(data.get(key), str) and re.fullmatch(
-            HEX if key == "sha256" else "[0-9a-f]{40}", data[key]), "无效 " + key)
     require(isinstance(data.get("ucm_version"), str) and
             re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+[a-zA-Z0-9.+_-]*", data["ucm_version"]), "UCM 版本不符")
     require(directory == base(tag), "制品目录与标签不符")

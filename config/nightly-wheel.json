@@ -25,7 +25,10 @@
     "a2": {
       "runtime": "ascend",
       "image": "sha256:7f4a0c0454393a99b696b7b941ae855a97928a470a659b4c0159c25bc54aa00f",
-      "kv_client_register_pin": true
+      "kv_client_register_pin": false,
+      "kv_client_register_pin_by_workflow": {
+        "40d4b5fa313de21527106e57445c4b66a4ee0421": true
+      }
     },
     "a5": {
       "runtime": "ascend-a5",

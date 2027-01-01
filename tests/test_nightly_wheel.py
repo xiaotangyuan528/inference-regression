@@ -142,9 +142,9 @@ class Feed:
         self.replies[API + "/actions/runs/" + str(data["run_id"])] = self.run
         return row
 
-    def joint(self, n=1, edit=None):
+    def joint(self, n=1, edit=None, *, workflow_sha=BUILD, a2_pin=False):
         # A2 built on attempt 1, A5 rebuilt on 2, publish retried on 3. Both consume one index.
-        old = self.add(n)
+        old = self.add(n, change=lambda data: data.update(workflow_sha=workflow_sha))
         self.rows.pop()
         self.run["run_attempt"] = 3
         template = contract.decode(self.replies[old["assets"][0]["browser_download_url"]])
@@ -172,7 +172,7 @@ class Feed:
                             edit(files, root)
                     raw = pack(version, dirs, distribution=dist, platform=platform)
                     img = IMAGE if chip == "a2" else "sha256:e4029506e186514386ee7adaf712375f5e50aea5118e2ef069fb7c6df86ba939"
-                    row.update(ucm_register_pin=True, kv_client_register_pin=chip == "a2",
+                    row.update(ucm_register_pin=True, kv_client_register_pin=a2_pin if chip == "a2" else False,
                                builder_digest=img, runtime_digest=img, runtime="ascend" if chip == "a2" else "ascend-a5",
                                run_attempt=1 if chip == "a2" else 2)
                 blobs[name] = raw
@@ -252,11 +252,43 @@ class NightlyTests(unittest.TestCase):
                 releases.verify_local("wheel", broken, out)
         manifest = contract.decode((out / "wheel-result.json").read_bytes())
         for field, wrong in (("architecture", "amd64"), ("runtime", "cuda"), ("chip", "A3"), ("platform", "linux_aarch64"),
-                             ("kv_client_register_pin", site == "a5"), ("builder_digest", "sha256:" + "1" * 64)):
+                             ("kv_client_register_pin", not manifest["kv_client_register_pin"]),
+                             ("builder_digest", "sha256:" + "1" * 64)):
             with self.assertRaisesRegex(ValueError, field):
                 contract.validate(dict(manifest, **{field: wrong}), item["base"], site)
 
         return item
+
+    def test_joint_historical_pin_is_bound_to_workflow_and_chip(self):
+        legacy = "40d4b5fa313de21527106e57445c4b66a4ee0421"
+        self.feed.joint(10, workflow_sha=legacy, a2_pin=True)
+        for site in ("a2", "a5"):
+            item = self.check_joint(site)
+            data = contract.decode((self.root / site / "wheel-result.json").read_bytes())
+            self.assertIs(data["kv_client_register_pin"], site == "a2")
+            for field, invalid in (("kv_client_register_pin", int(site == "a2")), ("ucm_register_pin", False),
+                                   ("workflow_sha", [])):
+                with self.subTest(site=site, field=field), self.assertRaisesRegex(ValueError, field):
+                    contract.validate(dict(data, **{field: invalid}), item["base"])
+
+    def test_joint_pin_cutover_rejects_wrong_latest_without_fallback(self):
+        old = "40d4b5fa313de21527106e57445c4b66a4ee0421"
+        new = "a1679398bc06d5cffb4c43f30c0dcbe6bab81313"
+        self.feed.joint(1, workflow_sha=old, a2_pin=True)
+        self.feed.joint(2, workflow_sha=new)
+        item = self.choose()
+        self.assertEqual(item["nightly"]["workflow_sha"], new)
+        self.assertTrue(item["version"].endswith("002+develop"))
+        for n, (sha, pin) in enumerate(((old, False), (new, True), (BUILD, True), (new, 0)), 3):
+            self.feed.joint(n, workflow_sha=sha, a2_pin=pin)
+            with self.subTest(sha=sha, pin=pin), self.assertRaisesRegex(ValueError, "kv_client_register_pin"):
+                self.choose()
+
+    def test_joint_pin_policy_requires_full_revision_and_strict_bool(self):
+        site = contract.policy()["joint"]["a2"]
+        for invalid in (None, [], {"40d4b5fa": True}, {BUILD: 1}, {BUILD: "false"}):
+            with patch.dict(site, kv_client_register_pin_by_workflow=invalid), self.assertRaises(ValueError):
+                contract.joint_target("a2", "test")
 
     def test_joint_cache_identity_is_platform_specific(self):
         keys = set()

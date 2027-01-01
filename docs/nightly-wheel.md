@@ -2,11 +2,11 @@
 
 **适用范围**　Linux ARM64、CPython 3.12、UCM Connector、KV Client FAKE。通用套件默认启用 TC-02，[A5 正式清单](../config/sites/a5-daily.json)按 TC-01、TC-02、TC-03、TC-04 顺序执行，前两组用 Wheel，后两组用固定 Mooncake 插件。同一批次只取一次对应机型的当日包。
 
-**验证范围**　[A5 旧格式四用例已有正式定时记录](daily-harness-design.md#四用例正式定时结果)。[双格式联验](daily-harness-design.md#双格式-nightly-联验)涵盖旧格式公开下载和十包离线回放。已安装的站点可以选择[只读查询](#定时服务使用只读账号)或[定时补包](#双机型定时补包)。两种方式都只在配置或轮换令牌时需要人工输入。配置前先确认部署版本的 `tc02.sh` 支持相应命令。
+**验证范围**　[A5 旧格式四用例已有正式定时记录](daily-harness-design.md#四用例正式定时结果)。[A2 和 A5 联验](daily-harness-design.md#a2-单机-tc-02-定时实跑与验包)覆盖两天的十包公开下载与 PIN 策略切换。站点可选择[只读查询](#定时服务使用只读账号)或[定时补包](#双机型定时补包)。配置前确认已部署的读取器支持相应版本。
 
 ## 十包统一发布的接入条件
 
-这部分适用于 [十包试构建分支](https://github.com/xiaotangyuan528/unified-cache-management/tree/40d4b5fa313de21527106e57445c4b66a4ee0421)。切换前仍使用原有双机型发布。两种格式共用取包入口，旧站点必须先升级到能读两种格式的看护版本。
+[首版十包工作流](https://github.com/xiaotangyuan528/unified-cache-management/tree/40d4b5fa313de21527106e57445c4b66a4ee0421) 已发布真实 Nightly。两种格式共用取包入口，旧站点必须先升级到能读两种格式的看护版本。
 
 | 环节 | 十包规则 |
 | --- | --- |
@@ -17,7 +17,11 @@
 | 缓存和安装 | 宿主机保留完整清单快照，从选中条目还原该目标的 `wheel-result.json` 和 `SHA256SUMS`，与原构建摘要核对。缓存键区分文件名、平台、运行时及摘要。容器仍接收一份 Wheel 和两份校验文件，安装前后均复核。 |
 | 失败与重跑 | 每个目标取最后一次构建结果。只剩占号记录或日志时整批停止，禁止改用上次的包。仅重跑发布时保留原构建编号，缺少的附件可以续传。看护检查发布任务和匿名回读步骤均成功。原件过期则重建。 |
 
-[独立工作流](https://github.com/xiaotangyuan528/unified-cache-management/blob/40d4b5fa313de21527106e57445c4b66a4ee0421/.github/workflows/kvclient-wheel.yml)保留 UCM 原有平台配置，在临时构建副本中允许 KV Client 的 A3 和 A5 使用已有 Ascend 实现。A5 仅对 KV Client 关闭 PIN。A2、A3 保持两侧 PIN 开启。每一份 Wheel 只联合编译一次。仅覆盖 FAKE。
+[独立工作流](https://github.com/xiaotangyuan528/unified-cache-management/blob/40d4b5fa313de21527106e57445c4b66a4ee0421/.github/workflows/kvclient-wheel.yml)保留 UCM 原有平台配置，在临时构建副本中允许 KV Client 的 A3 和 A5 使用已有 Ascend 实现。该版本 A5 仅对 KV Client 关闭 PIN，A2、A3 保持两侧 PIN 开启。每一份 Wheel 只联合编译一次。仅覆盖 FAKE。
+
+[新版出包规则](https://github.com/xiaotangyuan528/unified-cache-management/blob/a1679398bc06d5cffb4c43f30c0dcbe6bab81313/.github/kvclient/wheel_matrix.py) 对 A2、A3、A5 均保留 UCM PIN，关闭 KV Client PIN。看护按[站点配置](../config/nightly-wheel.json)严格核对所选 v3 目标。只有 A2 旧版工作流 `40d4b5fa313de21527106e57445c4b66a4ee0421` 要求 KV Client PIN 开启。主机核对完整 `workflow_sha` 与 Actions、Release 和标签的对应关系，容器重新校验已锁定的清单。两项开关必须为 JSON 布尔值。v2 校验保持原样。
+
+先更新 A2 看护读取器，再使用新版正式包。旧读取器会拒收关闭 KV Client PIN 的 A2 包。历史包仍可复核，已知旧包在 A2 上出现过 107000。[TC-02 实机记录](daily-harness-design.md#a2-单机-tc-02-定时实跑与验包)来自独立试包，正式验收需使用新 Nightly。
 
 **切换顺序**
 
